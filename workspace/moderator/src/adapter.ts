@@ -9,6 +9,7 @@ import {
   detectsRootBlock,
   inBranch,
   isAnswer,
+  isCompaction,
   isInjectedUser,
   isPlan,
   isTerminal,
@@ -16,10 +17,11 @@ import {
   realUserAncestor,
 } from "./context.ts";
 import { createInitialState, isValidState, normalizeRestoredState, transition } from "./fsm.ts";
-import { CONTINUATION_LINE, CONTINUATION_NOTE, OPERATOR_LINE, statusLine } from "./prompt.ts";
+import { continuationLine, continuationNote, OPERATOR_LINE, rulingText, statusLine } from "./prompt.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { createToastQueue, type ToastBody } from "./toast-queue.ts";
 import type {
+  AgentMode,
   ClassifierCapture,
   ContextFact,
   Effect,
@@ -70,6 +72,9 @@ interface Session {
   queue: ModerationEvent[];
   draining: boolean;
   restored: boolean;
+  replayInFlight: boolean;
+  generation: number;
+  abort: AbortController | null;
   context: LoadedContext | null;
   moderatorMessageIDs: Set<string>;
   lastSelector: string;
@@ -94,9 +99,19 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
   const get = (sessionID: string): Session => {
     const existing = sessions.get(sessionID);
     if (existing !== undefined) return existing;
-    const created: Session = { state: createInitialState(), queue: [], draining: false, restored: false, context: null, moderatorMessageIDs: new Set(), lastSelector: "", lastError: null };
+    const created: Session = { state: createInitialState(), queue: [], draining: false, restored: false, replayInFlight: false, generation: 0, abort: null, context: null, moderatorMessageIDs: new Set(), lastSelector: "", lastError: null };
     sessions.set(sessionID, created);
     return created;
+  };
+
+  const ensureRestored = async (sessionID: string, session: Session): Promise<void> => {
+    if (session.restored) return;
+    const snapshot = await restoreState(sessionDirectory(sessionID));
+    if (snapshot !== null) {
+      if (!isValidState(snapshot)) throw new Error("moderator state snapshot is invalid");
+      session.state = normalizeRestoredState(snapshot);
+    }
+    session.restored = true;
   };
 
   const enqueue = (sessionID: string, event: ModerationEvent, first = false): void => {
@@ -109,14 +124,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     if (session.draining) return;
     session.draining = true;
     try {
-      if (!session.restored) {
-        session.restored = true;
-        const snapshot = await restoreState(sessionDirectory(sessionID));
-        if (snapshot !== null) {
-          if (!isValidState(snapshot)) throw new Error("moderator state snapshot is invalid");
-          session.state = normalizeRestoredState(snapshot);
-        }
-      }
+      await ensureRestored(sessionID, session);
       while (session.queue.length > 0) {
         const event = session.queue.shift();
         if (event === undefined) break;
@@ -137,10 +145,12 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
               if (isContextLimit(message)) await writeTrace(sessionID, session, undefined, message);
             }
             if (effect.type !== "WRITE_DECISION") enqueue(sessionID, { type: "EFFECT_ERROR", error: message }, true);
+            break;
           }
         }
         await appendDecision(sessionDirectory(sessionID), record(event, previous, result, effectResults));
         await persistState(sessionDirectory(sessionID), session.state);
+        if (event.type === "REPLAY") session.replayInFlight = false;
       }
     } finally {
       session.draining = false;
@@ -153,15 +163,15 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     if (effect.type === "LOAD_CONTEXT") return loadContext(sessionID, session);
     if (effect.type === "CLASSIFY") return classifyContext(sessionID, session);
     if (effect.type === "WRITE_TRACE") {
-      await writeTrace(sessionID, session, effect.verdict);
+      await writeTrace(sessionID, session, effect.verdict, undefined, effect.agentMode);
       return { type: "TRACE_PERSISTED" };
     }
     if (effect.type === "SEND_CONTINUATION") {
-      await sendContinuation(sessionID, session, effect.verdict);
-      return { type: "CONTINUATION_PERSISTED" };
+      await sendContinuation(sessionID, session, effect.verdict, effect.agentMode);
+      return { type: "CONTINUATION_PERSISTED", agentMode: effect.agentMode };
     }
     if (effect.type === "VERIFY_PROMPT") {
-      await verifyPrompt(sessionID);
+      await verifyPrompt(sessionID, effect.agentMode);
       return null;
     }
     toasts.push(sessionID, toast(effect.kind, effect.kind === "error" ? session.lastError : null));
@@ -182,31 +192,53 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
   const classifyContext = async (sessionID: string, session: Session): Promise<ModerationEvent> => {
     const context = session.context;
     if (context === null) throw new Error("moderator classification ran without context");
-    const outcome = await classify(selectors, {
-      parentSessionID: sessionID,
-      todos: context.todos,
-      previousResponse: context.response,
-      userMessages: context.prompts,
-      toolActivity: context.toolActivity,
-      agentMode: context.turn.agentMode,
-    }, input.generate);
-    session.lastSelector = outcome.capture.selector;
-    if (outcome.verdict === undefined) {
-      throw new Error(outcome.error ?? "moderator classifier returned no verdict");
+    const generation = session.generation;
+    const abort = new AbortController();
+    session.abort = abort;
+    try {
+      const [messages, todoResult] = await Promise.all([
+        loadMessages(input.client, sessionID),
+        input.client.session.todo({ path: { id: sessionID } }),
+      ]);
+      const todos = requireData(todoResult, "moderator session.todo");
+      const newest = newestModeratedAssistant(messages);
+      if (newest?.info.id !== context.turn.assistantID) throw new Error("moderator classification target is no longer newest");
+      const loaded = buildContext(messages, todos, session);
+      if (!loaded.turn.terminal) throw new Error("moderator classification target is not terminal");
+      if (loaded.turn.assistantError) throw new Error("moderator classification target has an error");
+      if (loaded.turn.userNewer) throw new Error("moderator classification target is superseded by a newer user message");
+      if (abort.signal.aborted || session.generation !== generation) return { type: "CANCELLED", reason: "superseded" };
+      session.context = loaded;
+      const outcome = await classify(selectors, {
+        parentSessionID: sessionID,
+        todos: loaded.todos,
+        previousResponse: loaded.response,
+        userMessages: loaded.prompts,
+        toolActivity: loaded.toolActivity,
+        agentMode: loaded.turn.agentMode,
+      }, input.generate, abort.signal);
+      if (abort.signal.aborted || session.generation !== generation) return { type: "CANCELLED", reason: "superseded" };
+      session.lastSelector = outcome.capture.selector;
+      if (outcome.verdict === undefined) {
+        throw new Error(outcome.error ?? "moderator classifier returned no verdict");
+      }
+      return { type: "VERDICT", verdict: outcome.verdict, capture: outcome.capture, originUserID: loaded.originUserID, agentMode: loaded.turn.agentMode };
+    } finally {
+      if (session.abort === abort) session.abort = null;
     }
-    return { type: "VERDICT", verdict: outcome.verdict, capture: outcome.capture, originUserID: context.originUserID };
   };
 
-  const writeTrace = async (sessionID: string, session: Session, verdict: Verdict | undefined, errorText?: string): Promise<void> => {
-    const text = errorText !== undefined
+  const writeTrace = async (sessionID: string, session: Session, verdict: Verdict | undefined, errorText?: string, agentMode: AgentMode = "build"): Promise<void> => {
+    const line = errorText !== undefined
       ? `⚠️ Automated Moderation: ${errorText}`
-      : verdict === undefined ? OPERATOR_LINE : statusLine(verdict);
+      : verdict === undefined ? OPERATOR_LINE : statusLine(verdict, agentMode);
+    const text = rulingText(line, verdict === undefined ? "" : session.lastSelector);
     const response = await input.client.session.prompt({ path: { id: sessionID }, body: { noReply: true, parts: [{ type: "text", text }] } });
     const id = response.data?.info?.id;
     if (typeof id === "string") session.moderatorMessageIDs.add(id);
   };
 
-  const sendContinuation = async (sessionID: string, session: Session, verdict: Verdict): Promise<void> => {
+  const sendContinuation = async (sessionID: string, session: Session, verdict: Verdict, agentMode: AgentMode): Promise<void> => {
     const existing = requireData(await input.client.session.messages({ path: { id: sessionID } }), "moderator session.messages");
     const assistant = newestModeratedAssistant(existing);
     const assistantIndex = assistant === undefined ? -1 : existing.findIndex((message) => message.info.id === assistant.info.id);
@@ -214,13 +246,13 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     if (alreadyContinued) {
       throw new Error("moderator continuation was not sent because a moderator continuation already follows the assistant");
     }
-    const text = statusLine(verdict);
+    const text = rulingText(continuationLine(agentMode), session.lastSelector);
     const response = await input.client.session.promptAsync({
       path: { id: sessionID },
       body: {
         parts: [
           { type: "text", text, synthetic: true, metadata: { moderation: true } },
-          { type: "text", text: CONTINUATION_NOTE, metadata: { moderation: true } },
+          { type: "text", text: continuationNote(agentMode), metadata: { moderation: true } },
         ],
       },
     });
@@ -228,10 +260,11 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     if (id !== null) session.moderatorMessageIDs.add(id);
   };
 
-  const verifyPrompt = async (sessionID: string): Promise<void> => {
+  const verifyPrompt = async (sessionID: string, agentMode: AgentMode): Promise<void> => {
+    const expected = continuationLine(agentMode);
     for (let attempt = 0; attempt < CONTINUATION_VERIFY_ATTEMPTS; attempt += 1) {
       const messages = requireData(await input.client.session.messages({ path: { id: sessionID } }), "moderator session.messages");
-      if (messages.some((message) => message.parts.some((part) => part.synthetic === true && part.metadata?.moderation === true && typeof part.text === "string" && part.text.startsWith(CONTINUATION_LINE)))) return;
+      if (messages.some((message) => message.parts.some((part) => part.synthetic === true && part.metadata?.moderation === true && typeof part.text === "string" && part.text.startsWith(expected)))) return;
       await sleep(VERIFY_INTERVAL_MS);
     }
     throw new Error("moderator continuation prompt was not persisted");
@@ -253,6 +286,10 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     if (event.type !== "session.status") return;
     const status = event.properties?.status?.type;
     if (status === "busy") {
+      const session = get(sessionID);
+      session.generation += 1;
+      session.abort?.abort();
+      session.abort = null;
       enqueue(sessionID, { type: "STATUS_BUSY" });
       return;
     }
@@ -264,12 +301,17 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
   const idle = async (sessionID: string): Promise<void> => {
     try {
       const session = get(sessionID);
+      if (session.replayInFlight) return;
+      await ensureRestored(sessionID, session);
       const [messages, todoResult] = await Promise.all([
         loadMessages(input.client, sessionID),
         input.client.session.todo({ path: { id: sessionID } }),
       ]);
       const loaded = buildContext(messages, requireData(todoResult, "moderator session.todo"), session, false);
       if (loaded.turn.newCycle) {
+        session.generation += 1;
+        session.abort?.abort();
+        session.abort = null;
         enqueue(sessionID, { type: "NEW_USER_CYCLE", originUserID: loaded.originUserID, sameBranch: loaded.turn.blockerDiscussion });
       }
       enqueue(sessionID, { type: "TURN_ENDED", turn: loaded.turn });
@@ -282,6 +324,12 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     if (replayStarted.has(sessionID)) return;
     replayStarted.add(sessionID);
     try {
+      const session = get(sessionID);
+      await ensureRestored(sessionID, session);
+      session.replayInFlight = true;
+      session.generation += 1;
+      session.abort?.abort();
+      session.abort = null;
       const messages = requireData(await input.client.session.messages({ path: { id: sessionID } }), "moderator session.messages");
       const assistant = newestModeratedAssistant(messages);
       if (assistant?.info.id === undefined) throw new Error("moderator replay found no completed assistant response");
@@ -293,13 +341,13 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
           await input.client.session.revert({ path: { id: sessionID }, body: { messageID: trace.info.id } });
         }
       }
-      const session = get(sessionID);
       const todos = requireData(await input.client.session.todo({ path: { id: sessionID } }), "moderator session.todo");
-      const loaded = buildContext(messages, todos, session, false);
+      const loaded = buildContext(messages, todos, session, true);
       session.context = loaded;
       enqueue(sessionID, { type: "REPLAY", turn: loaded.turn });
     } catch (error) {
       replayStarted.delete(sessionID);
+      get(sessionID).replayInFlight = false;
       const message = error instanceof Error ? error.message : String(error);
       if (isContextLimit(message)) await writeTrace(sessionID, get(sessionID), undefined, message);
       toasts.push(sessionID, toast("error", message));
@@ -333,9 +381,8 @@ function buildContext(messages: readonly MessageFact[], todos: readonly TodoFact
     agentMode: assistant !== undefined && isAnswer(assistant) ? "answer" : "build",
     todosOpen: todos.filter((todo) => todo.status !== "completed").length,
     terminal: assistant !== undefined && isTerminal(assistant),
-    assistantPresent: response.length > 0,
     duplicate: !force && assistant?.info.id !== undefined && assistant.info.id === session.state.lastTerminalAssistantID,
-    compaction: assistant?.info.summary === true || assistant?.info.agent === "compaction",
+    compaction: assistant !== undefined && isCompaction(assistant),
     assistantError: assistant?.info.error !== undefined && assistant.info.error !== null,
     userNewer: following.some((message) => message.info.role === "user" && !isInjectedUser(message) && !session.moderatorMessageIDs.has(message.info.id ?? "")),
     moderatorTrace: assistant !== undefined && isInjectedUser(assistant),

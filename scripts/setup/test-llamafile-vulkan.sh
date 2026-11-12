@@ -159,7 +159,12 @@ rm -rf "$probe_dir"
 
 if [ -n "${MODEL:-}" ]; then
     printf '\n=== Phase 5: MODEL quick check (%s) ===\n' "$MODEL"
-    model_dir="${WS_MODELS_DIR:-$PROJECT_ROOT/models}/$MODEL"
+    models_root="${WS_MODELS_DIR:-}"
+    if [ -z "$models_root" ]; then
+        fail "WS_MODELS_DIR is not set (run through make)"
+        models_root="/nonexistent"
+    fi
+    model_dir="$models_root/$MODEL"
     gguf=""
     count=0
     while IFS= read -r -d '' f; do

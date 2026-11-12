@@ -1,4 +1,5 @@
 import type {
+  AgentMode,
   DecisionType,
   Effect,
   ModerationEvent,
@@ -62,14 +63,11 @@ export function createInitialState(): ModerationState {
 
 export function normalizeRestoredState(state: ModerationState): ModerationState {
   return {
-    phase: "IDLE",
-    inflightAssistantID: null,
+    ...createInitialState(),
     lastTerminalAssistantID: state.phase === "CLASSIFYING" ? null : state.lastTerminalAssistantID,
     realUserCycleID: state.realUserCycleID,
     consecutiveNoProgressCount: state.consecutiveNoProgressCount,
     blocker: state.blocker,
-    compactionActive: false,
-    pendingContext: null,
   };
 }
 
@@ -100,9 +98,9 @@ function dispatch(state: ModerationState, event: ModerationEvent): TransitionRes
     case "STATUS_BUSY": return result({ ...state, phase: "OBSERVING" }, [decision("status-busy")]);
     case "TURN_ENDED": return onTurnEnded(state, event.turn);
     case "CONTEXT_LOADED": return onContextLoaded(state, event.turn, event.originUserID);
-    case "VERDICT": return onVerdict(state, event.verdict, event.originUserID);
+    case "VERDICT": return onVerdict(state, event.verdict, event.agentMode, event.originUserID);
     case "CANCELLED": return result({ ...state, phase: "IDLE", inflightAssistantID: null }, [decision("cancelled", "cancelled")]);
-    case "CONTINUATION_PERSISTED": return result({ ...state, phase: "OBSERVING" }, [verifyPrompt(), decision("continuation-persisted")]);
+    case "CONTINUATION_PERSISTED": return result({ ...state, phase: "OBSERVING" }, [verifyPrompt(event.agentMode), decision("continuation-persisted")]);
     case "NEW_USER_CYCLE": return onNewUserCycle(state, event.originUserID, event.sameBranch);
     case "COMPACTION_STARTED": return result(state.compactionActive ? state : { ...state, compactionActive: true }, [decision("compaction-started")]);
     case "COMPACTION_COMPLETED": return result({ ...state, compactionActive: false }, [decision("compaction-completed")]);
@@ -165,20 +163,17 @@ function onContextLoaded(state: ModerationState, turn: TurnFact, originUserID: s
   return result({ ...next, phase: "CLASSIFYING", pendingContext: null }, [decision("checking"), toast("checking"), classify()]);
 }
 
-function onVerdict(state: ModerationState, verdict: Verdict, originUserID: string | null): TransitionResult {
+function onVerdict(state: ModerationState, verdict: Verdict, agentMode: AgentMode, originUserID: string | null): TransitionResult {
   const terminal = terminalState(state);
   if (verdict.decision === "AGENT_COMPLETE") {
-    return result(terminal, [decision("moderation-complete"), trace(verdict), toast("complete")]);
+    return result(terminal, [decision("moderation-complete"), trace(verdict, agentMode), toast("complete")]);
   }
   if (verdict.decision === "AGENT_BLOCKED") {
     const blocker = { source: "agent-blocked" as const, originUserID: originUserID ?? state.realUserCycleID };
-    return result({ ...terminal, blocker }, [decision("moderation-agent-blocked"), trace(verdict), toast("agent-blocked")]);
+    return result({ ...terminal, blocker }, [decision("moderation-agent-blocked"), trace(verdict, agentMode), toast("agent-blocked")]);
   }
   if (verdict.decision === "AGENT_STOPPED") {
     return result(terminal, [decision("moderation-user-stop"), toast("user-stop")]);
-  }
-  if (state.blocker !== null) {
-    return result(terminal, [decision("moderation-complete"), trace(verdict), toast("complete")]);
   }
   if (state.phase === "CLASSIFYING" && state.consecutiveNoProgressCount >= ESCALATION_LIMIT) {
     return result({ ...terminal, phase: "IDLE" }, [decision("moderation-escalated"), toast("escalated")]);
@@ -187,7 +182,7 @@ function onVerdict(state: ModerationState, verdict: Verdict, originUserID: strin
   if (count >= ESCALATION_LIMIT) {
     return result({ ...state, phase: "IDLE", consecutiveNoProgressCount: count, inflightAssistantID: null }, [decision("moderation-escalated"), toast("escalated")]);
   }
-  return result({ ...state, phase: "CONTINUING", consecutiveNoProgressCount: count }, [decision("moderation-continue"), trace(verdict), toast("continuing"), sendContinuation(verdict)]);
+  return result({ ...state, phase: "CONTINUING", consecutiveNoProgressCount: count }, [decision("moderation-continue"), trace(verdict, agentMode), toast("continuing"), sendContinuation(verdict, agentMode)]);
 }
 
 function onNewUserCycle(state: ModerationState, originUserID: string | null, sameBranch: boolean): TransitionResult {
@@ -250,8 +245,8 @@ function decision(decisionType: DecisionType, reason?: string): Effect {
   return reason === undefined ? { type: "WRITE_DECISION", decisionType } : { type: "WRITE_DECISION", decisionType, reason };
 }
 
-function trace(verdict?: Verdict): Effect {
-  return { type: "WRITE_TRACE", verdict };
+function trace(verdict?: Verdict, agentMode?: AgentMode): Effect {
+  return agentMode === undefined ? { type: "WRITE_TRACE", verdict } : { type: "WRITE_TRACE", verdict, agentMode };
 }
 
 function toast(kind: ToastKind): Effect {
@@ -262,12 +257,12 @@ function classify(): Effect {
   return { type: "CLASSIFY" };
 }
 
-function sendContinuation(verdict: Verdict): Effect {
-  return { type: "SEND_CONTINUATION", verdict };
+function sendContinuation(verdict: Verdict, agentMode: AgentMode): Effect {
+  return { type: "SEND_CONTINUATION", verdict, agentMode };
 }
 
-function verifyPrompt(): Effect {
-  return { type: "VERIFY_PROMPT" };
+function verifyPrompt(agentMode: AgentMode): Effect {
+  return { type: "VERIFY_PROMPT", agentMode };
 }
 
 function loadContext(): Effect {

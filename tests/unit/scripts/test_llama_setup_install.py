@@ -188,6 +188,23 @@ class TestDeployStack:
         assert "install-llamafile" in cmd
 
     @patch("workspace.scripts.llama_setup_install.subprocess.run")
+    def test_llamafile_deploy_pins_main_gpu(self, mock_run: MagicMock) -> None:
+        stack = _test_stack(
+            deploy=DeploySpec(
+                kind="llamafile",
+                model="nemotron-3.5-embed-1b",
+                gpu="vulkan",
+                flavor=None,
+                main_gpu="1",
+            ),
+        )
+        result = deploy_stack(stack, "nemotron-3.5-embed-1b")
+        assert result.success is True
+        cmd = mock_run.call_args[0][0]
+        assert "MAIN_GPU=1" in cmd
+        assert "install-llamafile" in cmd
+
+    @patch("workspace.scripts.llama_setup_install.subprocess.run")
     def test_llamaserver_deploy(self, mock_run: MagicMock) -> None:
         stack = _test_stack(
             deploy=DeploySpec(

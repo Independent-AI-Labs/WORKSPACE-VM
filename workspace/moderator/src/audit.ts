@@ -1,7 +1,7 @@
-import { appendFile, mkdir, open, readFile, rename } from "node:fs/promises";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { randomBytes } from "node:crypto";
 import type { ModerationState } from "./types.ts";
+import { atomicWrite } from "./fs-atomic.ts";
 
 export const STATE_FILE = "state.json";
 export const DECISIONS_FILE = "decisions.jsonl";
@@ -70,22 +70,11 @@ export function auditRecord(input: {
   previousState: ModerationState;
   stateSnapshot: ModerationState;
 }): Record<string, unknown> {
+  const { stateSnapshot, ...rest } = input;
   return {
     timestamp: new Date().toISOString(),
     schemaVersion: SCHEMA_VERSION,
-    ...input,
-    nextState: input.stateSnapshot,
+    ...rest,
+    nextState: stateSnapshot,
   };
-}
-
-async function atomicWrite(path: string, content: string): Promise<void> {
-  const temporary = `${path}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
-  const handle = await open(temporary, "wx", 0o600);
-  try {
-    await handle.writeFile(content, "utf8");
-    await handle.sync();
-  } finally {
-    await handle.close();
-  }
-  await rename(temporary, path);
 }

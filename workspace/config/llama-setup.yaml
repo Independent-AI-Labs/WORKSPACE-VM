@@ -19,11 +19,27 @@ stacks:
         label: 'Vulkan server .llamafile bundle'
         make_target: build-llamafile-vulkan-bundle
         make_vars: { MODEL: minicpm5-1b, MODE: server }
-        detect_glob: 'models/minicpm5-1b/*-vulkan.llamafile'
+        detect_glob: 'minicpm5-1b/*-vulkan.llamafile'
     deploy:
       kind: llamafile
       model: minicpm5-1b
       gpu: vulkan
+
+  - id: llamafile_vulkan_embedding
+    label: 'Llamafile Vulkan embeddings'
+    description: 'Portable .llamafile embedding server (text embeddings, OpenAI-compatible)'
+    prereqs: [intel_drivers, vulkan_dev]
+    build_steps:
+      - id: llamafile_vulkan_bundle_embedding
+        label: 'Vulkan embedding .llamafile bundle'
+        make_target: build-llamafile-vulkan-bundle
+        make_vars: { MODEL: nemotron-3.5-embed-1b, MODE: server }
+        detect_glob: 'nemotron-3.5-embed-1b/*-vulkan.llamafile'
+    deploy:
+      kind: llamafile
+      model: nemotron-3.5-embed-1b
+      gpu: vulkan
+      main_gpu: '1'
 
   - id: llama_cpp_vulkan
     label: 'llama.cpp Vulkan'

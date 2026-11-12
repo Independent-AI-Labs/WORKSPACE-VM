@@ -70,7 +70,13 @@ case "$SCRIPT_PATH" in
 esac
 SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
-MODEL_DIR="${WS_MODELS_DIR:-$PROJECT_ROOT/models}/$MODEL"
+MODELS_ROOT="${WS_MODELS_DIR:-}"
+if [ -z "$MODELS_ROOT" ]; then
+    printf 'error: WS_MODELS_DIR is not set\n' >&2
+    printf 'hint: run through make (Makefile.llamafile resolves the fast-storage seam)\n' >&2
+    exit 1
+fi
+MODEL_DIR="$MODELS_ROOT/$MODEL"
 ENGINE="$PROJECT_ROOT/projects/llamafile/o/llamafile/llamafile"
 ZIPALIGN="$PROJECT_ROOT/projects/llamafile/o/third_party/zipalign/zipalign"
 VULKAN_DSO="$PROJECT_ROOT/projects/llamafile/o/llamafile/ggml-vulkan.so"

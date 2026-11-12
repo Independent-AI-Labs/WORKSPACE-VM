@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { readOpenCodeConfig } from "./config.ts";
+import { VERDICT_INPUT_SCHEMA } from "./verdict.ts";
 
 export interface GenerateCall {
   providerID: string;
@@ -11,6 +12,7 @@ export interface GenerateCall {
   prompt: string;
   toolName: string;
   sessionID: string;
+  signal?: AbortSignal;
 }
 
 export interface GenerateResult {
@@ -25,6 +27,7 @@ const workspaceRoot = process.env.WORKSPACE_ROOT;
 const llmRoot = workspaceRoot ? join(workspaceRoot, "projects/opencode/packages/llm") : join(here, "../../../projects/opencode/packages/llm");
 
 export async function generateWithLLM(call: GenerateCall): Promise<GenerateResult> {
+  if (call.signal?.aborted === true) throw new Error("moderator classification was cancelled");
   const route = await providerRoute(call.providerID);
   const api = await loadApi();
   const key = await providerKey(call.providerID);
@@ -38,18 +41,11 @@ export async function generateWithLLM(call: GenerateCall): Promise<GenerateResul
     model: routed.model({ id: call.modelID, provider: call.providerID }),
     system: call.system,
     prompt: call.prompt,
+    generation: { temperature: 0 },
     tools: [{
       name: call.toolName,
       description: "Return the moderator verdict.",
-      inputSchema: {
-        type: "object",
-        properties: {
-          decision: { type: "string", enum: ["AGENT_COMPLETE", "AGENT_CONTINUING", "AGENT_STALLED", "AGENT_BLOCKED", "AGENT_STOPPED"] },
-          reason: { type: "string", enum: ["WORK_COMPLETE", "WORK_REMAINS", "NO_PROGRESS", "AWAITING_USER", "AWAITING_OPERATOR", "USER_STOP"] },
-        },
-        required: ["decision", "reason"],
-        additionalProperties: false,
-      },
+      inputSchema: VERDICT_INPUT_SCHEMA,
     }],
     toolChoice: "required",
   });

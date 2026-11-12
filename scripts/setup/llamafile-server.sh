@@ -5,7 +5,7 @@
 # 2. Loads ~/.config/llamafile/llamafile-<model>.env (systemd EnvironmentFile)
 # 3. Auto-selects best Vulkan GPU when LLAMAFILE_MAIN_GPU=auto
 # 4. Maps LLAMAFILE_* tuning knobs to LLAMA_ARG_* env vars
-# 5. exec /bin/sh <bundle.llamafile> with no CLI args (preserves embedded .args)
+# 5. exec the <bundle.llamafile> directly with no CLI args (preserves embedded .args)
 #
 # Usage: llamafile-server.sh <path-to.llamafile>
 set -euo pipefail
@@ -73,4 +73,4 @@ if [ -n "${LLAMAFILE_MAIN_GPU:-}" ] && [ "${LLAMAFILE_MAIN_GPU}" != "auto" ]; th
     export LLAMA_ARG_MAIN_GPU="$LLAMAFILE_MAIN_GPU"
 fi
 
-exec /bin/sh "$BUNDLE_PATH"
+exec "$BUNDLE_PATH"

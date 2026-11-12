@@ -28,7 +28,7 @@ CI defaults: [`workspace/config/llama-setup-defaults.yaml`](../../workspace/conf
 | 1. Hardware detect | `render`/`video` groups, `xpu-smi`, `vulkaninfo`, Vulkan GPU probe, existing builds/services | No |
 | 2. Prereqs | Intel drivers, Vulkan dev, oneAPI (per stack) via `install-intel-gpu.sh` flags | Yes |
 | 3. Build stack | Guided profile builds (engine, DSO, llama.cpp) | No |
-| 4. Bundle model | `.llamafile` bundles under `models/<name>/` | No |
+| 4. Bundle model | `.llamafile` bundles under `WS_MODELS_DIR` (`/mnt/ws-fast/models`) | No |
 | 5. Deploy service | Ansible: `llamafile-<model>` or `llamaserver@<flavor>` user units | No |
 | 6. Diagnostics | Vulkan probe, optional `xpu-smi stats`, `test-llamafile-vulkan` | No |
 
@@ -41,6 +41,7 @@ Defined in `llama-setup.yaml`:
 | ID | Label | Deploy |
 | :--- | :--- | :--- |
 | `llamafile_vulkan_server` | Llamafile Vulkan server (recommended) | `llamafile-<model>` systemd unit |
+| `llamafile_vulkan_embedding` | Llamafile Vulkan embeddings (Nemotron) | `llamafile-<model>` unit pinned to `main_gpu` (1) |
 | `llama_cpp_vulkan` | llama.cpp Vulkan | `llamaserver@vulkan` |
 | `llama_cpp_sycl` | llama.cpp SYCL | `llamaserver@sycl` |
 
@@ -81,6 +82,9 @@ make -f Makefile.llamaserver install-llamaserver FLAVOR=vulkan
 
 ## Consolidation notes
 
+- Model weights/bundles live in `WS_MODELS_DIR` (`/mnt/ws-fast/models`); the
+  checkout `models/` tree only holds tracked `.args` manifests. `make
+  sync-model-manifests MODEL=<name>` copies them into the weights root.
 - `scripts/setup/install-intel-gpu.sh`: `--monitoring-only`, `--drivers`, `--oneapi`
 - `scripts/setup/lib/gpu-toolchain-env.sh`: shared musl PATH fix for GPU builds
 - `vulkan_gpu_probe.py --cache-file`: single vulkaninfo parse per service start

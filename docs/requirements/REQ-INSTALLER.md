@@ -98,7 +98,7 @@ Every install action MUST belong to exactly one stage.
 | FR-4.3 | The host stage MUST offer fast-storage provisioning in dry-run first. |
 | FR-4.4 | The host stage MUST offer the copy-only storage migration. |
 | FR-4.5 | The host stage MUST offer hang-evidence diagnostics. |
-| FR-4.6 | The host stage MUST offer AgentCI installation and verification. |
+| FR-4.6 | The host stage MUST offer moderator installation and verification. |
 | FR-4.7 | The host stage MUST offer DATAOPS service profile selection. |
 | FR-4.8 | Auxiliary status MUST be detected from files, mounts, or commands before selection. |
 

@@ -9,7 +9,6 @@ const turn: TurnFact = {
   agentMode: "build",
   todosOpen: 0,
   terminal: true,
-  assistantPresent: true,
   duplicate: false,
   compaction: false,
   assistantError: false,
@@ -23,6 +22,10 @@ const turn: TurnFact = {
 
 function verdict(decision: Verdict["decision"], reasonCode: Verdict["reasonCode"]): Verdict {
   return { decision, reasonCode, reason: `${decision} ${reasonCode}` };
+}
+
+function verdictEvent(decision: Verdict["decision"], reasonCode: Verdict["reasonCode"], agentMode: "build" | "answer" = "build") {
+  return { type: "VERDICT" as const, verdict: verdict(decision, reasonCode), capture: { selector: "p/m", sessionID: null, attempts: 1, durationMs: 1, input: null }, originUserID: "u1", agentMode };
 }
 
 function observing(): ModerationState {
@@ -51,12 +54,7 @@ test("valid context starts classification", () => {
 test("answer mode does not override a blocker", () => {
   const answerTurn = { ...turn, agentMode: "answer" as const };
   const classifying = transition(observing(), { type: "CONTEXT_LOADED", turn: answerTurn, originUserID: "u1", todos: [] }).state;
-  const result = transition(classifying, {
-    type: "VERDICT",
-    verdict: verdict("AGENT_BLOCKED", "AWAITING_USER"),
-    capture: { selector: "p/m", sessionID: "s1", attempts: 1, durationMs: 1, input: null },
-    originUserID: "u1",
-  });
+  const result = transition(classifying, verdictEvent("AGENT_BLOCKED", "AWAITING_USER", "answer"));
   assert.equal(result.state.blocker?.source, "agent-blocked");
   assert.ok(result.effects.some((effect) => effect.type === "WRITE_TRACE"));
 });
@@ -64,11 +62,11 @@ test("answer mode does not override a blocker", () => {
 test("three stalled verdicts escalate", () => {
   let state = observing();
   state = transition(state, { type: "CONTEXT_LOADED", turn, originUserID: "u1", todos: [] }).state;
-  state = transition(state, { type: "VERDICT", verdict: verdict("AGENT_STALLED", "NO_PROGRESS"), capture: { selector: "p/m", sessionID: null, attempts: 1, durationMs: 1, input: null }, originUserID: "u1" }).state;
+  state = transition(state, verdictEvent("AGENT_STALLED", "NO_PROGRESS")).state;
   state = { ...state, phase: "CLASSIFYING", inflightAssistantID: "a2" };
-  state = transition(state, { type: "VERDICT", verdict: verdict("AGENT_STALLED", "NO_PROGRESS"), capture: { selector: "p/m", sessionID: null, attempts: 1, durationMs: 1, input: null }, originUserID: "u1" }).state;
+  state = transition(state, verdictEvent("AGENT_STALLED", "NO_PROGRESS")).state;
   state = { ...state, phase: "CLASSIFYING", inflightAssistantID: "a3" };
-  const result = transition(state, { type: "VERDICT", verdict: verdict("AGENT_STALLED", "NO_PROGRESS"), capture: { selector: "p/m", sessionID: null, attempts: 1, durationMs: 1, input: null }, originUserID: "u1" });
+  const result = transition(state, verdictEvent("AGENT_STALLED", "NO_PROGRESS"));
   assert.equal(result.state.phase, "IDLE");
   assert.ok(result.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "escalated"));
 });
@@ -145,21 +143,42 @@ test("blocker discussion does not classify", () => {
 });
 
 test("user stop writes no trace", () => {
-  const result = transition(loaded(), { type: "VERDICT", verdict: verdict("AGENT_STOPPED", "USER_STOP"), capture: capture(), originUserID: "u1" });
+  const result = transition(loaded(), verdictEvent("AGENT_STOPPED", "USER_STOP"));
   assert.equal(result.effects.some((effect) => effect.type === "WRITE_TRACE"), false);
   assert.equal(result.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "user-stop"), true);
 });
 
-test("blocker turns a later continue into completion", () => {
-  const blocked = transition(loaded(), { type: "VERDICT", verdict: verdict("AGENT_BLOCKED", "AWAITING_USER"), capture: capture(), originUserID: "u1" }).state;
+test("blocker keeps a later continue as a continuing verdict", () => {
+  const blocked = transition(loaded(), verdictEvent("AGENT_BLOCKED", "AWAITING_USER")).state;
   const again = { ...blocked, phase: "CLASSIFYING" as const, inflightAssistantID: "a2" };
-  const result = transition(again, { type: "VERDICT", verdict: verdict("AGENT_CONTINUING", "WORK_REMAINS"), capture: capture(), originUserID: "u1" });
-  assert.equal(result.effects.some((effect) => effect.type === "WRITE_DECISION" && effect.decisionType === "moderation-complete"), true);
-  assert.equal(result.effects.some((effect) => effect.type === "SEND_CONTINUATION"), false);
+  const result = transition(again, verdictEvent("AGENT_CONTINUING", "WORK_REMAINS"));
+  assert.equal(result.effects.some((effect) => effect.type === "WRITE_DECISION" && effect.decisionType === "moderation-continue"), true);
+  assert.equal(result.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "continuing"), true);
+  assert.equal(result.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "complete"), false);
+});
+
+test("answer mode continuing carries the answer mode into the corrective effects", () => {
+  const classifying = transition(observing(), { type: "CONTEXT_LOADED", turn: { ...turn, agentMode: "answer" }, originUserID: "u1", todos: [] }).state;
+  const result = transition(classifying, verdictEvent("AGENT_CONTINUING", "WORK_REMAINS", "answer"));
+  const send = result.effects.find((effect) => effect.type === "SEND_CONTINUATION");
+  const trace = result.effects.find((effect) => effect.type === "WRITE_TRACE");
+  assert.equal(send?.type === "SEND_CONTINUATION" ? send.agentMode : "", "answer");
+  assert.equal(trace?.type === "WRITE_TRACE" ? trace.agentMode : "", "answer");
+  const persisted = transition({ ...result.state, phase: "CONTINUING" }, { type: "CONTINUATION_PERSISTED", agentMode: "answer" });
+  const verify = persisted.effects.find((effect) => effect.type === "VERIFY_PROMPT");
+  assert.equal(verify?.type === "VERIFY_PROMPT" ? verify.agentMode : "", "answer");
+});
+
+test("build mode continuing carries the build mode into the corrective effects", () => {
+  const result = transition(loaded(), verdictEvent("AGENT_CONTINUING", "WORK_REMAINS"));
+  const send = result.effects.find((effect) => effect.type === "SEND_CONTINUATION");
+  const trace = result.effects.find((effect) => effect.type === "WRITE_TRACE");
+  assert.equal(send?.type === "SEND_CONTINUATION" ? send.agentMode : "", "build");
+  assert.equal(trace?.type === "WRITE_TRACE" ? trace.agentMode : "", "build");
 });
 
 test("new user cycle clears a blocker unless the branch matches", () => {
-  const blocked = transition(loaded(), { type: "VERDICT", verdict: verdict("AGENT_BLOCKED", "AWAITING_OPERATOR"), capture: capture(), originUserID: "u1" }).state;
+  const blocked = transition(loaded(), verdictEvent("AGENT_BLOCKED", "AWAITING_OPERATOR")).state;
   const cleared = transition(blocked, { type: "NEW_USER_CYCLE", originUserID: "u2", sameBranch: false });
   assert.equal(cleared.state.blocker, null);
   assert.equal(cleared.state.realUserCycleID, "u2");

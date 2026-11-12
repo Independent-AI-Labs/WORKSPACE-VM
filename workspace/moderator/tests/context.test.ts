@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildCaseState, collectToolActivity, detectsRootBlock, inBranch, newestModeratedAssistant, realUserAncestor } from "../src/context.ts";
+import { buildCaseState, detectsRootBlock, inBranch, isCompaction, newestModeratedAssistant, realUserAncestor, selectWindow } from "../src/context.ts";
 import type { MessageFact } from "../src/types.ts";
 
 function user(id: string, text: string, parentID?: string): MessageFact {
@@ -14,7 +14,7 @@ function assistant(id: string, text: string, parentID: string, extra: Partial<Me
 test("builds sections in order with mode message last", () => {
   const text = buildCaseState({ todos: [], previousResponse: "done", userMessages: ["do it"], toolActivity: [], agentMode: "answer" });
   assert.ok(text.indexOf("The agent's latest response") < text.indexOf("User request(s):"));
-  assert.ok(text.endsWith("The agent is answering a user question."));
+  assert.ok(text.endsWith("The agent is answering a user question. Judge only whether the question was answered; earlier build todos do not require work."));
 });
 
 test("tool output is truncated and older turns are excluded", () => {
@@ -32,7 +32,7 @@ test("tool output is truncated and older turns are excluded", () => {
       ],
     },
   ];
-  const activity = collectToolActivity(messages[4], messages);
+  const activity = selectWindow(messages[4], messages).toolActivity;
   assert.equal(activity.length, 1);
   assert.match(activity[0] ?? "", /\[truncated\]/);
   assert.equal(activity[0]?.includes("old"), false);
@@ -75,4 +75,8 @@ test("injected moderator line is not the real user", () => {
     assistant("a2", "next", "note"),
   ];
   assert.equal(realUserAncestor(messages[3], messages)?.info.id, "u1");
+});
+
+test("compaction mode is compaction", () => {
+  assert.equal(isCompaction(assistant("a1", "summary", "u1", { mode: "compaction" })), true);
 });

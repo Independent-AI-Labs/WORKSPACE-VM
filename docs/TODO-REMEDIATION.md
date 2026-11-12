@@ -32,5 +32,5 @@ the required fix.
 
 ## Test coverage gaps
 
-- [x] `workspace/moderator`: unit, integration, build, and installer checks run
-      through `make test-moderator`; AgentCI now covers policy and thinking only.
+- [x] `workspace/moderator`: unit, integration, build, installer, and note
+      injection checks run through `make test-moderator`; AgentCI is retired.

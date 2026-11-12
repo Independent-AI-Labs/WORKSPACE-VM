@@ -254,13 +254,20 @@ Aligned with existing workspace conventions (`projects/llama.cpp/`,
 | `projects/llamafile/` | llamafile source tree (git clone) | **Gitignored** |
 | `projects/llamafile/.cosmocc/` | cosmocc compiler (downloaded by `make setup`) | Gitignored |
 | `projects/llamafile/o/` | build outputs (`llamafile`, `zipalign`) | Gitignored |
-| `models/minicpm5-1b/MiniCPM5-1B-Q8_0.gguf` | downloaded GGUF weights | Gitignored |
+| `$WS_MODELS_DIR/minicpm5-1b/MiniCPM5-1B-Q8_0.gguf` | downloaded GGUF weights (fast disk) | Gitignored |
 | `models/minicpm5-1b/.args` | server default-args manifest | **Git** |
 | `models/minicpm5-1b/.args.chat` | chat default-args manifest | **Git** |
-| `models/minicpm5-1b/MiniCPM5-1B-Q8_0.llamafile` | server distributable artifact | Gitignored (large) |
-| `models/minicpm5-1b/MiniCPM5-1B-Q8_0-chat.llamafile` | chat distributable artifact | Gitignored (large) |
+| `$WS_MODELS_DIR/minicpm5-1b/MiniCPM5-1B-Q8_0.llamafile` | server distributable artifact | Gitignored (large) |
+| `$WS_MODELS_DIR/minicpm5-1b/MiniCPM5-1B-Q8_0-chat.llamafile` | chat distributable artifact | Gitignored (large) |
 | `Makefile.llamafile` | bundle build/clean targets | **Git** |
 | `scripts/setup/build-llamafile-bundle.sh` | bundle build script | **Git** |
+
+> **Storage seam:** weights and bundles live in the fast-storage models root
+> (`WS_MODELS_DIR`, default `/mnt/ws-fast/models` on the ext4 fast disk), not in
+> the checkout. The checkout `models/` tree holds only the tracked `.args`
+> manifests; `make sync-model-manifests MODEL=<name>` copies them into the
+> weights root before bundling. `make install-llamafile` and the Ansible role
+> resolve the same seam and fail closed when it is not mounted.
 
 > The `.args` / `.args.chat` files are tracked because they are the source of
 > truth for each bundle's default behavior - small, human-readable, reviewable.

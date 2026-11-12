@@ -129,8 +129,10 @@ def deploy_stack(stack: StackProfile, model: str) -> StepResult:
             "Makefile.llamafile",
             f"MODEL={target_model}",
             f"GPU={gpu}",
-            "install-llamafile",
         ]
+        if deploy.main_gpu:
+            make_argv.append(f"MAIN_GPU={deploy.main_gpu}")
+        make_argv.append("install-llamafile")
         label = f"deploy llamafile ({model})"
     elif deploy.kind == "llamaserver":
         flavor = deploy.flavor or "vulkan"

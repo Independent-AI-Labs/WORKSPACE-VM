@@ -44,7 +44,7 @@ repos:
         always_run: true
       - id: check-dependency-versions
         name: "Check Dependency Versions"
-        entry: "bash -c 'source /opt/workspace-ci/lib/checks.sh && _uv_bin="$(ci_uv_bin)" && _uv_dir="${_uv_bin%/*}" && export PATH="$_uv_dir:$PATH" && CI_CONFIG_DIR="$CI_CONFIG_DIR" CI_PROJECT_ROOT="$CI_PROJECT_ROOT" exec uv run python -m ci.check_dependency_versions validate --consumer-root "$PWD" --exclusions config/dependency_excludes.yaml --npm-lock package.json package-lock.json --uv-lock pyproject.toml uv.lock'"
+        entry: "uv run --project /opt/workspace-ci --no-sync python -m ci.check_dependency_versions"
         language: system
         pass_filenames: false
         always_run: true
@@ -180,7 +180,7 @@ repos:
         always_run: true
       - id: check-no-dead-imports
         name: Forbid deleting .py modules that are still imported
-        entry: "bash -c 'source /opt/workspace-ci/lib/checks.sh && ci_check_no_dead_imports'"
+        entry: "/opt/workspace-ci/scripts/run-hook ci_check_no_dead_imports"
         language: system
         pass_filenames: false
         always_run: true
@@ -193,7 +193,7 @@ repos:
 
       - id: verify-coverage
         name: Verify Test Coverage (Unit >90%, Integration >75%)
-        entry: "bash -c 'source /opt/workspace-ci/lib/checks.sh && ci_verify_coverage'"
+        entry: "/opt/workspace-ci/scripts/run-hook ci_verify_coverage"
         language: system
         stages: [pre-push]
         pass_filenames: false

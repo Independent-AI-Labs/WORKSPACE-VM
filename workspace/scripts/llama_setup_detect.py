@@ -9,6 +9,8 @@ import sys
 from pathlib import Path
 from typing import NamedTuple
 
+from dataops.storage_locations import fast_root
+
 from workspace.config_utils import PROJECT_ROOT
 from workspace.scripts.llama_setup_registry import (
     BuildStep,
@@ -19,6 +21,17 @@ from workspace.scripts.llama_setup_registry import (
 )
 
 MIN_SYSTEMCTL_COLUMNS = 4
+
+
+def _models_root() -> Path:
+    """Resolve the canonical weights root (ws-fast seam), failing closed."""
+    configured = os.environ.get("WS_MODELS_DIR")
+    if configured:
+        return Path(configured)
+    return Path(fast_root()) / "models"
+
+
+MODELS_ROOT = _models_root()
 
 
 class GroupMembership(NamedTuple):
@@ -119,10 +132,10 @@ def _step_installed(step: BuildStep) -> tuple[bool, str]:
             return True, str(step.detect_path)
         return False, f"missing {step.detect_path}"
     if step.detect_glob:
-        matches = sorted(PROJECT_ROOT.glob(step.detect_glob))
+        matches = sorted(MODELS_ROOT.glob(step.detect_glob))
         if matches:
-            return True, str(matches[0].relative_to(PROJECT_ROOT))
-        return False, f"no match for {step.detect_glob}"
+            return True, str(matches[0])
+        return False, f"no match for {step.detect_glob} under {MODELS_ROOT}"
     return False, "no detect rule"
 
 

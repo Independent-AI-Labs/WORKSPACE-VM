@@ -63,7 +63,7 @@ make install
 
 The bootstrap TUI installs selected components from the federated dependency graph. When finished, `oc` (opencode wrapper) is on your PATH.
 
-`oc` deploys the primary agents **Build**, **Plan**, and **Answer**. Answer is read-only and must verify claims before asserting them; use `oc --agent answer "question"` or switch with Tab in the TUI.
+`oc` deploys the primary agents **Build**, **Plan**, and **Answer**. Answer has read-only workspace access: edits are denied, shell is limited to read-only commands, and it must verify claims before asserting them. Use `oc --agent answer "question"` or switch with Tab in the TUI.
 
 ### Post-install (requires sudo)
 
@@ -91,10 +91,13 @@ Diagram nodes use Unicode symbols so they render on GitHub without external icon
 
 ### LLM inference (llamafile / llama.cpp)
 
-WORKSPACE-VM supports **local, sovereign LLM inference** on hardware you control (Intel GPU/SYCL, Vulkan, or CPU), so agent loops and benchmarks never depend on a vendor API. The unified entrypoint is `make llama-setup`, an interactive wizard that detects hardware, installs prerequisites, builds one stack profile, bundles weights, deploys a systemd service (or runs a local binary), and runs diagnostics. Stack profiles live in [`workspace/config/llama-setup.yaml`](workspace/config/llama-setup.yaml); GGUF weights and `.args` manifests live under `models/`. Two engine families are supported: **llamafile** (single portable `.llamafile` binary) and **llama.cpp** (compiled `llama-server` with per-backend flavors).
+WORKSPACE-VM supports **local, sovereign LLM inference** on hardware you control (Intel GPU/SYCL, Vulkan, or CPU), so agent loops and benchmarks never depend on a vendor API. The unified entrypoint is `make llama-setup`, an interactive wizard that detects hardware, installs prerequisites, builds one stack profile, bundles weights, deploys a systemd service (or runs a local binary), and runs diagnostics. Stack profiles live in [`workspace/config/llama-setup.yaml`](workspace/config/llama-setup.yaml); GGUF weights and `.llamafile` bundles live in the fast-storage models root (`WS_MODELS_DIR`, `/mnt/ws-fast/models`), while tracked `.args` manifests stay under `models/`. Two engine families are supported: **llamafile** (single portable `.llamafile` binary) and **llama.cpp** (compiled `llama-server` with per-backend flavors).
 
 ```bash
 make llama-setup
+make llama-setup-ci              # non-interactive: minicpm5-1b chat server
+make llama-setup-embedding-ci    # non-interactive: Nemotron embedding server (GPU 1)
+make -f Makefile.llamafile models-status   # resolved models root + sizes
 ```
 
 ```mermaid
@@ -116,12 +119,12 @@ flowchart TB
   subgraph diskInputs ["Wizard reads from disk"]
     direction LR
     profileConfig[/"📋 Profile catalog: workspace/config/llama-setup.yaml"/]
-    weights[("🗄️ models/: GGUF weights and .args manifests")]
+    weights[("🗄️ WS_MODELS_DIR: GGUF weights + bundles (fast disk)")]
   end
 
   subgraph llamafileStack ["📦 Llamafile stack: single portable .llamafile binary"]
     direction TB
-    bundleLf[Bundle GGUF from models/ into .llamafile]
+    bundleLf[Bundle GGUF from WS_MODELS_DIR into .llamafile]
     deployLf[Install llamafile systemd unit]
     bundleLf --> deployLf
   end
@@ -329,7 +332,7 @@ Use this table as a route map when onboarding. It shows where agent logic, enfor
 | **Workspace CI** | `/opt/workspace-ci` | Sealed enforcement engine, system-deps resolver, native hooks. |
 | **Data/Infra** | `projects/WORKSPACE-DATAOPS/` | Sovereign services (Postgres, Keycloak, Vaultwarden). |
 | **Orchestration** | `projects/` | Federated projects (TRADING, SRP, PORTAL, etc.). |
-| **LLM models** | `models/` | GGUF weights and `.args` manifests for llamafile bundles. |
+| **LLM models** | `WS_MODELS_DIR` (`/mnt/ws-fast/models`) | GGUF weights and `.llamafile` bundles. Tracked `.args` manifests stay in `models/`. |
 | **LLM setup scripts** | `scripts/setup/` | Build, GPU probe, Intel/Vulkan prereqs, Ansible wrappers. |
 | **Benchmarks** | `benchmarks/` | Config-driven inference benchmarks. |
 | **Workspace docs** | `docs/` | REQ/SPEC/TRACK documents (indexed in [`docs/README.md`](docs/README.md)). |

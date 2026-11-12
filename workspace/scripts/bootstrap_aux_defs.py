@@ -28,7 +28,7 @@ KNOWN_ACTIONS = frozenset(
         "storage-provision-fast",
         "storage-migrate",
         "install-diagnostics",
-        "install-agentci",
+        "install-moderator",
         "dataops-profiles",
     }
 )

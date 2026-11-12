@@ -23,6 +23,30 @@
 # build and only re-bundle; they never recompile the upstream tree unless you
 # invoke build-llamafile-engine / build-llamafile-vulkan explicitly.
 
+# Canonical model-weights root: WS_MODELS_DIR or the DATAOPS fast-storage seam.
+# Never the checkout (models/ lives on encrypted storage).
+MODELS_DIR = $(shell bash scripts/setup/lib/models-root.sh)
+
+.PHONY: require-models
+require-models:
+	@test -n "$(MODELS_DIR)" || { \
+		echo "error: models root unresolved; run the WORKSPACE-DATAOPS fast-storage migration" >&2; \
+		exit 1; \
+	}
+
+.PHONY: models-status
+models-status: require-models ## Show resolved models root and per-model sizes
+	@printf 'models root: %s\n' "$(MODELS_DIR)"
+	@du -sh "$(MODELS_DIR)"/*
+
+.PHONY: sync-model-manifests
+sync-model-manifests: require-models
+ifeq ($(MODEL),)
+	$(error MODEL is required. Usage: make sync-model-manifests MODEL=<dir>)
+endif
+	@mkdir -p "$(MODELS_DIR)/$(MODEL)"
+	@find "models/$(MODEL)" -maxdepth 1 -type f -name '.args*' -exec cp -fv {} "$(MODELS_DIR)/$(MODEL)/" \;
+
 # ==============================================================================
 # Engine + Vulkan DSO - delegate to scripts/setup/build-llamafile-*.sh
 # ==============================================================================
@@ -37,7 +61,7 @@ build-llamafile-vulkan: ## Build ggml-vulkan.so from projects/llamafile/
 
 .PHONY: test-llamafile-vulkan
 test-llamafile-vulkan: ## Test llamafile Vulkan (unit + backend_ops + runtime probe)
-	@bash scripts/setup/test-llamafile-vulkan.sh
+	@WS_MODELS_DIR="$(MODELS_DIR)" bash scripts/setup/test-llamafile-vulkan.sh
 
 .PHONY: clean-llamafile-vulkan
 clean-llamafile-vulkan: ## Remove staged ggml-vulkan.so artifacts
@@ -50,26 +74,26 @@ clean-llamafile-vulkan: ## Remove staged ggml-vulkan.so artifacts
 # ==============================================================================
 
 .PHONY: build-llamafile
-build-llamafile: ## Build .llamafile bundle(s): MODEL=<dir> MODE=(server|chat|all, default all)
+build-llamafile: require-models sync-model-manifests ## Build .llamafile bundle(s): MODEL=<dir> MODE=(server|chat|all, default all)
 ifeq ($(MODEL),)
 	$(error MODEL is required. Usage: make build-llamafile MODEL=minicpm5-1b MODE=chat)
 endif
-	@bash scripts/setup/build-llamafile-bundle.sh --model $(MODEL) --mode $(or $(MODE),all) --gpu $(or $(GPU),cpu)
+	@WS_MODELS_DIR="$(MODELS_DIR)" bash scripts/setup/build-llamafile-bundle.sh --model $(MODEL) --mode $(or $(MODE),all) --gpu $(or $(GPU),cpu)
 
 .PHONY: build-llamafile-vulkan-bundle
-build-llamafile-vulkan-bundle: build-llamafile-vulkan ## Build Vulkan .llamafile: MODEL=<dir> MODE=(server|chat|all)
+build-llamafile-vulkan-bundle: build-llamafile-vulkan require-models sync-model-manifests ## Build Vulkan .llamafile: MODEL=<dir> MODE=(server|chat|all)
 ifeq ($(MODEL),)
 	$(error MODEL is required. Usage: make build-llamafile-vulkan-bundle MODEL=minicpm5-1b)
 endif
-	@bash scripts/setup/build-llamafile-bundle.sh --model $(MODEL) --mode $(or $(MODE),server) --gpu vulkan
+	@WS_MODELS_DIR="$(MODELS_DIR)" bash scripts/setup/build-llamafile-bundle.sh --model $(MODEL) --mode $(or $(MODE),server) --gpu vulkan
 
 .PHONY: clean-llamafile
-clean-llamafile: ## Remove built .llamafile bundle(s) for MODEL=<dir>
+clean-llamafile: require-models ## Remove built .llamafile bundle(s) for MODEL=<dir>
 ifeq ($(MODEL),)
 	$(error MODEL is required. Usage: make clean-llamafile MODEL=minicpm5-1b)
 endif
-	@rm -fv models/$(MODEL)/*.llamafile
-	@echo "Removed .llamafile outputs under models/$(MODEL)/"
+	@rm -fv $(MODELS_DIR)/$(MODEL)/*.llamafile
+	@echo "Removed .llamafile outputs under $(MODELS_DIR)/$(MODEL)/"
 
 # ==============================================================================
 # Service Targets - systemd user unit llamafile-<model>.service
@@ -88,13 +112,13 @@ endif
 # ==============================================================================
 
 .PHONY: install-llamafile
-install-llamafile: ## Build (if needed) and deploy systemd unit for MODEL=<dir> [GPU=vulkan]
+install-llamafile: require-models ## Build (if needed) and deploy systemd unit for MODEL=<dir> [GPU=vulkan] [MAIN_GPU=<idx>]
 ifeq ($(MODEL),)
 	$(error MODEL is required. Usage: make install-llamafile MODEL=minicpm5-1b [GPU=vulkan])
 endif
 	@if [ "$(or $(GPU),cpu)" = "vulkan" ]; then \
 		_found=0; \
-		for _bundle in models/$(MODEL)/*-vulkan.llamafile; do \
+		for _bundle in $(MODELS_DIR)/$(MODEL)/*-vulkan.llamafile; do \
 			if [ -f "$$_bundle" ]; then _found=1; break; fi; \
 		done; \
 		if [ "$$_found" -eq 0 ]; then \
@@ -103,7 +127,7 @@ endif
 		fi; \
 	else \
 		_found=0; \
-		for _bundle in models/$(MODEL)/*.llamafile; do \
+		for _bundle in $(MODELS_DIR)/$(MODEL)/*.llamafile; do \
 			case "$$_bundle" in *-chat.llamafile|*-vulkan.llamafile) continue ;; esac; \
 			if [ -f "$$_bundle" ]; then _found=1; break; fi; \
 		done; \
@@ -121,6 +145,8 @@ endif
 			-e "llama_model=$(MODEL)" \
 			-e "llamafile_gpu=$(or $(GPU),vulkan)" \
 			-e "llamafile_bundle=$(LLAMAFILE_BUNDLE)" \
+			-e "models_dir=$(MODELS_DIR)" \
+			-e "llamafile_main_gpu=$(or $(MAIN_GPU),auto)" \
 			llamafile.yml
 	@echo "✅ llamafile-$(MODEL) deployed"
 
@@ -170,3 +196,25 @@ list-llamafile: ## List all installed llamafile-* units
 benchmark-llamafile-transcript-classifier: ## Cached replay; SESSION env for subsets
 	@uv run -m scripts.benchmark.llamafile_transcript_classifier \
 		$(if $(SESSION),$(foreach s,$(SESSION),--session $(s)),)
+
+# ==============================================================================
+# Embedding throughput - measure a running llama(server|file) embeddings endpoint
+# against real OpenCode user messages pulled from the local SQLite shards.
+#
+# Usage:
+#   make benchmark-embedding-throughput                        # default endpoint
+#   make benchmark-embedding-throughput BASE_URL=http://host:8766 LIMIT=200
+#   make test-embedding-throughput                             # integration test
+# ==============================================================================
+
+.PHONY: benchmark-embedding-throughput
+benchmark-embedding-throughput: ## Measure embeddings/sec on OpenCode user messages
+	@$(UV) run -m scripts.benchmark.embedding_throughput \
+		$(if $(BASE_URL),--base-url $(BASE_URL),) \
+		--limit $(or $(LIMIT),200) \
+		--batch-size $(or $(BATCH_SIZE),16)
+
+.PHONY: test-embedding-throughput
+test-embedding-throughput: ## Persistent integration test for embedding throughput
+	@$(UV) run python -m pytest tests/integration/test_embedding_throughput.py \
+		-v -m integration --timeout=180

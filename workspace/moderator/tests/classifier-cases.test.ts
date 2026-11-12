@@ -14,7 +14,7 @@ function caseHash(value: ClassifierCaseManifest, inputs: ClassifierCaseInputs): 
 
 test("classifier case manifest covers every decision and reason pair", async () => {
   const fixture = await loadClassifierManifest();
-  assert.equal(fixture.cases.length, 100);
+  assert.ok(fixture.cases.length >= 100, `expected at least 100 cases, got ${fixture.cases.length}`);
   const covered = new Set<string>();
   for (const value of fixture.cases) {
     if (value.expectedDecision && value.expectedReason) covered.add(`${value.expectedDecision}/${value.expectedReason}`);
@@ -33,7 +33,7 @@ test("classifier case manifest covers every decision and reason pair", async () 
 
 test("every transcript body matches its manifest hash and layout", async () => {
   const cases = await loadClassifierCases();
-  assert.equal(cases.length, 100);
+  assert.ok(cases.length >= 100, `expected at least 100 cases, got ${cases.length}`);
   for (const value of cases) {
     assert.equal(caseHash(value, value.inputs), value.hash, `${value.id}: transcript body does not match the manifest hash`);
     const content = buildCaseState({

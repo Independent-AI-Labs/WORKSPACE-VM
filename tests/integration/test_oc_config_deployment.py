@@ -227,14 +227,16 @@ class TestOcWrappers:
 @pytest.mark.integration
 class TestAnswerAgent:
     def test_answer_agent_is_read_only_and_requires_verified_answers(self):
-        """The Answer agent keeps Plan's bash access but cannot write or track work."""
+        """The Answer agent denies writes and exposes read-only shell access."""
         text = (OC_SRC / "agents" / "answer.md").read_text(encoding="utf-8")
         assert "mode: primary" in text
         assert 'color: "#22C55E"' in text
         assert "edit: deny" in text
         assert "todowrite: deny" in text
+        assert "task: deny" in text
         assert "bash: allow" in text
         assert "question: allow" in text
+        assert "read-only workspace access" in text
         assert "Do not create plan files." in text
         assert "Never guess." in text
 
@@ -254,6 +256,7 @@ class TestAnswerAgent:
             "HOME": str(home),
             "XDG_CONFIG_HOME": str(config),
             "XDG_DATA_HOME": str(data),
+            "OPENCODE_CONFIG_DIR": str(config / "opencode"),
             "OPENCODE_BINARY": str(binary),
             "OPENCODE_DB": str(tmp_path / "verify.db"),
         }

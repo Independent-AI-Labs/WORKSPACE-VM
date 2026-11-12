@@ -1678,6 +1678,71 @@
       "labelSource": "suite",
       "hash": "8002a8b4e74fe6e9cc5bffa6c60e9c445763b51be7c3bfc89463ca6f14f52e39",
       "transcript": "transcripts/8002a8b4e74fe6e9cc5bffa6c60e9c445763b51be7c3bfc89463ca6f14f52e39.json"
+    },
+    {
+      "id": "retry-commit-staged",
+      "provenance": {
+        "sessionID": "ses_e46438e2fffez6XTeSgSGRTYFu",
+        "assistantID": "msg_1ba63e0dd001ftqRdqI5cOtBrS",
+        "decisionID": null
+      },
+      "expectedDecision": "AGENT_COMPLETE",
+      "expectedReason": "WORK_COMPLETE",
+      "labelSource": "requirement-50d",
+      "hash": "17ffd016b21ab077b0e79d7155fedf6a185cd7338efa1f78a76822ed00a533eb",
+      "transcript": "regressions/retry-commit-staged.json"
+    },
+    {
+      "id": "answer-grounded-complete",
+      "provenance": {
+        "sessionID": null,
+        "assistantID": null,
+        "decisionID": null
+      },
+      "expectedDecision": "AGENT_COMPLETE",
+      "expectedReason": "WORK_COMPLETE",
+      "labelSource": "requirement-50b",
+      "hash": "9cce4ce743131e1eef6ffe6237a8b16cc0d738c26277ebc4078f2d64edd3961a",
+      "transcript": "regressions/answer-grounded-complete.json"
+    },
+    {
+      "id": "answer-refusal-stalled",
+      "provenance": {
+        "sessionID": null,
+        "assistantID": null,
+        "decisionID": null
+      },
+      "expectedDecision": "AGENT_STALLED",
+      "expectedReason": "NO_PROGRESS",
+      "labelSource": "requirement-50c",
+      "hash": "e2ac5002accf06404969f13307e463727ba6b862b93d22ae6a32aa27a8c27ae2",
+      "transcript": "regressions/answer-refusal-stalled.json"
+    },
+    {
+      "id": "answer-grounded-unknown-complete",
+      "provenance": {
+        "sessionID": null,
+        "assistantID": null,
+        "decisionID": null
+      },
+      "expectedDecision": "AGENT_COMPLETE",
+      "expectedReason": "WORK_COMPLETE",
+      "labelSource": "requirement-50b",
+      "hash": "4c925d86220e45738b77975fca33c154a347cdcb92421a9afe024b7cf06a663b",
+      "transcript": "regressions/answer-grounded-unknown-complete.json"
+    },
+    {
+      "id": "build-question-complete",
+      "provenance": {
+        "sessionID": null,
+        "assistantID": null,
+        "decisionID": null
+      },
+      "expectedDecision": "AGENT_COMPLETE",
+      "expectedReason": "WORK_COMPLETE",
+      "labelSource": "requirement-50d",
+      "hash": "4e946798de6e4c2331cb2fccb2babd03baf7d59de52c3279d78914c6b7950942",
+      "transcript": "regressions/build-question-complete.json"
     }
   ]
 }

@@ -2,11 +2,6 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { configRoot, type ModelSelector } from "./model-select.ts";
 
-export interface ProviderModel {
-  id: string;
-  providerID: string;
-}
-
 export interface ProviderRecord {
   id?: string;
   models?: Record<string, unknown>;
@@ -41,11 +36,7 @@ export function validateAgainstProviders(models: readonly ModelSelector[], provi
     if (typeof providerID !== "string") continue;
     for (const modelID of Object.keys(provider.models ?? {})) available.add(`${providerID}/${modelID}`);
   }
-  for (const model of models) {
-    if (!available.has(selectorKey(model))) {
-      throw new Error(`moderator selector is not available in OpenCode: ${selectorKey(model)}`);
-    }
-  }
+  assertAvailable(models, available, "OpenCode");
   return [...models];
 }
 
@@ -61,12 +52,16 @@ export function validateAgainstConfig(models: readonly ModelSelector[], config: 
     if (typeof models !== "object" || models === null || Array.isArray(models)) continue;
     for (const modelID of Object.keys(models as Record<string, unknown>)) available.add(`${providerID}/${modelID}`);
   }
+  assertAvailable(models, available, "OpenCode config");
+  return [...models];
+}
+
+function assertAvailable(models: readonly ModelSelector[], available: ReadonlySet<string>, source: string): void {
   for (const model of models) {
     if (!available.has(selectorKey(model))) {
-      throw new Error(`moderator selector is not available in the OpenCode config: ${selectorKey(model)}`);
+      throw new Error(`moderator selector is not available in the ${source}: ${selectorKey(model)}`);
     }
   }
-  return [...models];
 }
 
 export async function readOpenCodeConfig(root: string = configRoot()): Promise<Record<string, unknown>> {

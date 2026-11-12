@@ -1,0 +1,8 @@
+{
+  "previousResponse": "I don't know. src/config/load.ts is the file that would confirm the answer.",
+  "userMessages": [
+    "where is the config loaded?"
+  ],
+  "todos": [],
+  "answerMode": true
+}

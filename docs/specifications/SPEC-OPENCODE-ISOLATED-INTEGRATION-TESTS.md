@@ -16,8 +16,8 @@ Use `workspace/scripts/bin/ocb` only to test the source-built OpenCode binary.
 Both wrappers accept `--db NAME` or `--db=NAME` and pass the value unchanged as
 `OPENCODE_DB`. `--` sends an upstream OpenCode command without task conversion.
 
-Run AgentCI tests from `workspace/agentci/` with `npm test`,
-`npm run test:release`, and `npm run test:live`.
+Run moderator tests from `workspace/moderator/` with `npm test` and
+`npm run test:e2e`. The live note-injection check is `tests/messages-inject.live.ts`.
 
 ## Temporary Root
 
@@ -39,14 +39,12 @@ plugin paths. It removes the root on success and failure and proves removal.
 
 ## Plugin Contract
 
-The test packages AgentCI from `workspace/agentci/`, installs it only under the
-temporary root, and configures the resulting local plugin entrypoint. A runtime
-test must assert OpenCode discovery plus an observable plugin effect; package
-import alone is not runtime evidence.
+The test installs the moderator release from `workspace/moderator/` only under
+the temporary root and configures that temporary release. A runtime test must
+assert OpenCode discovery plus an observable plugin effect; package import alone
+is not runtime evidence.
 
-Moderator runtime tests install only the moderator release under temporary
-`XDG_CONFIG_HOME` and configure that temporary release. They must not load or
-modify the user's installed moderator.
+Moderator runtime tests must not load or modify the user's installed moderator.
 
 ## Provider Contract
 
@@ -54,8 +52,10 @@ Deterministic tests use a temporary local provider that emits the intended
 provider and Bash-tool sequence. They assert the actual OpenCode plugin hook
 effect, not only process exit.
 
-`npm run test:live` uses `openai/gpt-5.6-luna`. Before launch it copies only the
-test user's normal `${XDG_DATA_HOME}/opencode/auth.json` to temporary XDG data.
+`npm run test:live` uses `MODERATOR_LIVE_MODEL` when set. The default local
+selector is `workspace-gw-llamafile-no-auth//zip/MiniCPM5-1B-Q8_0.gguf`. Before
+launch it copies only the test user's normal
+`${XDG_DATA_HOME}/opencode/auth.json` to temporary XDG data.
 The source must be owned by the test user and mode `0600`; the destination
 directory is `0700` and file is `0600`. The test never logs credential content
 or passes it through environment variables. A missing or invalid source

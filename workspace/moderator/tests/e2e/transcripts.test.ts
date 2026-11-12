@@ -82,5 +82,5 @@ for (const item of cases) {
   labeled += 1;
   process.stdout.write(`${item.id} got=${verdict ? `${verdict.decision}/${verdict.reasonCode}` : "ERROR"} traces=${result.traces.length} continuations=${result.continuations} ${mismatch ?? "ok"}\n`);
 }
-assert.equal(labeled, 100);
+assert.equal(labeled, cases.length);
 assert.equal(labeledMatched, labeled);

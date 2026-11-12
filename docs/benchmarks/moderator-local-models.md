@@ -2,6 +2,10 @@
 
 Date: 2026-11-05
 
+Historical note: the classifier prompt gained explicit answer-mode and user-question
+rules after this run. These scores predate that change and are not comparable to
+later runs.
+
 Those runs used a hand-set 2048 context. That flag is removed. Context comes from `MODERATOR_CTX` (default 32768).
 
 Ports: 8091, 8092, 8093. Two Arc A770s are present. Each server process mapped Vulkan.

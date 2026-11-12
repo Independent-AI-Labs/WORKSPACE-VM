@@ -9,7 +9,7 @@
   vars:
     ansible_python_interpreter: '{{ ansible_playbook_python }}'
     llama_model: minicpm5-1b
-    llamafile_dir: "{{ playbook_dir }}/../models/{{ llama_model }}"
+    llamafile_dir: "{{ models_dir }}/{{ llama_model }}"
     llamafile_gpu: "{{ lookup('env', 'LLAMAFILE_GPU') | default('vulkan', true) }}"
     llamafile_bundle: "{{ lookup('env', 'LLAMAFILE_BUNDLE') | default('', true) }}"
     llamafile_port: "{{ lookup('env', 'LLAMAFILE_PORT') | default('8765', true) }}"

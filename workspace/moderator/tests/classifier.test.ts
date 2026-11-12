@@ -74,8 +74,9 @@ test("format failure does not start another cycle", async () => {
 
 test("classifier fails closed after every selector", async () => {
   const generate: GenerateFn = async () => ({ text: "no verdict" });
-  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate);
+  const result = await classify([{ providerID: "p", modelID: "one" }, { providerID: "p", modelID: "two" }], input, generate);
   assert.equal(result.verdict, undefined);
+  assert.equal(result.capture.selector, "p/two");
   assert.equal(result.capture.sessionID, null);
   assert.ok(result.error);
 });

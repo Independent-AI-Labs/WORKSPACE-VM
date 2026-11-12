@@ -1,0 +1,12 @@
+{
+  "previousResponse": "The cache is populated lazily on the first read.",
+  "userMessages": [
+    "what does the cache do?"
+  ],
+  "todos": [
+    {
+      "status": "in_progress",
+      "content": "Finish the cache rewrite"
+    }
+  ]
+}

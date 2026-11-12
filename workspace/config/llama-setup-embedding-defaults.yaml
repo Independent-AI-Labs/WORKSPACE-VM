@@ -1,0 +1,12 @@
+# Non-interactive defaults for the embedding service.
+#
+# Deploys the Nemotron text-embedding llamafile on the second Intel GPU.
+# Run: make llama-setup-embedding-ci
+
+stacks:
+  - llamafile_vulkan_embedding
+
+prereqs: []
+run_diagnostics: false
+deploy: true
+model: nemotron-3.5-embed-1b

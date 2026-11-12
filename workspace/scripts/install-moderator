@@ -11,6 +11,7 @@ MODERATOR_DIR="${WORKSPACE_ROOT}/workspace/moderator"
 SOURCE_SERVER="${MODERATOR_DIR}/dist/server.js"
 SOURCE_TUI="${MODERATOR_DIR}/dist/tui.js"
 SOURCE_MODELS="${WORKSPACE_ROOT}/workspace/config/opencode/moderator/models.template.json"
+SOURCE_NOTE="${WORKSPACE_ROOT}/workspace/config/opencode/moderator/user-note.md"
 CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}/opencode"
 MODELS_FILE="${CONFIG_ROOT}/moderator/models.json"
 PLUGIN_DIR="${CONFIG_ROOT}/plugins"
@@ -58,6 +59,18 @@ seed_models() {
         || fail "moderator model source is invalid: ${MODELS_FILE}"
 }
 
+render_options() {
+    local dest="$1"
+    jq -n --arg note "$SOURCE_NOTE" '{userNote: $note}' > "$dest" \
+        || fail "failed to render moderator options"
+}
+
+assert_no_agentci() {
+    if [[ -e "${PLUGIN_DIR}/agentci.js" || -L "${PLUGIN_DIR}/agentci.js" || -e "${PLUGIN_DIR}/.agentci" ]]; then
+        fail "old AgentCI plugin is installed; remove ${PLUGIN_DIR}/agentci.js and ${PLUGIN_DIR}/.agentci before installing the moderator"
+    fi
+}
+
 validate_current() {
     [[ -L "$CURRENT_LINK" ]] || fail "no active moderator release"
     local release
@@ -75,15 +88,21 @@ verify_entry() {
 }
 
 verify_release() {
-    local release="$1"
+    local release="$1" note
     [[ -f "${release}/moderator.js" ]] || fail "moderator server bundle missing from release"
     [[ -f "${release}/moderator-tui.js" ]] || fail "moderator TUI bundle missing from release"
+    [[ -f "${release}/options.json" ]] || fail "moderator options missing from release"
+    note="$(jq -er '.userNote | select(type == "string" and length > 0)' "${release}/options.json")" \
+        || fail "moderator options must reference a non-empty userNote path"
+    [[ -f "$note" ]] || fail "configured moderator user note is missing: ${note}"
 }
 
 install() {
     require_tools
+    assert_no_agentci
     build_bundle
     [[ -f "$SOURCE_MODELS" ]] || fail "moderator model template is missing"
+    [[ -f "$SOURCE_NOTE" ]] || fail "moderator user note is missing: ${SOURCE_NOTE}"
     seed_models
     if [[ -L "$CURRENT_LINK" ]]; then
         validate_current
@@ -102,7 +121,8 @@ install() {
     trap 'rm -rf "$stage"' EXIT
     cp "$SOURCE_SERVER" "${stage}/moderator.js"
     cp "$SOURCE_TUI" "${stage}/moderator-tui.js"
-    release_id="$(cksum "${stage}/moderator.js" "${stage}/moderator-tui.js" | cksum | cut -d ' ' -f 1)"
+    render_options "${stage}/options.json"
+    release_id="$(cksum "${stage}/moderator.js" "${stage}/moderator-tui.js" "${stage}/options.json" | cksum | cut -d ' ' -f 1)"
     release="${RELEASES_DIR}/${release_id}"
     if [[ -d "$release" ]]; then
         rm -rf "$stage"
@@ -127,30 +147,47 @@ install() {
 
 verify() {
     require_tools
+    assert_no_agentci
     validate_current
-    local release
+    local release expected
     release="$(readlink -f "$CURRENT_LINK")"
     verify_entry "$SERVER_LINK" moderator.js
     verify_entry "$TUI_LINK" moderator-tui.js
     verify_release "$release"
     if [[ -f "$SOURCE_SERVER" ]]; then cmp "$SOURCE_SERVER" "${release}/moderator.js"; fi
     if [[ -f "$SOURCE_TUI" ]]; then cmp "$SOURCE_TUI" "${release}/moderator-tui.js"; fi
+    if [[ -f "$SOURCE_NOTE" ]]; then
+        expected="$(mktemp)"
+        render_options "$expected"
+        cmp "$expected" "${release}/options.json"
+        rm -f "$expected"
+    fi
     printf 'verified active moderator release: %s\n' "$release"
 }
 
 status() {
     validate_current
-    local release
+    local release expected
     release="$(readlink -f "$CURRENT_LINK")"
     printf 'active release: %s\n' "$release"
     if [[ -f "$MODELS_FILE" ]]; then
         printf 'model source: %s\n' "$MODELS_FILE"
     fi
-    if [[ -f "$SOURCE_SERVER" && -f "${release}/moderator.js" ]] && cmp -s "$SOURCE_SERVER" "${release}/moderator.js"; then
-        printf 'source drift: none\n'
-    else
+    if [[ ! -f "$SOURCE_SERVER" || ! -f "$SOURCE_TUI" || ! -f "$SOURCE_NOTE" ]]; then
         printf 'source drift: detected\n'
+        return
     fi
+    expected="$(mktemp)"
+    render_options "$expected"
+    if cmp -s "$SOURCE_SERVER" "${release}/moderator.js" \
+        && cmp -s "$SOURCE_TUI" "${release}/moderator-tui.js" \
+        && cmp -s "$expected" "${release}/options.json"; then
+        rm -f "$expected"
+        printf 'source drift: none\n'
+        return
+    fi
+    rm -f "$expected"
+    printf 'source drift: detected\n'
 }
 
 uninstall() {

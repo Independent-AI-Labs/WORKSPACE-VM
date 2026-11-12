@@ -1,6 +1,6 @@
-import { mkdir, open, readFile, rename } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { randomBytes } from "node:crypto";
+import { atomicWrite } from "./fs-atomic.ts";
 
 export interface ModelSelector {
   providerID: string;
@@ -28,7 +28,6 @@ export function parseModels(raw: unknown): ModelSelector[] {
     throw new Error("moderator models.json requires a non-empty models array");
   }
   const result: ModelSelector[] = [];
-  const seen = new Set<string>();
   for (const entry of models) {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
       throw new Error("moderator model entry must be an object");
@@ -42,11 +41,9 @@ export function parseModels(raw: unknown): ModelSelector[] {
     if (typeof modelID !== "string" || modelID.length === 0) {
       throw new Error("moderator model entry requires a non-empty modelID");
     }
-    const key = `${providerID}/${modelID}`;
-    if (seen.has(key)) throw new Error(`moderator model entry is duplicated: ${key}`);
-    seen.add(key);
     result.push({ providerID, modelID });
   }
+  assertSelectors(result, "moderator models.json requires a non-empty models array");
   return result;
 }
 
@@ -64,16 +61,7 @@ export async function readModels(path: string = modelsPath()): Promise<ModelSele
 }
 
 export async function writeModels(models: readonly ModelSelector[], path: string = modelsPath()): Promise<void> {
-  if (models.length === 0) throw new Error("moderator model list must not be empty");
-  const keys = new Set<string>();
-  for (const model of models) {
-    if (model.providerID.length === 0 || model.modelID.length === 0) {
-      throw new Error("moderator model selector requires providerID and modelID");
-    }
-    const key = `${model.providerID}/${model.modelID}`;
-    if (keys.has(key)) throw new Error(`moderator model selector is duplicated: ${key}`);
-    keys.add(key);
-  }
+  assertSelectors(models, "moderator model list must not be empty");
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   await atomicWrite(path, `${JSON.stringify({ models }, null, 2)}\n`);
 }
@@ -98,19 +86,19 @@ export function parseSelectorList(value: string): ModelSelector[] {
     }
     models.push({ providerID: part.slice(0, slash), modelID: part.slice(slash + 1) });
   }
-  const keys = new Set(models.map((model) => `${model.providerID}/${model.modelID}`));
-  if (keys.size !== models.length) throw new Error("model list contains a duplicate selector");
+  assertSelectors(models, "model list must contain provider/model selectors");
   return models;
 }
 
-async function atomicWrite(path: string, content: string): Promise<void> {
-  const temporary = `${path}.tmp-${process.pid}-${randomBytes(6).toString("hex")}`;
-  const handle = await open(temporary, "wx", 0o600);
-  try {
-    await handle.writeFile(content, "utf8");
-    await handle.sync();
-  } finally {
-    await handle.close();
+function assertSelectors(models: readonly ModelSelector[], emptyMessage: string): void {
+  if (models.length === 0) throw new Error(emptyMessage);
+  const keys = new Set<string>();
+  for (const model of models) {
+    if (model.providerID.length === 0 || model.modelID.length === 0) {
+      throw new Error("moderator model selector requires providerID and modelID");
+    }
+    const key = `${model.providerID}/${model.modelID}`;
+    if (keys.has(key)) throw new Error(`moderator model selector is duplicated: ${key}`);
+    keys.add(key);
   }
-  await rename(temporary, path);
 }

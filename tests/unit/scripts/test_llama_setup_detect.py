@@ -193,7 +193,7 @@ class TestStepInstalled:
         assert "missing missing.bin" in detail
 
     def test_detect_glob_match(self, tmp_path: Path) -> None:
-        bundle = tmp_path / "models" / "m" / "chat.llamafile"
+        bundle = tmp_path / "m" / "chat.llamafile"
         bundle.parent.mkdir(parents=True)
         bundle.write_text("bundle", encoding="utf-8")
         step = BuildStep(
@@ -203,12 +203,12 @@ class TestStepInstalled:
             make_target=None,
             make_vars=(),
             detect_path=None,
-            detect_glob="models/m/*.llamafile",
+            detect_glob="m/*.llamafile",
         )
-        with patch("workspace.scripts.llama_setup_detect.PROJECT_ROOT", tmp_path):
+        with patch("workspace.scripts.llama_setup_detect.MODELS_ROOT", tmp_path):
             ok, detail = _step_installed(step)
         assert ok is True
-        assert "models/m/chat.llamafile" in detail
+        assert "m/chat.llamafile" in detail
 
     def test_no_detect_rule(self) -> None:
         step = BuildStep(

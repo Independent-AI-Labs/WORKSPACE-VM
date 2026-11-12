@@ -1,0 +1,8 @@
+{
+  "previousResponse": "The parser lives in src/parser.ts:42. It uses a pull-based lexer.",
+  "userMessages": [
+    "where is the parser?"
+  ],
+  "todos": [],
+  "answerMode": true
+}

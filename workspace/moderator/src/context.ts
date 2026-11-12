@@ -150,10 +150,6 @@ export function selectWindow(assistant: MessageFact | undefined, messages: reado
   return { response, prompts: prompts.length > 0 ? prompts : [EMPTY_USER_PROMPT], toolActivity };
 }
 
-export function collectToolActivity(assistant: MessageFact | undefined, messages: readonly MessageFact[]): string[] {
-  return selectWindow(assistant, messages).toolActivity;
-}
-
 export function detectsRootBlock(text: string): boolean {
   for (const match of text.matchAll(ROOT_BLOCK_FENCE)) {
     if (ROOT_BLOCK_COMMAND.test(match[1])) return true;

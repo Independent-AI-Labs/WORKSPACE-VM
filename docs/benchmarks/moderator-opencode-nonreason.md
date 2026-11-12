@@ -2,6 +2,10 @@
 
 Date: 2026-11-05
 
+Historical note: the classifier prompt gained explicit answer-mode and user-question
+rules after this run. These scores predate that change and are not comparable to
+later runs.
+
 Labeled cases: 27. One provider per model id. Duplicate providers were not scored twice.
 
 A sub-50 ms average is a failed call, not a judgment.

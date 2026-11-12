@@ -76,15 +76,15 @@ features:
     enabled_by_default: true
     detect_path: ~/.config/systemd/user/hang-evidence-sampler.service
 
-  - id: agentci
-    label: AgentCI plugin
-    description: Install and verify the AgentCI OpenCode plugin release
+  - id: moderator
+    label: Response moderator
+    description: Install and verify the OpenCode response moderator release
     group: Host Services
     scope: agent
-    action: install-agentci
+    action: install-moderator
     order: 70
     enabled_by_default: true
-    detect_path: ~/.config/opencode/plugins/agentci.js
+    detect_path: ~/.config/opencode/plugins/moderator.js
 
   - id: dataops-profiles
     label: DATAOPS profiles

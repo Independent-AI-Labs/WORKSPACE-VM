@@ -20,6 +20,8 @@
     groups="$(id -nG)"
     printf 'groups: %s\n' "$groups" >> /tmp/llamafile-preflight.log
     printf '%s\n' "$groups"
+  args:
+    executable: /bin/bash
   register: _user_groups
   changed_when: false
   when: llamafile_gpu == 'vulkan'
@@ -141,7 +143,7 @@
       MODERATOR_CTX={{ lookup('env', 'MODERATOR_CTX') | default('32768', true) }}
       LLAMAFILE_VRAM_MARGIN_MIB=1024
       # auto = headless discrete GPU first, then most free VRAM; single GPU only.
-      LLAMAFILE_MAIN_GPU=auto
+      LLAMAFILE_MAIN_GPU={{ llamafile_main_gpu | default('auto') }}
       LLAMAFILE_SPLIT_MODE=none
       LLAMAFILE_THREADS=16
       {% if llamafile_model_gguf is defined %}

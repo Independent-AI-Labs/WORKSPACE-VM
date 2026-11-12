@@ -107,10 +107,8 @@ def _install_diagnostics(args: dict[str, str]) -> list[list[str]]:
     return [["make", "install-diagnostics"]]
 
 
-def _install_agentci(args: dict[str, str]) -> list[list[str]]:
+def _install_moderator(args: dict[str, str]) -> list[list[str]]:
     return [
-        ["make", "install-agentci"],
-        ["make", "verify-agentci"],
         ["make", "install-moderator"],
         ["make", "verify-moderator"],
     ]
@@ -135,7 +133,7 @@ _HANDLERS: dict[str, Callable[[dict[str, str]], list[list[str]]]] = {
     "storage-provision-fast": _storage_provision,
     "storage-migrate": _storage_migrate,
     "install-diagnostics": _install_diagnostics,
-    "install-agentci": _install_agentci,
+    "install-moderator": _install_moderator,
     "dataops-profiles": _dataops_profiles,
 }
 

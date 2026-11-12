@@ -29,9 +29,8 @@ Start here for onboarding: [`../README.md`](../README.md)
 | [`requirements/REQ-INSTALLER.md`](requirements/REQ-INSTALLER.md) | Installer lifecycle, stage boundaries, auxiliary features (Active) |
 | [`requirements/REQ-LLAMA-SETUP-TUI.md`](requirements/REQ-LLAMA-SETUP-TUI.md) | `make llama-setup` unified llama/GPU setup wizard |
 | [`requirements/REQ-LLAMAFILE-MINICPM5-1B.md`](requirements/REQ-LLAMAFILE-MINICPM5-1B.md) | MiniCPM5-1B llamafile bundles (server + chat) |
-| [`requirements/REQ-AGENTCI-RESPONSE-MODERATION.md`](requirements/REQ-AGENTCI-RESPONSE-MODERATION.md) | Standalone response moderator: in-process `LLM.generate`, adapter end-to-end transcripts, audit JSONL (Specified) |
+| [`requirements/REQ-OPENCODE-MODERATOR.md`](requirements/REQ-OPENCODE-MODERATOR.md) | Single response moderator: in-process `LLM.generate`, adapter end-to-end transcripts, audit JSONL, user-note injection (Active) |
 | [`requirements/REQ-OPENVPN.md`](requirements/REQ-OPENVPN.md) | Host and VM OpenVPN client automation |
-| [`requirements/REQ-AGENTCI.md`](requirements/REQ-AGENTCI.md) | AgentCI plugin: explicit policy files, hooks, file injection |
 | [`requirements/REQ-VM-HYPERVISOR.md`](requirements/REQ-VM-HYPERVISOR.md) | `make vm` dual isolation backends (Podman + QEMU) |
 | [`requirements/REQ-NATIVE-VM-PACKAGES.md`](requirements/REQ-NATIVE-VM-PACKAGES.md) | Native Windows, macOS, Android, and Linux end-user package workstreams |
 
@@ -45,10 +44,8 @@ Start here for onboarding: [`../README.md`](../README.md)
 | [`specifications/SPEC-INSTALLER.md`](specifications/SPEC-INSTALLER.md) | Installer registries, host TUI, storage seam writer (Active) |
 | [`specifications/SPEC-LLAMA-SETUP-TUI.md`](specifications/SPEC-LLAMA-SETUP-TUI.md) | Setup wizard phases, profiles, prereq scripts |
 | [`specifications/SPEC-LLAMAFILE-MINICPM5-1B.md`](specifications/SPEC-LLAMAFILE-MINICPM5-1B.md) | llamafile bundle format and CPU cosmocc build |
-| [`specifications/SPEC-OPENCODE-RESPONSE-MODERATOR.md`](specifications/SPEC-OPENCODE-RESPONSE-MODERATOR.md) | Superseded by REQ-AGENTCI-RESPONSE-MODERATION (historical reference) |
 | [`specifications/SPEC-OPENVPN.md`](specifications/SPEC-OPENVPN.md) | `make vpn-*` automation: bootstrap, host service, VM pipeline |
-| [`specifications/SPEC-AGENTCI.md`](specifications/SPEC-AGENTCI.md) | AgentCI TypeScript plugin design (Draft) |
-| [`specifications/SPEC-AGENTCI-RESPONSE-MODERATION.md`](specifications/SPEC-AGENTCI-RESPONSE-MODERATION.md) | Standalone moderator: in-process `LLM.generate`, adapter transcript end-to-end, FSM, audit JSONL (Specified) |
+| [`specifications/SPEC-OPENCODE-MODERATOR.md`](specifications/SPEC-OPENCODE-MODERATOR.md) | Single moderator: in-process `LLM.generate`, adapter transcript end-to-end, FSM, audit JSONL, user-note injection (Active) |
 | [`specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS.md`](specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS.md) | Temporary-root OpenCode, plugin, database, and live-provider test contract (Draft) |
 | [`specifications/SPEC-VM-HYPERVISOR.md`](specifications/SPEC-VM-HYPERVISOR.md) | Hypervisor architecture, QEMU backend, guard E2E gate |
 
@@ -62,9 +59,7 @@ Start here for onboarding: [`../README.md`](../README.md)
 
 | Document | Scope |
 |----------|-------|
-| [`proposals/RESEARCH-OPENCODE-API-FEASIBILITY-AGENTCI.md`](proposals/RESEARCH-OPENCODE-API-FEASIBILITY-AGENTCI.md) | OpenCode V1, experimental, and V2 API feasibility for AgentCI (Informative) |
 | [`proposals/MIGRATION-PLAN.md`](proposals/MIGRATION-PLAN.md) | V3 migration master plan (Active; see banner for current phase) |
-| [`proposals/IMPLEMENTATION-PLAN-OPENCODE-MODERATOR-FSM.md`](proposals/IMPLEMENTATION-PLAN-OPENCODE-MODERATOR-FSM.md) | Detailed finite-state-machine refactor backlog (Approved) |
 | [`proposals/MIGRATION-CLI-COMPONENTS-TO-DATAOPS.md`](proposals/MIGRATION-CLI-COMPONENTS-TO-DATAOPS.md) | CLI components move to WORKSPACE-DATAOPS (Executed 2026-06-01) |
 
 ### audits/ - dated audit reports
@@ -72,7 +67,6 @@ Start here for onboarding: [`../README.md`](../README.md)
 | Document | Scope |
 |----------|-------|
 | [`audits/GAP-ANALYSIS-A2A.md`](audits/GAP-ANALYSIS-A2A.md) | A2A codebase gap analysis against closed PR #10452 (Final, 2026-06-01) |
-| [`audits/AUDIT-OPENCODE-MODERATOR-DEPLOYMENT-2026-08.md`](audits/AUDIT-OPENCODE-MODERATOR-DEPLOYMENT-2026-08.md) | Moderator installer, lifecycle, and Gateway routing audit (findings confirmed; runtime acceptance pending, 2026-08-09) |
 
 ### benchmarking/
 

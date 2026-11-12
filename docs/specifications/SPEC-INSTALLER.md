@@ -78,7 +78,6 @@ Fields:
 | `storage-provision-fast` | root | `make -C projects/WORKSPACE-DATAOPS storage-provision` then apply after confirmation |
 | `storage-migrate` | agent | `make -C projects/WORKSPACE-DATAOPS storage-migrate` |
 | `install-diagnostics` | agent | `make install-diagnostics` |
-| `install-agentci` | agent | `make install-agentci` |
 | `install-moderator` | agent | `make install-moderator` |
 | `dataops-profiles` | agent | `make -C projects/WORKSPACE-DATAOPS runtime-up PROFILES=<profiles>` |
 
@@ -158,7 +157,7 @@ features:
       backup: /mnt/ws-backup
   diagnostics:
     enabled: true
-  agentci:
+  moderator:
     enabled: true
 ```
 

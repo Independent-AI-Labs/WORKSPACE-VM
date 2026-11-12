@@ -119,9 +119,9 @@ export type ToastKind = "checking" | "complete" | "agent-blocked" | "user-stop" 
 export type Effect =
   | { type: "LOAD_CONTEXT" }
   | { type: "CLASSIFY" }
-  | { type: "WRITE_TRACE"; verdict?: Verdict }
-  | { type: "SEND_CONTINUATION"; verdict: Verdict }
-  | { type: "VERIFY_PROMPT" }
+  | { type: "WRITE_TRACE"; verdict?: Verdict; agentMode?: AgentMode }
+  | { type: "SEND_CONTINUATION"; verdict: Verdict; agentMode: AgentMode }
+  | { type: "VERIFY_PROMPT"; agentMode: AgentMode }
   | { type: "SHOW_TOAST"; kind: ToastKind }
   | { type: "WRITE_DECISION"; decisionType: DecisionType; reason?: string };
 
@@ -131,7 +131,6 @@ export interface TurnFact {
   agentMode: AgentMode;
   todosOpen: number;
   terminal: boolean;
-  assistantPresent: boolean;
   duplicate: boolean;
   compaction: boolean;
   assistantError: boolean;
@@ -147,9 +146,9 @@ export type ModerationEvent = { sessionID?: string } & (
   | { type: "STATUS_BUSY" }
   | { type: "TURN_ENDED"; turn: TurnFact }
   | { type: "CONTEXT_LOADED"; turn: TurnFact; originUserID: string | null; todos: TodoFact[] }
-  | { type: "VERDICT"; verdict: Verdict; capture: ClassifierCapture; originUserID: string | null }
+  | { type: "VERDICT"; verdict: Verdict; capture: ClassifierCapture; originUserID: string | null; agentMode: AgentMode }
   | { type: "CANCELLED"; reason: string }
-  | { type: "CONTINUATION_PERSISTED" }
+  | { type: "CONTINUATION_PERSISTED"; agentMode: AgentMode }
   | { type: "NEW_USER_CYCLE"; originUserID: string | null; sameBranch: boolean }
   | { type: "COMPACTION_STARTED" }
   | { type: "COMPACTION_COMPLETED" }

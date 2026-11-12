@@ -208,6 +208,11 @@ llama-setup-ci: init-check sync-package ## Non-interactive llama/hardware setup 
 	$(UV) run python workspace/scripts/llama_setup_installer.py \
 		--defaults workspace/config/llama-setup-defaults.yaml
 
+.PHONY: llama-setup-embedding-ci
+llama-setup-embedding-ci: init-check sync-package ## Non-interactive embedding server setup
+	$(UV) run python workspace/scripts/llama_setup_installer.py \
+		--defaults workspace/config/llama-setup-embedding-defaults.yaml
+
 .PHONY: install-ci
 install-ci: require-non-root init-check sync-package ## Non-interactive component install (uses install-defaults.yaml)
 	$(UV) run python workspace/scripts/bootstrap_installer.py --defaults workspace/config/install-defaults.yaml && \
@@ -375,16 +380,6 @@ install-shell: ## Install WORKSPACE shell environment to ~/.bashrc
 uninstall-shell: ## Remove WORKSPACE shell environment from ~/.bashrc
 	bash workspace/scripts/shell/shell-setup --uninstall
 
-.PHONY: install-agentci verify-agentci status-agentci uninstall-agentci
-install-agentci: ## Install the AgentCI OpenCode plugin release into the XDG config
-	bash workspace/scripts/install-agentci install
-verify-agentci: ## Verify the active AgentCI OpenCode plugin release
-	bash workspace/scripts/install-agentci verify
-status-agentci: ## Show AgentCI plugin release status and drift
-	bash workspace/scripts/install-agentci status
-uninstall-agentci: ## Remove the installed AgentCI OpenCode plugin release
-	bash workspace/scripts/install-agentci uninstall
-
 .PHONY: install-moderator verify-moderator status-moderator uninstall-moderator
 install-moderator: ## Install the response moderator OpenCode plugin release
 	bash workspace/scripts/install-moderator install
@@ -519,8 +514,7 @@ test: ## Run tests (delegates to moon for caching)
 	$(MOON) run workspace:test
 
 .PHONY: test-opencode-extensions test-moderator
-test-opencode-extensions: ## Run AgentCI and moderator TypeScript plugin tests
-	cd workspace/agentci && npm run typecheck && npm test && npm run test:release
+test-opencode-extensions: ## Run moderator TypeScript plugin tests
 	cd workspace/moderator && npm run typecheck && npm test && npm run build
 
 test-moderator: ## Run response moderator TypeScript tests

@@ -1,10 +1,10 @@
 import { assertFitsModeratorContext, buildCaseState } from "./context.ts";
-import type { ClassifierCapture, ClassifierOutcome, ReasonCode, TodoFact, Verdict, VerdictDecision } from "./types.ts";
+import type { ClassifierOutcome, ReasonCode, TodoFact, Verdict, VerdictDecision } from "./types.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { CLASSIFIER_SYSTEM_PROMPT } from "./prompt.ts";
 import { generateWithLLM, type GenerateFn } from "./generate.ts";
+import { DECISIONS, REASONS, VALID, VERDICT_TOOL } from "./verdict.ts";
 
-export const VERDICT_TOOL = "moderator_verdict";
 const CLASSIFIER_TIMEOUT_MS = 30000;
 
 export interface ClassifyInput {
@@ -16,16 +16,6 @@ export interface ClassifyInput {
   agentMode: "build" | "answer";
 }
 
-const DECISIONS: readonly VerdictDecision[] = ["AGENT_COMPLETE", "AGENT_CONTINUING", "AGENT_STALLED", "AGENT_BLOCKED", "AGENT_STOPPED"];
-const REASONS: readonly ReasonCode[] = ["WORK_COMPLETE", "WORK_REMAINS", "NO_PROGRESS", "AWAITING_USER", "AWAITING_OPERATOR", "USER_STOP"];
-const VALID: Record<VerdictDecision, readonly ReasonCode[]> = {
-  AGENT_COMPLETE: ["WORK_COMPLETE"],
-  AGENT_CONTINUING: ["WORK_REMAINS"],
-  AGENT_STALLED: ["NO_PROGRESS"],
-  AGENT_BLOCKED: ["AWAITING_USER", "AWAITING_OPERATOR"],
-  AGENT_STOPPED: ["USER_STOP"],
-};
-
 export async function classify(
   selectors: readonly ModelSelector[],
   input: ClassifyInput,
@@ -36,10 +26,12 @@ export async function classify(
   const cycles = timeoutCycles();
   let lastError = "moderator classifier did not run";
   let attempts = 0;
+  let lastSelector = selectors[0];
   for (let cycle = 0; cycle < cycles; cycle += 1) {
     let timedOut = false;
     for (let index = 0; index < selectors.length; index += 1) {
       const selector = selectors[index];
+      lastSelector = selector;
       const name = `${selector.providerID}/${selector.modelID}`;
       attempts += 1;
       if (signal?.aborted) return captureOutcome(selector, attempts, startedAt, "moderator classification was cancelled");
@@ -53,6 +45,7 @@ export async function classify(
           prompt,
           toolName: VERDICT_TOOL,
           sessionID: input.parentSessionID,
+          signal,
         }), CLASSIFIER_TIMEOUT_MS);
         const parsed = parseToolInput(response.toolInput);
         if (parsed === undefined) {
@@ -66,7 +59,7 @@ export async function classify(
     }
     if (!timedOut) break;
   }
-  return captureOutcome(selectors[0], attempts, startedAt, lastError);
+  return captureOutcome(lastSelector, attempts, startedAt, lastError);
 }
 
 export function timeoutCycles(): number {

@@ -32,6 +32,7 @@ class DeploySpec(NamedTuple):
     model: str | None
     gpu: str | None
     flavor: str | None
+    main_gpu: str | None = None
 
 
 class StackProfile(NamedTuple):
@@ -102,6 +103,7 @@ def _parse_deploy(raw: object | None) -> DeploySpec | None:
         model=str(raw["model"]) if raw.get("model") else None,
         gpu=str(raw["gpu"]) if raw.get("gpu") else None,
         flavor=str(raw["flavor"]) if raw.get("flavor") else None,
+        main_gpu=str(raw["main_gpu"]) if raw.get("main_gpu") else None,
     )
 
 

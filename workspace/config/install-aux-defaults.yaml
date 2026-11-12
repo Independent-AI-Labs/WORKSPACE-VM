@@ -17,7 +17,7 @@ features:
     enabled: false
   diagnostics:
     enabled: true
-  agentci:
+  moderator:
     enabled: true
   dataops-profiles:
     enabled: false

@@ -5,3 +5,4 @@
 
 services:
   - llamafile-minicpm5-1b.service
+  - llamafile-nemotron-3.5-embed-1b.service
