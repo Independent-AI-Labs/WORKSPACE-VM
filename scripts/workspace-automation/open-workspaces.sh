@@ -1,7 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_SELF="${BASH_SOURCE[0]:-$0}"
+# The shell guard runs scripts from /proc/self/fd, which hides their real path.
+case "$_SELF" in /proc/self/fd/*) _SELF="${SHG_SCRIPT_PATH:-$_SELF}" ;; esac
+SCRIPT_DIR="${WORKSPACE_AUTOMATION_DIR:-$(cd "$(dirname "$_SELF")" && pwd)}"
 source "$SCRIPT_DIR/common.sh" || exit 1
 
 log() { printf '[%s] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*"; }
@@ -10,8 +13,8 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 log "========== launch =========="
 
 if [[ ! -s "$PROFILES_FILE" ]]; then
-    log "profile list missing; syncing from host"
-    "$SCRIPT_DIR/sync-tabby-profiles.sh"
+    log "error: profile list missing; run $SCRIPT_DIR/setup.sh in a terminal"
+    exit 1
 fi
 
 case "$(uname -s)" in

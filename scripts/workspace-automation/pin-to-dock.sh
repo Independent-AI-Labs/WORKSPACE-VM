@@ -1,8 +1,28 @@
 #!/bin/bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/common.sh" || exit 1
+# WORKSPACE_AUTOMATION_DIR overrides the location when the script is not run
+# from its own path (for example through a wrapper that passes it by descriptor).
+_SELF="${BASH_SOURCE[0]:-$0}"
+# The shell guard runs scripts from /proc/self/fd, which hides their real path.
+case "$_SELF" in /proc/self/fd/*) _SELF="${SHG_SCRIPT_PATH:-$_SELF}" ;; esac
+SCRIPT_DIR="${WORKSPACE_AUTOMATION_DIR:-$(cd "$(dirname "$_SELF")" && pwd)}"
+TEMPLATE_DIR="$SCRIPT_DIR/templates"
+if [[ ! -x "$SCRIPT_DIR/open-workspaces.sh" ]]; then
+    printf 'error: open-workspaces.sh not found in %s\n' "$SCRIPT_DIR" >&2
+    exit 1
+fi
+
+# Pinning needs no workspace configuration, so this script does not load .env.
+require_command() {
+    local command_path
+    if command_path="$(command -v "$1" 2>&1)" && [[ -n "$command_path" ]]; then
+        return 0
+    else
+        printf 'error: required command not found: %s\n' "$1" >&2
+        exit 1
+    fi
+}
 
 case "$(uname -s)" in
     Darwin)
@@ -12,21 +32,8 @@ case "$(uname -s)" in
         APP_DIR="$SCRIPT_DIR/$APP_NAME.app"
         CONTENTS="$APP_DIR/Contents"
         mkdir -p "$CONTENTS/MacOS" "$CONTENTS/Resources"
-        cat > "$CONTENTS/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-<key>CFBundleName</key><string>$APP_NAME</string>
-<key>CFBundleDisplayName</key><string>$APP_NAME</string>
-<key>CFBundleIdentifier</key><string>local.OpenWorkspace</string>
-<key>CFBundleExecutable</key><string>launcher</string>
-<key>CFBundlePackageType</key><string>APPL</string>
-</dict></plist>
-PLIST
-        cat > "$CONTENTS/MacOS/launcher" <<LAUNCHER
-#!/bin/bash
-exec "$SCRIPT_DIR/open-workspaces.sh"
-LAUNCHER
+        cp "$TEMPLATE_DIR/Info.plist" "$CONTENTS/Info.plist"
+        cp "$TEMPLATE_DIR/launcher.sh" "$CONTENTS/MacOS/launcher"
         chmod +x "$CONTENTS/MacOS/launcher"
         defaults write com.apple.dock persistent-apps -array-add "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>$APP_DIR</string><key>_CFURLStringType</key><integer>0</integer></dict></dict></dict>"
         osascript -e 'tell application "Dock" to quit'
@@ -34,19 +41,29 @@ LAUNCHER
         ;;
     Linux)
         require_command xdg-desktop-menu
+        require_command gsettings
+        DESKTOP_ID="open-workspace.desktop"
         DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
         mkdir -p "$DESKTOP_DIR"
-        cat > "$DESKTOP_DIR/open-workspace.desktop" <<DESKTOP
-[Desktop Entry]
-Type=Application
-Name=Open Workspace
-Comment=Open all configured workspace tabs in Tabby
-Exec=$SCRIPT_DIR/open-workspaces.sh
-Terminal=false
-Categories=Development;TerminalEmulator;
-DESKTOP
-        xdg-desktop-menu install --novendor "$DESKTOP_DIR/open-workspace.desktop"
+        entry="$(< "$TEMPLATE_DIR/$DESKTOP_ID")"
+        entry="${entry//@SCRIPT_DIR@/$SCRIPT_DIR}"
+        entry="${entry//@ICON@/${WORKSPACE_DOCK_ICON:-tabby}}"
+        printf '%s\n' "$entry" > "$DESKTOP_DIR/$DESKTOP_ID"
+        xdg-desktop-menu forceupdate
         printf 'Installed Open Workspace in the Linux application menu.\n'
+
+        favorites="$(gsettings get org.gnome.shell favorite-apps)"
+        if [[ "$favorites" == *"'$DESKTOP_ID'"* ]]; then
+            printf 'Open Workspace is already pinned to the dock.\n'
+        else
+            if [[ "$favorites" == "@as []" || "$favorites" == "[]" ]]; then
+                favorites="['$DESKTOP_ID']"
+            else
+                favorites="${favorites%]}, '$DESKTOP_ID']"
+            fi
+            gsettings set org.gnome.shell favorite-apps "$favorites"
+            printf 'Pinned Open Workspace to the dock.\n'
+        fi
         ;;
     *) printf 'error: unsupported operating system: %s\n' "$(uname -s)" >&2; exit 1 ;;
 esac

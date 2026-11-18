@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { assertFitsModeratorContext, buildCaseState } from "./context.ts";
 import type { ClassifierOutcome, ReasonCode, TodoFact, Verdict, VerdictDecision } from "./types.ts";
 import type { ModelSelector } from "./model-select.ts";
@@ -6,6 +7,7 @@ import { generateWithLLM, type GenerateFn } from "./generate.ts";
 import { DECISIONS, REASONS, VALID, VERDICT_TOOL } from "./verdict.ts";
 
 const CLASSIFIER_TIMEOUT_MS = 30000;
+const SYSTEM_SHA256 = createHash("sha256").update(CLASSIFIER_SYSTEM_PROMPT).digest("hex");
 
 export interface ClassifyInput {
   parentSessionID: string;
@@ -27,6 +29,7 @@ export async function classify(
   let lastError = "moderator classifier did not run";
   let attempts = 0;
   let lastSelector = selectors[0];
+  let lastPrompt: string | null = null;
   for (let cycle = 0; cycle < cycles; cycle += 1) {
     let timedOut = false;
     for (let index = 0; index < selectors.length; index += 1) {
@@ -34,9 +37,10 @@ export async function classify(
       lastSelector = selector;
       const name = `${selector.providerID}/${selector.modelID}`;
       attempts += 1;
-      if (signal?.aborted) return captureOutcome(selector, attempts, startedAt, "moderator classification was cancelled");
+      if (signal?.aborted) return captureOutcome(selector, attempts, startedAt, "moderator classification was cancelled", lastPrompt);
       try {
         const prompt = buildCaseState(input);
+        lastPrompt = prompt;
         assertFitsModeratorContext(`${CLASSIFIER_SYSTEM_PROMPT}\n${prompt}`);
         const response = await withTimeout(generate({
           providerID: selector.providerID,
@@ -51,7 +55,7 @@ export async function classify(
         if (parsed === undefined) {
           throw new Error(`moderator selector did not return a valid verdict: ${name} input=${JSON.stringify(response.toolInput ?? null)} text=${response.text ?? ""}`);
         }
-        return { verdict: parsed.verdict, capture: { selector: name, sessionID: null, attempts, durationMs: Date.now() - startedAt, input: parsed.input } };
+        return { verdict: parsed.verdict, capture: { selector: name, sessionID: null, attempts, durationMs: Date.now() - startedAt, input: parsed.input, prompt, systemSha256: SYSTEM_SHA256 } };
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
         if (lastError === "moderator classifier timed out") timedOut = true;
@@ -59,7 +63,7 @@ export async function classify(
     }
     if (!timedOut) break;
   }
-  return captureOutcome(lastSelector, attempts, startedAt, lastError);
+  return captureOutcome(lastSelector, attempts, startedAt, lastError, lastPrompt);
 }
 
 export function timeoutCycles(): number {
@@ -81,7 +85,7 @@ export function parseToolInput(input: Record<string, unknown> | undefined): { ve
   return { verdict: { decision, reasonCode, reason: `Classifier decision ${decision} (${reasonCode}).` }, input };
 }
 
-function captureOutcome(selector: ModelSelector | undefined, attempts: number, startedAt: number, error: string): ClassifierOutcome {
+function captureOutcome(selector: ModelSelector | undefined, attempts: number, startedAt: number, error: string, prompt: string | null): ClassifierOutcome {
   return {
     capture: {
       selector: selector === undefined ? "" : `${selector.providerID}/${selector.modelID}`,
@@ -89,6 +93,8 @@ function captureOutcome(selector: ModelSelector | undefined, attempts: number, s
       attempts,
       durationMs: Date.now() - startedAt,
       input: null,
+      prompt,
+      systemSha256: prompt === null ? null : SYSTEM_SHA256,
     },
     error,
   };

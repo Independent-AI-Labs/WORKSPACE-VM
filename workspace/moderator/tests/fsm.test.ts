@@ -25,7 +25,7 @@ function verdict(decision: Verdict["decision"], reasonCode: Verdict["reasonCode"
 }
 
 function verdictEvent(decision: Verdict["decision"], reasonCode: Verdict["reasonCode"], agentMode: "build" | "answer" = "build") {
-  return { type: "VERDICT" as const, verdict: verdict(decision, reasonCode), capture: { selector: "p/m", sessionID: null, attempts: 1, durationMs: 1, input: null }, originUserID: "u1", agentMode };
+  return { type: "VERDICT" as const, verdict: verdict(decision, reasonCode), capture: { selector: "p/m", sessionID: null, attempts: 1, durationMs: 1, input: null, prompt: null, systemSha256: null }, originUserID: "u1", agentMode };
 }
 
 function observing(): ModerationState {
@@ -121,7 +121,7 @@ function loaded(extra: Partial<TurnFact> = {}): ModerationState {
 }
 
 function capture() {
-  return { selector: "p/m", sessionID: null, attempts: 1, durationMs: 1, input: null };
+  return { selector: "p/m", sessionID: null, attempts: 1, durationMs: 1, input: null, prompt: null, systemSha256: null };
 }
 
 test("nonterminal wins over later flags", () => {
@@ -142,9 +142,10 @@ test("blocker discussion does not classify", () => {
   assert.deepEqual(result.effects, [{ type: "WRITE_DECISION", decisionType: "blocker-discussion" }]);
 });
 
-test("user stop writes no trace", () => {
+test("user stop writes one visible trace and no continuation", () => {
   const result = transition(loaded(), verdictEvent("AGENT_STOPPED", "USER_STOP"));
-  assert.equal(result.effects.some((effect) => effect.type === "WRITE_TRACE"), false);
+  assert.deepEqual(result.effects.map((effect) => effect.type), ["WRITE_DECISION", "WRITE_TRACE", "SHOW_TOAST"]);
+  assert.equal(result.effects.some((effect) => effect.type === "SEND_CONTINUATION"), false);
   assert.equal(result.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "user-stop"), true);
 });
 

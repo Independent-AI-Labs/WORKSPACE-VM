@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Open Workspace
+Comment=Open all configured workspace tabs in Tabby
+Exec="@SCRIPT_DIR@/open-workspaces.sh"
+Icon=@ICON@
+Terminal=false
+Categories=Development;TerminalEmulator;

@@ -80,6 +80,8 @@ export interface ClassifierCapture {
   attempts: number;
   durationMs: number;
   input: Record<string, unknown> | null;
+  prompt: string | null;
+  systemSha256: string | null;
 }
 
 export interface ClassifierOutcome {

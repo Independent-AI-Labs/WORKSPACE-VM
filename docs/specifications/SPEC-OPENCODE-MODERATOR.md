@@ -621,6 +621,14 @@ The system prompt is an ordered procedure.
 5. Continuing.
 6. Stalled.
 
+Rule 3 halts the work itself: stop, quit, cancel, abandon, or wait.
+
+A demand about reporting is not a halt. "Do not report until it is done" and
+"no updates, just finish" mean keep working.
+
+A reporting demand with a named next action is continuing. Without one it is
+stalled.
+
 The prompt contains short examples for:
 
 - operator handoff with a report request
@@ -629,6 +637,7 @@ The prompt contains short examples for:
 - remaining work
 - no progress
 - user stop
+- a reporting demand that is not a stop
 - self-answered question
 - next command left to the operator
 - an agent retry command that the agent can run itself
@@ -690,7 +699,9 @@ verdict is emitted. The adapter shows a toast and writes one
 
 ### 10.6 Verdict Tool
 
-The plugin exposes one verdict tool.
+The verdict tool belongs to the classifier request built in 10.1.
+
+The plugin registers no agent-visible tool. Agent sessions see no moderator tool.
 
 Accepted arguments:
 
@@ -701,9 +712,9 @@ reason: WORK_COMPLETE | WORK_REMAINS | NO_PROGRESS | AWAITING_USER | AWAITING_OP
 
 Only the six valid pairs are accepted.
 
-The parser reads the completed `moderator_verdict` tool part.
+The parser reads the `moderator_verdict` tool call from the `LLM.generate` response.
 
-It reads `state.input` and requires exactly `decision` and `reason`.
+It reads the call input and requires exactly `decision` and `reason`.
 
 The parser does not read assistant text as a verdict.
 
@@ -741,7 +752,7 @@ fails, the recorded selector is the last attempted selector.
 | `AGENT_CONTINUING` | one status line | mode corrective | continuing | continuing |
 | `AGENT_STALLED` | one status line | mode corrective | continuing | continuing |
 | `AGENT_BLOCKED` | one status line | none | blocked | idle with blocker |
-| `AGENT_STOPPED` | none | none | user-stop | idle |
+| `AGENT_STOPPED` | one status line | none | user-stop | idle |
 | `root-handoff` | one status line | none | operator handoff | idle with blocker |
 | `blocker-discussion` | none | none | none | idle with blocker |
 | `moderation-escalated` | none | none | escalated | idle |
@@ -889,6 +900,10 @@ effectResults
 previousState
 stateSnapshot
 ```
+
+`capture` holds the selector, attempts, duration, the tool-call input, the exact
+case-state prompt sent to the classifier, and the SHA-256 of the system prompt.
+The prompt makes every verdict reproducible from the audit record.
 
 Audit records do not contain credentials.
 

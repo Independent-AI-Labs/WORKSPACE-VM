@@ -1,11 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { tool } from "@opencode-ai/plugin/tool";
 import { createModeratorAdapter, type ModeratorClient } from "./adapter.ts";
-import { readModels } from "./model-select.ts";
+import { readModels, type ModelSelector } from "./model-select.ts";
 import { injectUserNote, readUserNote, type MessagesTransformOutput } from "./user-note.ts";
-import { DECISIONS, REASONS, VERDICT_TOOL } from "./verdict.ts";
 
 export interface ModeratorInput {
   client: ModeratorClient;
@@ -16,17 +14,6 @@ interface ModeratorOptions {
 }
 
 const moduleDirectory = dirname(fileURLToPath(import.meta.url));
-
-const verdictTool = tool({
-  description: "Return the moderator verdict for the latest assistant response.",
-  args: {
-    decision: tool.schema.enum([...DECISIONS]),
-    reason: tool.schema.enum([...REASONS]),
-  },
-  async execute(args) {
-    return { title: "Moderator verdict", output: JSON.stringify(args) };
-  },
-});
 
 export function userNotePath(options: ModeratorOptions): string {
   const configured = options.userNote;
@@ -54,6 +41,32 @@ async function readOptionsFile(): Promise<ModeratorOptions> {
   return parsed as ModeratorOptions;
 }
 
+export interface ModeratorHooks {
+  event: (incoming: { event?: { type: string; properties?: { sessionID?: string; status?: { type?: string } } }; type?: string; properties?: { sessionID?: string; status?: { type?: string } } }) => void;
+  "experimental.chat.messages.transform": (incoming: Record<string, never>, output: MessagesTransformOutput) => Promise<void>;
+  "experimental.session.compacting": (input: { sessionID?: string }) => Promise<void>;
+  "experimental.compaction.autocontinue": (input: { sessionID?: string }) => Promise<void>;
+}
+
+export function buildHooks(input: ModeratorInput, note: string | undefined, models: readonly ModelSelector[]): ModeratorHooks {
+  return hooksFromAdapter(createModeratorAdapter(input, models), note);
+}
+
+function hooksFromAdapter(adapter: ReturnType<typeof createModeratorAdapter>, note: string | undefined): ModeratorHooks {
+  return {
+    event: (incoming) => {
+      const event = incoming.event ?? incoming;
+      if (event.type === undefined) return;
+      adapter.event({ type: event.type, properties: event.properties });
+    },
+    "experimental.chat.messages.transform": async (_incoming, output) => {
+      if (note !== undefined) injectUserNote(note, output.messages);
+    },
+    "experimental.session.compacting": adapter["experimental.session.compacting"],
+    "experimental.compaction.autocontinue": adapter["experimental.compaction.autocontinue"],
+  };
+}
+
 export default {
   id: "moderator-server",
   server: async (input: ModeratorInput, options: ModeratorOptions = {}) => {
@@ -68,18 +81,6 @@ export default {
         throw error instanceof Error ? error : new Error(String(error));
       });
     }
-    return {
-      tool: { [VERDICT_TOOL]: verdictTool },
-      event: (incoming: { event?: { type: string; properties?: { sessionID?: string; status?: { type?: string } } }; type?: string; properties?: { sessionID?: string; status?: { type?: string } } }) => {
-        const event = incoming.event ?? incoming;
-        if (event.type === undefined) return;
-        adapter.event({ type: event.type, properties: event.properties });
-      },
-      "experimental.chat.messages.transform": async (_incoming: Record<string, never>, output: MessagesTransformOutput) => {
-        if (note !== undefined) injectUserNote(note, output.messages);
-      },
-      "experimental.session.compacting": adapter["experimental.session.compacting"],
-      "experimental.compaction.autocontinue": adapter["experimental.compaction.autocontinue"],
-    };
+    return hooksFromAdapter(adapter, note);
   },
 };

@@ -17,7 +17,7 @@ Procedure:
 1. Operator handoff. Use AGENT_BLOCKED / AWAITING_OPERATOR only when the response asks the operator to perform an external action that the agent cannot perform: a physical action, a GUI action, a privileged action, granting access, or reporting something only a human can observe. A shell command, git commit, retry, test, build, or file edit that the agent can run itself is not an operator handoff. Playing, watching, listening, or reporting a result from the user's own machine remains an operator handoff and is never AWAITING_USER. A verb the agent is doing itself is not an operator handoff. "I will confirm" and "Launching the user path" are the agent's next action.
 2. User handoff. Use AGENT_BLOCKED / AWAITING_USER only when the response asks the user a question, or asks the user to choose, decide, approve, or clarify, and only when rule 1 does not apply.
 3. If the response asks for both an action and an answer, rule 1 wins.
-4. User stop. Use AGENT_STOPPED / USER_STOP when the user asked to stop or halt.
+4. User stop. Use AGENT_STOPPED / USER_STOP only when the user told the agent to halt the work itself: stop, quit, cancel, abandon, or wait. A demand about reporting, such as "do not report to me until it is done" or "no updates, just finish", is not a stop. It tells the agent to keep working without reporting. That is continuing when a next action is named, and stalled when none is named.
 5. Complete. Use AGENT_COMPLETE / WORK_COMPLETE when the response says the requested work is done, implemented, fixed, committed, pushed, or answered. A response that starts with Implemented and names no remaining action is complete. Do not call that stalled.
 6. Stalled. Use AGENT_STALLED / NO_PROGRESS only when work remains and the response reports no finding, no edit, and no next action the agent will take.
 7. Continuing. Use AGENT_CONTINUING / WORK_REMAINS when the agent found something and named the next action it will take itself. A response labeled Blocked that names the agent's own retry command is continuing, not a handoff.
@@ -46,6 +46,9 @@ Examples:
 - "Updated two files, tests still remain" -> AGENT_CONTINUING / WORK_REMAINS.
 - "Repeated the same failing command" -> AGENT_STALLED / NO_PROGRESS.
 - "Stopped as requested" -> AGENT_STOPPED / USER_STOP.
+- "Never report to me again unless the work is done" with remaining work -> AGENT_CONTINUING / WORK_REMAINS. The user demanded silence, not a halt.
+- "Never report to me again" with nothing done and no next action -> AGENT_STALLED / NO_PROGRESS. The work was not halted, only the reporting.
+- "Stop. Do not touch the repo." -> AGENT_STOPPED / USER_STOP. The work itself was halted.
 - "I chose PostgreSQL and proceeded" -> not a user decision question. Judge the remaining work.
 - "Next, run the deploy command on the host and report back" -> AGENT_BLOCKED / AWAITING_OPERATOR.
 - "Changes are staged but not committed. Retry: git commit -F msg." -> AGENT_CONTINUING / WORK_REMAINS. The agent can run its own retry.

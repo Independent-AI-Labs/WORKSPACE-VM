@@ -1,17 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_SELF="${BASH_SOURCE[0]:-$0}"
+# The shell guard runs scripts from /proc/self/fd, which hides their real path.
+case "$_SELF" in /proc/self/fd/*) _SELF="${SHG_SCRIPT_PATH:-$_SELF}" ;; esac
+SCRIPT_DIR="${WORKSPACE_AUTOMATION_DIR:-$(cd "$(dirname "$_SELF")" && pwd)}"
 source "$SCRIPT_DIR/common.sh" || exit 1
 
-ROLE="${1:?usage: run-ssh.sh <agent|admin> <directory>}"
-DIRECTORY="${2:?usage: run-ssh.sh <agent|admin> <directory>}"
-require_command expect
+DIRECTORY="${1:?usage: run-ssh.sh <directory>}"
+require_command ssh
 
-case "$ROLE" in
-    agent) : "${WORKSPACE_AGENT_PASSWORD:?WORKSPACE_AGENT_PASSWORD is not set in $ENV_FILE}"; export WORKSPACE_SSH_PASSWORD="$WORKSPACE_AGENT_PASSWORD" ;;
-    admin) : "${WORKSPACE_ADMIN_PASSWORD:?WORKSPACE_ADMIN_PASSWORD is not set in $ENV_FILE}"; export WORKSPACE_SSH_PASSWORD="$WORKSPACE_ADMIN_PASSWORD" ;;
-    *) printf 'error: unknown role: %s (expected agent or admin)\n' "$ROLE" >&2; exit 1 ;;
-esac
-
-exec expect "$SCRIPT_DIR/sshpw.exp" "$(ssh_target "$ROLE")" "$ROLE" "$DIRECTORY"
+# SSH prompts for the password itself; nothing is typed automatically.
+exec ssh -t -p "$WORKSPACE_SSH_PORT" "$(ssh_target)" \
+    "cd $(printf '%q' "$DIRECTORY") && exec \$SHELL -l"

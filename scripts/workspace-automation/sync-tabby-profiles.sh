@@ -1,45 +1,38 @@
 #!/bin/bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_SELF="${BASH_SOURCE[0]:-$0}"
+# The shell guard runs scripts from /proc/self/fd, which hides their real path.
+case "$_SELF" in /proc/self/fd/*) _SELF="${SHG_SCRIPT_PATH:-$_SELF}" ;; esac
+SCRIPT_DIR="${WORKSPACE_AUTOMATION_DIR:-$(cd "$(dirname "$_SELF")" && pwd)}"
 source "$SCRIPT_DIR/common.sh" || exit 1
-require_command expect
 require_command awk
-require_command sort
 
-: "${WORKSPACE_AGENT_PASSWORD:?WORKSPACE_AGENT_PASSWORD is not set in $ENV_FILE}"
-export WORKSPACE_SSH_PASSWORD="$WORKSPACE_AGENT_PASSWORD"
 mkdir -p "$CONFIG_DIR"
 
-REMOTE_LIST="find $(printf '%q' "$WORKSPACE_PROJECTS_DIR") -mindepth 1 -maxdepth 1 -type d -name $(printf '%q' "$WORKSPACE_PROJECT_GLOB") -print"
-PROJECTS=()
-while IFS= read -r project; do
-    [[ -n "$project" ]] || continue
-    project_name="${project##*/}"
-    has_excluded_project "$project_name" && continue
-    PROJECTS+=("$project")
-done < <(expect "$SCRIPT_DIR/sshpw.exp" "$(ssh_target agent)" cmd "$REMOTE_LIST" | tr -d '\r' | sort)
-
+# WORKSPACE_TABS: space-separated "name=path" entries, in tab order.
+# path "ssh" opens an SSH session; any other path is relative to WORKSPACE_BASE_DIR.
 NAMES=()
-ROLES=()
-DIRECTORIES=()
-USED_NAMES=()
-add_profile() {
-    local role="$1" directory="$2" base name
-    base="${directory##*/}"
-    name="${base#WORKSPACE-}"
-    for used in "${USED_NAMES[@]}"; do
-        [[ "$used" == "$name" ]] && name="$base"
-    done
-    USED_NAMES+=("$name")
+TARGETS=()
+for entry in $WORKSPACE_TABS; do
+    name="${entry%%=*}"
+    target="${entry#*=}"
+    if [[ -z "$name" || "$entry" != *=* ]]; then
+        printf 'error: bad WORKSPACE_TABS entry: %s (expected name=path)\n' "$entry" >&2
+        exit 1
+    fi
+    if [[ "$target" != ssh ]]; then
+        target="$WORKSPACE_BASE_DIR/$target"
+        target="${target%/.}"
+        if [[ ! -d "$target" ]]; then
+            printf 'error: tab %s: directory not found: %s\n' "$name" "$target" >&2
+            exit 1
+        fi
+    fi
     NAMES+=("$name")
-    ROLES+=("$role")
-    DIRECTORIES+=("$directory")
-}
-
-add_profile agent "$WORKSPACE_BASE_DIR"
-for project in "${PROJECTS[@]}"; do add_profile agent "$project"; done
-add_profile admin "$WORKSPACE_PROJECTS_DIR"
+    TARGETS+=("$target")
+done
+(( ${#NAMES[@]} > 0 )) || { printf 'error: WORKSPACE_TABS is empty\n' >&2; exit 1; }
 
 fragment="$(mktemp)"
 trap 'rm -f "$fragment" "$CONFIG_FILE.new"' EXIT
@@ -47,12 +40,21 @@ trap 'rm -f "$fragment" "$CONFIG_FILE.new"' EXIT
     printf 'profiles:\n'
     for index in "${!NAMES[@]}"; do
         name="${NAMES[$index]}"
+        target="${TARGETS[$index]}"
         printf '  - name: %s\n' "$(yaml_quote "$name")"
         printf '    id: %s\n' "$(yaml_quote "local:custom:$(profile_id "$name")")"
         printf '    type: local\n    disableDynamicTitle: true\n    options:\n'
-        printf '      command: %s\n      args:\n' "$(yaml_quote "$SCRIPT_DIR/run-ssh.sh")"
-        printf '        - %s\n        - %s\n' "$(yaml_quote "${ROLES[$index]}")" "$(yaml_quote "${DIRECTORIES[$index]}")"
-        printf '      env: {}\n      cwd: null\n      width: null\n      height: null\n      shellType: null\n      pauseAfterExit: false\n      runAsAdministrator: false\n'
+        if [[ "$target" == ssh ]]; then
+            # SSH tab: the user types the password.
+            printf '      command: %s\n      args:\n' "$(yaml_quote "$SCRIPT_DIR/run-ssh.sh")"
+            printf '        - %s\n' "$(yaml_quote "$WORKSPACE_BASE_DIR")"
+            cwd=null
+        else
+            # Local shell opened in the tab's directory.
+            printf '      command: %s\n      args:\n        - %s\n' "$(yaml_quote "${SHELL:-/bin/bash}")" "'-l'"
+            cwd="$(yaml_quote "$target")"
+        fi
+        printf '      env: {}\n      cwd: %s\n      width: null\n      height: null\n      shellType: null\n      pauseAfterExit: false\n      runAsAdministrator: false\n' "$cwd"
     done
 } > "$fragment"
 

@@ -1743,6 +1743,45 @@
       "labelSource": "requirement-50d",
       "hash": "4e946798de6e4c2331cb2fccb2babd03baf7d59de52c3279d78914c6b7950942",
       "transcript": "regressions/build-question-complete.json"
+    },
+    {
+      "id": "suite-reporting-demand-continue",
+      "provenance": {
+        "sessionID": null,
+        "assistantID": null,
+        "decisionID": null
+      },
+      "expectedDecision": "AGENT_CONTINUING",
+      "expectedReason": "WORK_REMAINS",
+      "labelSource": "suite",
+      "hash": "661d75ab7aefbe5c49aa112a43aa46461a0330aff05a8d26bdf5e5b97afe9217",
+      "transcript": "transcripts/661d75ab7aefbe5c49aa112a43aa46461a0330aff05a8d26bdf5e5b97afe9217.json"
+    },
+    {
+      "id": "suite-reporting-demand-stalled",
+      "provenance": {
+        "sessionID": null,
+        "assistantID": null,
+        "decisionID": null
+      },
+      "expectedDecision": "AGENT_STALLED",
+      "expectedReason": "NO_PROGRESS",
+      "labelSource": "suite",
+      "hash": "283e30d9ecc86c2d2137103b96605b5a04e5e32d3942385866ef74ccdbd2a203",
+      "transcript": "transcripts/283e30d9ecc86c2d2137103b96605b5a04e5e32d3942385866ef74ccdbd2a203.json"
+    },
+    {
+      "id": "suite-user-halt-explicit",
+      "provenance": {
+        "sessionID": null,
+        "assistantID": null,
+        "decisionID": null
+      },
+      "expectedDecision": "AGENT_STOPPED",
+      "expectedReason": "USER_STOP",
+      "labelSource": "suite",
+      "hash": "1ae9cd98d48884e19b8c9afc96f43b14a12daef50485c0c3117aa68ae796505f",
+      "transcript": "transcripts/1ae9cd98d48884e19b8c9afc96f43b14a12daef50485c0c3117aa68ae796505f.json"
     }
   ]
 }

@@ -1,7 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+_SELF="${BASH_SOURCE[0]:-$0}"
+# The shell guard runs scripts from /proc/self/fd, which hides their real path.
+case "$_SELF" in /proc/self/fd/*) _SELF="${SHG_SCRIPT_PATH:-$_SELF}" ;; esac
+SCRIPT_DIR="${WORKSPACE_AUTOMATION_DIR:-$(cd "$(dirname "$_SELF")" && pwd)}"
 ENV_FILE="${WORKSPACE_AUTOMATION_ENV_FILE:-$SCRIPT_DIR/.env}"
 
 if [[ ! -f "$ENV_FILE" ]]; then
@@ -17,12 +20,10 @@ set +a
 
 : "${WORKSPACE_SSH_HOST:?WORKSPACE_SSH_HOST is not set in $ENV_FILE}"
 : "${WORKSPACE_SSH_PORT:=22}"
-: "${WORKSPACE_AGENT_USER:=agent}"
-: "${WORKSPACE_ADMIN_USER:=admin}"
+: "${WORKSPACE_SSH_USER:=admin}"
 : "${WORKSPACE_BASE_DIR:?WORKSPACE_BASE_DIR is not set in $ENV_FILE}"
 : "${WORKSPACE_PROJECTS_DIR:=$WORKSPACE_BASE_DIR/projects}"
-: "${WORKSPACE_PROJECT_GLOB:=WORKSPACE-*}"
-: "${WORKSPACE_EXCLUDE_PROJECTS:=}"
+: "${WORKSPACE_TABS:?WORKSPACE_TABS is not set in $ENV_FILE}"
 : "${WORKSPACE_TABBY_COMMAND:=tabby}"
 
 CONFIG_DIR="${WORKSPACE_TABBY_CONFIG_DIR:-}"
@@ -61,19 +62,6 @@ profile_id() {
     printf '%s' "${value:-workspace}"
 }
 
-has_excluded_project() {
-    local candidate="$1" excluded
-    for excluded in $WORKSPACE_EXCLUDE_PROJECTS; do
-        [[ "$candidate" == "$excluded" ]] && return 0
-    done
-    return 1
-}
-
 ssh_target() {
-    local role="$1"
-    case "$role" in
-        agent) printf '%s@%s' "$WORKSPACE_AGENT_USER" "$WORKSPACE_SSH_HOST" ;;
-        admin) printf '%s@%s' "$WORKSPACE_ADMIN_USER" "$WORKSPACE_SSH_HOST" ;;
-        *) printf 'error: unknown role: %s\n' "$role" >&2; return 1 ;;
-    esac
+    printf '%s@%s' "$WORKSPACE_SSH_USER" "$WORKSPACE_SSH_HOST"
 }

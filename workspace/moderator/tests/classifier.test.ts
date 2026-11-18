@@ -42,6 +42,15 @@ test("classifier moves to the next selector and writes no session", async () => 
   assert.deepEqual(calls, ["p/one", "p/two"]);
 });
 
+test("capture records the judged prompt and the system prompt hash", async () => {
+  const generate: GenerateFn = async () => ({ toolInput: { decision: "AGENT_STOPPED", reason: "USER_STOP" } });
+  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate);
+  assert.equal(result.verdict?.decision, "AGENT_STOPPED");
+  assert.match(result.capture.prompt ?? "", /^The agent's latest response \(judge this\):\nwork remains$/m);
+  assert.match(result.capture.prompt ?? "", /User request\(s\):\n- work/m);
+  assert.match(result.capture.systemSha256 ?? "", /^[0-9a-f]{64}$/);
+});
+
 test("timeout cycles through the selector list", async () => {
   process.env.MODERATOR_TIMEOUT_CYCLES = "2";
   const calls: string[] = [];

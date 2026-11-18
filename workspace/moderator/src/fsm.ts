@@ -173,7 +173,7 @@ function onVerdict(state: ModerationState, verdict: Verdict, agentMode: AgentMod
     return result({ ...terminal, blocker }, [decision("moderation-agent-blocked"), trace(verdict, agentMode), toast("agent-blocked")]);
   }
   if (verdict.decision === "AGENT_STOPPED") {
-    return result(terminal, [decision("moderation-user-stop"), toast("user-stop")]);
+    return result(terminal, [decision("moderation-user-stop"), trace(verdict, agentMode), toast("user-stop")]);
   }
   if (state.phase === "CLASSIFYING" && state.consecutiveNoProgressCount >= ESCALATION_LIMIT) {
     return result({ ...terminal, phase: "IDLE" }, [decision("moderation-escalated"), toast("escalated")]);
