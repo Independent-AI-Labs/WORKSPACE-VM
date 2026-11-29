@@ -89,3 +89,54 @@ test("classifier fails closed after every selector", async () => {
   assert.equal(result.capture.sessionID, null);
   assert.ok(result.error);
 });
+
+test("transport failure retries the same selector", async () => {
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    if (calls === 1) throw new Error("RequestExecutor.execute: HTTP transport failed");
+    return { toolInput: { decision: "AGENT_CONTINUING", reason: "WORK_REMAINS" } };
+  };
+  const result = await classify([{ providerID: "p", modelID: "one", attempts: 2, retryDelayMs: 0 }], input, generate);
+  assert.equal(result.verdict?.decision, "AGENT_CONTINUING");
+  assert.equal(calls, 2);
+  assert.equal(result.capture.attempts, 2);
+  assert.deepEqual(result.capture.failures, ["p/one: RequestExecutor.execute: HTTP transport failed"]);
+});
+
+test("exhausted attempts move to the next selector", async () => {
+  const calls: string[] = [];
+  const generate: GenerateFn = async (call) => {
+    calls.push(call.modelID);
+    if (call.modelID === "one") throw new Error("RequestExecutor.execute: HTTP transport failed");
+    return { toolInput: { decision: "AGENT_CONTINUING", reason: "WORK_REMAINS" } };
+  };
+  const result = await classify([
+    { providerID: "p", modelID: "one", attempts: 3, retryDelayMs: 0 },
+    { providerID: "p", modelID: "two", attempts: 3, retryDelayMs: 0 },
+  ], input, generate);
+  assert.equal(result.verdict?.decision, "AGENT_CONTINUING");
+  assert.deepEqual(calls, ["one", "one", "one", "two"]);
+  assert.equal(result.capture.failures?.length, 3);
+});
+
+test("format failure is not retried", async () => {
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    return { text: "no verdict" };
+  };
+  await classify([{ providerID: "p", modelID: "one", attempts: 3, retryDelayMs: 0 }], input, generate);
+  assert.equal(calls, 1);
+});
+
+test("absent attempts uses three calls", async () => {
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    throw new Error("RequestExecutor.execute: HTTP transport failed");
+  };
+  const result = await classify([{ providerID: "p", modelID: "one", retryDelayMs: 0 }], input, generate);
+  assert.equal(calls, 3);
+  assert.equal(result.capture.attempts, 3);
+});

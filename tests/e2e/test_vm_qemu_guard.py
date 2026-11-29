@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,53 @@ _GUARD_CONFIG = Path("workspace/config/vm-guard-qemu.yaml")
 _E2E_GUEST = Path("scripts/e2e/workspace-guard-guest.sh")
 _CREATE_TIMEOUT = 3600
 _GUARD_TIMEOUT = 1800
+_ACL_TOOLS = (
+    Path("/usr/bin/setfacl"),
+    Path("/usr/bin/getfacl"),
+    Path("/usr/lib/x86_64-linux-gnu/libacl.so.1"),
+)
+
+
+def _stage_acl_tools(port: int, key: Path) -> None:
+    """Copy the host acl tools into the offline guest for wsgit provisioning."""
+    missing = [str(p) for p in _ACL_TOOLS if not p.is_file()]
+    assert not missing, f"host acl tools missing: {missing}"
+    ssh_opts = [
+        "-i",
+        str(key),
+        "-o",
+        "StrictHostKeyChecking=no",
+        "-o",
+        "UserKnownHostsFile=/dev/null",
+    ]
+    proc.run_result(
+        [
+            "ssh",
+            *ssh_opts,
+            "-p",
+            str(port),
+            "workspace@127.0.0.1",
+            "mkdir",
+            "-p",
+            "/tmp/acl-stage",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    proc.run_result(
+        [
+            "scp",
+            *ssh_opts,
+            "-P",
+            str(port),
+            *[str(p) for p in _ACL_TOOLS],
+            "workspace@127.0.0.1:/tmp/acl-stage/",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
 
 
 def _qemu_guard_available() -> bool:
@@ -38,6 +86,8 @@ def test_vm_qemu_guard_e2e_guest(qemu_tracker: QemuTracker) -> None:
     port = int((vm_dir / "ssh_port").read_text().strip())
     key = vm_dir / "qemu_ssh_ed25519"
 
+    _stage_acl_tools(port, key)
+
     guard = proc.run_result(
         [
             "ssh",
@@ -58,6 +108,9 @@ def test_vm_qemu_guard_e2e_guest(qemu_tracker: QemuTracker) -> None:
         text=True,
         timeout=_GUARD_TIMEOUT,
     )
+    print(guard.stdout, end="")
+    if log_path := os.environ.get("GUARD_E2E_GUEST_LOG"):
+        Path(log_path).write_text(guard.stdout + guard.stderr)
     assert guard.returncode == 0, guard.stdout + guard.stderr
     assert "PASS:" in guard.stdout, guard.stdout + guard.stderr
 

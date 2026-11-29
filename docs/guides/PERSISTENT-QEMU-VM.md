@@ -23,16 +23,20 @@ The host has been validated on Linux KVM for:
 Current day-2 commands:
 
 ```bash
-make vm workspace/config/vm-full-ci-qemu.yaml
+make vm CONFIG=workspace/config/vm-full-ci-qemu.yaml
 make vm-list
-make vm-status <uuid>
-make vm-stop <uuid>
-make vm-start <uuid>
-make vm-shell <uuid>
-make vm-exec <uuid> <command>
-make vm-logs <uuid>
-make vm-delete <uuid>
+make vm-status ID=<uuid>
+make vm-stop ID=<uuid>
+make vm-start ID=<uuid>
+make vm-shell ID=<uuid>
+make vm-exec ID=<uuid> CMD='<command>'
+make vm-logs ID=<uuid>
+make vm-delete ID=<uuid>
 ```
+
+Arguments are make variables (`CONFIG`, `ID`, `CMD`, `PURGE`, ...). A missing
+required variable stops with a usage line. Unknown targets fail with make's
+normal "No rule to make target" error.
 
 ## 2. Implemented and Remaining
 
@@ -111,7 +115,7 @@ exported bundles as secrets.
 Set `WS_VM_DIR` to keep large disks on fast local storage:
 
 ```bash
-WS_VM_DIR=/mnt/ws-fast/qemu make vm workspace/config/vm-full-ci-qemu.yaml
+WS_VM_DIR=/mnt/ws-fast/qemu make vm CONFIG=workspace/config/vm-full-ci-qemu.yaml
 ```
 
 ## 4. Recommended Current Workflow
@@ -124,11 +128,11 @@ WS_VM_DIR=/mnt/ws-fast/qemu make vm workspace/config/vm-full-ci-qemu.yaml
 6. Stop from inside the guest for a clean filesystem:
 
 ```bash
-make vm-exec <uuid> sudo systemctl poweroff
+make vm-exec ID=<uuid> CMD='sudo systemctl poweroff'
 ```
 
-7. Start again with `make vm-start <uuid>`.
-8. Delete with `make vm-delete <uuid>` to archive, or add `--purge` to remove.
+7. Start again with `make vm-start ID=<uuid>`.
+8. Delete with `make vm-delete ID=<uuid>` to archive, or add `PURGE=1` to remove.
 
 Keep the QCOW2 backing image because the overlay depends on it. Do not delete
 `.vms/_base/`.
@@ -137,16 +141,16 @@ Keep the QCOW2 backing image because the overlay depends on it. Do not delete
 
 ```bash
 make test-vm-persistent
-make vm-rebuild <uuid>
-make vm-rebuild <uuid> --fresh
-make vm-sync <uuid>
-make vm-snapshot <uuid> create <name>
-make vm-snapshot <uuid> list
-make vm-snapshot <uuid> delete <name>
-make vm-export <uuid> <path>
-make vm-import <path>
-make vm-autostart enable <uuid>
-make vm-autostart disable <uuid>
+make vm-rebuild ID=<uuid>
+make vm-rebuild ID=<uuid> FRESH=1
+make vm-sync ID=<uuid>
+make vm-snapshot ID=<uuid> ACTION=create NAME=<name>
+make vm-snapshot ID=<uuid> ACTION=list
+make vm-snapshot ID=<uuid> ACTION=delete NAME=<name>
+make vm-export ID=<uuid> DEST=<path>
+make vm-import SRC=<path>
+make vm-autostart ACTION=enable ID=<uuid>
+make vm-autostart ACTION=disable ID=<uuid>
 ```
 
 Semantics:

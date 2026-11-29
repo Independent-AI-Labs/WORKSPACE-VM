@@ -41,6 +41,7 @@ subcommands:
   shell   <uuid>             Open interactive bash shell in VM
   exec    <uuid> -- <cmd>    Run one-off command in VM
   logs    <uuid> [--follow] [--tail N]  Show VM logs
+  catalog                    Print installable tools, repos, aux features (JSON)
   list                       List all VMs
   status  <uuid>             Show VM status and backend info
   rebuild <uuid>             Rebuild VM from stored vm.yaml
@@ -129,6 +130,10 @@ cmd_logs() {
     exec "${_VM_RUN[@]}" -m "$_VM_MANAGER" logs "$uuid" "$@"
 }
 
+cmd_catalog() {
+    exec "${_VM_RUN[@]}" -m "$_VM_MANAGER" catalog
+}
+
 cmd_list() {
     exec "${_VM_RUN[@]}" -m "$_VM_MANAGER" list
 }
@@ -144,7 +149,8 @@ cmd_rebuild() {
     local uuid="${1:-}"
     [[ -n "$uuid" ]] || die "rebuild: missing uuid argument"
     _require_vm "$uuid"
-    exec "${_VM_RUN[@]}" -m "$_VM_MANAGER" rebuild "$uuid"
+    shift
+    exec "${_VM_RUN[@]}" -m "$_VM_MANAGER" rebuild "$uuid" "$@"
 }
 
 cmd_sync() {
@@ -203,6 +209,7 @@ case "${1:-}" in
     shell)      shift; cmd_shell "$@" ;;
     exec)       shift; cmd_exec "$@" ;;
     logs)       shift; cmd_logs "$@" ;;
+    catalog)    shift; cmd_catalog "$@" ;;
     list)       shift; cmd_list "$@" ;;
     status)     shift; cmd_status "$@" ;;
     rebuild)    shift; cmd_rebuild "$@" ;;

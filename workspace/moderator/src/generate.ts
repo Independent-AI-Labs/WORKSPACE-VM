@@ -22,6 +22,20 @@ export interface GenerateResult {
 
 export type GenerateFn = (call: GenerateCall) => Promise<GenerateResult>;
 
+export const PURPOSE_HEADER = "x-gateway-purpose";
+export const PURPOSE_MODERATION = "moderation";
+
+export function classificationHeaders(
+  routeHeaders: Record<string, string>,
+  sessionID: string,
+): Record<string, string> {
+  return {
+    ...routeHeaders,
+    "x-opencode-session": sessionID,
+    [PURPOSE_HEADER]: PURPOSE_MODERATION,
+  };
+}
+
 const here = dirname(fileURLToPath(import.meta.url));
 const workspaceRoot = process.env.WORKSPACE_ROOT;
 const llmRoot = workspaceRoot ? join(workspaceRoot, "projects/opencode/packages/llm") : join(here, "../../../projects/opencode/packages/llm");
@@ -35,7 +49,7 @@ export async function generateWithLLM(call: GenerateCall): Promise<GenerateResul
     provider: call.providerID,
     endpoint: { baseURL: route.baseURL },
     auth: key.length > 0 ? api.bearer(key) : api.passthrough,
-    headers: { ...route.headers, "x-opencode-session": call.sessionID },
+    headers: classificationHeaders(route.headers, call.sessionID),
   });
   const request = api.LLM.request({
     model: routed.model({ id: call.modelID, provider: call.providerID }),

@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from workspace.scripts import bootstrap_component_defs as defs
@@ -18,15 +19,22 @@ from workspace.scripts import bootstrap_component_defs as defs
 class TestLoadWorkspaceRepoComponents:
     """Tests for _load_workspace_repo_components helper."""
 
-    def test_returns_empty_when_file_absent(self, tmp_path: Path) -> None:
-        with patch.object(defs, "WORKSPACE_CLONES_YAML", tmp_path / "missing.yaml"):
-            assert defs._load_workspace_repo_components() == []
+    def test_missing_file_raises(self, tmp_path: Path) -> None:
+        """Mandatory repos come from this manifest: absence is an error."""
+        with (
+            patch.object(defs, "WORKSPACE_CLONES_YAML", tmp_path / "missing.yaml"),
+            pytest.raises(FileNotFoundError, match="workspace clone manifest missing"),
+        ):
+            defs._load_workspace_repo_components()
 
-    def test_returns_empty_on_yaml_error(self, tmp_path: Path) -> None:
+    def test_yaml_error_raises(self, tmp_path: Path) -> None:
         bad = tmp_path / "bad.yaml"
         bad.write_text("workspaceClones: : :\n")  # invalid YAML
-        with patch.object(defs, "WORKSPACE_CLONES_YAML", bad):
-            assert defs._load_workspace_repo_components() == []
+        with (
+            patch.object(defs, "WORKSPACE_CLONES_YAML", bad),
+            pytest.raises(yaml.YAMLError),
+        ):
+            defs._load_workspace_repo_components()
 
     def test_invalid_entry_raises_validation_error(self, tmp_path: Path) -> None:
         """A non-dict entry under workspaceClones is a manifest bug - fail

@@ -30,8 +30,23 @@ fi
 
 cd "${_GUARD_ROOT}"
 
+if [[ ! -x /usr/bin/setfacl ]]; then
+    echo "==> QEMU guest: installing acl prerequisite from staged tools..."
+    if [[ ! -d /tmp/acl-stage ]]; then
+        echo "ERROR: acl tools not staged at /tmp/acl-stage (guest is offline)" >&2
+        exit 1
+    fi
+    install -m 0755 -o root -g root /tmp/acl-stage/setfacl /usr/bin/setfacl
+    install -m 0755 -o root -g root /tmp/acl-stage/getfacl /usr/bin/getfacl
+    if [[ ! -e /usr/lib/x86_64-linux-gnu/libacl.so.1 ]]; then
+        install -m 0644 -o root -g root /tmp/acl-stage/libacl.so.1 \
+            /usr/lib/x86_64-linux-gnu/libacl.so.1
+    fi
+fi
+
 echo "==> QEMU guest: installing shell guard prerequisite..."
-make install-shell-guard
+make build-shell-guard
+bash scripts/guard-root-exec scripts/install-shell-guard
 
 echo "==> QEMU guest: host-exec E2E (authoritative)..."
 bash scripts/podman/e2e-host-exec.sh

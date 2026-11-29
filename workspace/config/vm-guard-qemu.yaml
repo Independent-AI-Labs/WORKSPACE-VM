@@ -6,8 +6,8 @@ components:
   - python
 
 resources:
-  memory: "4g"
-  cpus: 2
+  memory: "12g"
+  cpus: 12
 
 isolation:
   backend: qemu

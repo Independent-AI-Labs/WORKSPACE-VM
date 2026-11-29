@@ -11,7 +11,7 @@ import pytest
 from scripts.benchmark.embedding_throughput.client import (
     DEFAULT_BASE_URL,
     embed_batch,
-    server_is_reachable,
+    server_is_ready,
 )
 from scripts.benchmark.embedding_throughput.db import (
     DEFAULT_OPENCODE_DIR,
@@ -24,8 +24,8 @@ pytestmark = pytest.mark.integration
 
 def test_embedding_throughput_over_opencode_user_messages() -> None:
     base_url = os.environ.get("EMBEDDING_BASE_URL", DEFAULT_BASE_URL)
-    if not server_is_reachable(base_url):
-        pytest.skip(f"embedding server not reachable at {base_url}")
+    if not server_is_ready(base_url):
+        pytest.skip(f"embedding server not serving at {base_url}")
 
     db_dir = Path(os.environ.get("OPENCODE_DB_DIR", DEFAULT_OPENCODE_DIR))
     sample = collect_user_texts(db_dir, limit=64)

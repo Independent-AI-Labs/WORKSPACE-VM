@@ -72,27 +72,6 @@ def test_vm_qemu_shell_guard_e2e_guest(qemu_tracker: QemuTracker) -> None:
         "UserKnownHostsFile=/dev/null",
     ]
 
-    prebuilt = Path(
-        "projects/WORKSPACE-GUARD/target/agent/release/workspace-shell-guard"
-    )
-    assert prebuilt.is_file(), (
-        "build first: cargo build --release --bin workspace-shell-guard"
-        f" (missing {prebuilt})"
-    )
-    print("=== ship prebuilt guard binary ===", flush=True)
-    rc, scp_out = _run_streaming(
-        [
-            "scp",
-            *ssh_base,
-            "-P",
-            str(port),
-            str(prebuilt),
-            "workspace@127.0.0.1:/tmp/shg-prebuilt",
-        ],
-        timeout=120,
-    )
-    assert rc == 0, scp_out
-
     print("=== guest battery ===", flush=True)
     rc, guard_out = _run_streaming(
         [
@@ -102,14 +81,13 @@ def test_vm_qemu_shell_guard_e2e_guest(qemu_tracker: QemuTracker) -> None:
             str(port),
             "workspace@127.0.0.1",
             "sudo",
-            "SHG_PREBUILT=/tmp/shg-prebuilt",
             "bash",
             "/opt/workspace/scripts/e2e/workspace-guard-shell-guest.sh",
         ],
         timeout=_GUARD_TIMEOUT,
     )
     assert rc == 0, guard_out
-    assert "make install-shell-guard applied" in guard_out, guard_out
+    assert "shell guard built and installed" in guard_out, guard_out
     assert "guard hash matches release build" in guard_out, guard_out
     assert "installed-workspace: benign -c passes" in guard_out, guard_out
     assert "PASS:" in guard_out, guard_out

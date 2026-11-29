@@ -9,45 +9,28 @@ from collections.abc import Callable
 from pathlib import Path
 
 from workspace.cli import process as proc
+from workspace.cli.vm_provision_spec import (
+    AUX_DEFAULTS_NAME,
+    CHECKOUT_PATHS,
+    INSTALL_DEFAULTS_NAME,
+    InstallFiles,
+    ProvisionSpec,
+    build_provision_spec,
+    install_ci_command,
+    staging_commands,
+)
 from workspace.types.vm import VM_INSTALL_ROOT, VMConfig
 
 _GUEST_ROOT = VM_INSTALL_ROOT
 _CI_ROOT = "/opt/workspace-ci"
 _RO_MOUNT = "/mnt/workspace-ro"
 _DEFAULT_TIMEOUT = 3600
-_RSYNC_EXCLUDES = [
-    ".vms/",
-    ".venv/",
-    "node_modules/",
-    "__pycache__/",
-    ".git/",
-    "target/",
-]
+_GUEST_INSTALL_DEFAULTS = f"{_GUEST_ROOT}/{INSTALL_DEFAULTS_NAME}"
+_GUEST_AUX_DEFAULTS = f"{_GUEST_ROOT}/{AUX_DEFAULTS_NAME}"
 
-_SKELETON_PATHS = [
-    "Makefile",
-    "pyproject.toml",
-    "moon.yml",
-    "workspace/",
-    "config/",
-    "res/",
-    "tests/",
-]
-
-_GUARD_PATHS = [
-    "projects/WORKSPACE-GUARD/",
-    "projects/WORKSPACE-CI/",
-    "scripts/e2e/",
-]
-
-_FULL_CI_PARENT_PATHS = [
-    "projects/WORKSPACE-CI/",
-    "projects/WORKSPACE-DATAOPS/",
-    "projects/WORKSPACE-GUARD/",
-    "projects/WORKSPACE-BROWSER/",
-]
-
-_PROJECT_RSYNC_EXCLUDES = [item for item in _RSYNC_EXCLUDES if item != ".git/"]
+# The guard profile runs only the guard build, not install-ci.
+_GUARD_REPO_IDS = frozenset({"workspace-guard", "workspace-ci"})
+_GUARD_EXTRA_PATHS = ("scripts/e2e/",)
 
 
 class _SshSession:
@@ -64,7 +47,7 @@ def provision_guest(
     vm_dir: Path,
     ssh_port: int,
     ssh_key: Path,
-    install_defaults: Path,
+    install_files: InstallFiles,
 ) -> None:
     """Rsync workspace into guest disk and run install-ci when configured."""
     profile = cfg.isolation.qemu.provision
@@ -83,10 +66,11 @@ def provision_guest(
     ro_timeout = int(os.environ.get("QEMU_RO_MOUNT_TIMEOUT", "600"))
     _wait_ro_mount(ssh, timeout=ro_timeout, log=_log)
 
-    rsync_script = _build_rsync_script(profile)
+    rsync_script = _build_rsync_script(profile, cfg.components)
     _ssh_run(ssh, rsync_script, timeout=timeout, log=_log)
 
-    _scp_file(ssh, install_defaults, Path(f"{_GUEST_ROOT}/vm-install-defaults.yaml"))
+    _scp_file(ssh, install_files.install_defaults, Path(_GUEST_INSTALL_DEFAULTS))
+    _scp_file(ssh, install_files.aux_defaults, Path(_GUEST_AUX_DEFAULTS))
 
     if os.environ.get("QEMU_RSYNC_BOOT", "0") == "1":
         boot_rsync = _build_boot_rsync_script()
@@ -117,31 +101,23 @@ def _wait_ro_mount(
     raise TimeoutError(msg)
 
 
-def _paths_for_profile(profile: str) -> list[str]:
-    paths = list(_SKELETON_PATHS)
-    if profile == "guard":
-        paths.extend(_GUARD_PATHS)
-    elif profile == "full-ci":
-        paths.extend(_FULL_CI_PARENT_PATHS)
-    return paths
+def _spec_for_profile(profile: str, components: list[str]) -> ProvisionSpec:
+    spec = build_provision_spec(components)
+    if profile != "guard":
+        return spec
+    return ProvisionSpec(
+        checkout_paths=(*CHECKOUT_PATHS, *_GUARD_EXTRA_PATHS),
+        repos=tuple(r for r in spec.repos if r.id in _GUARD_REPO_IDS),
+    )
 
 
-def _rsync_excludes(path: str) -> list[str]:
-    if path.startswith("projects/"):
-        return _PROJECT_RSYNC_EXCLUDES
-    return _RSYNC_EXCLUDES
-
-
-def _build_rsync_script(profile: str) -> str:
-    lines = ["set -euo pipefail", f"sudo mkdir -p {_GUEST_ROOT}"]
-    for path in _paths_for_profile(profile):
-        src = f"{_RO_MOUNT}/{path}"
-        dst = f"{_GUEST_ROOT}/{path}"
-        dst_parent = Path(dst.rstrip("/")).parent
-        exclude_args = " ".join(f"--exclude={item}" for item in _rsync_excludes(path))
-        lines.append(f"sudo mkdir -p {dst_parent}")
-        lines.append(f"sudo rsync -a {exclude_args} {src} {dst}")
-    lines.append(f"sudo chown -R workspace:workspace {_GUEST_ROOT}")
+def _build_rsync_script(profile: str, components: list[str]) -> str:
+    spec = _spec_for_profile(profile, components)
+    lines = [
+        "set -euo pipefail",
+        *staging_commands(spec, _RO_MOUNT, _GUEST_ROOT, sudo=True),
+        f"sudo chown -R workspace:workspace {_GUEST_ROOT}",
+    ]
     if profile == "guard":
         policy_dir = f"{_GUEST_ROOT}/projects/WORKSPACE-GUARD/config"
         lines.append(
@@ -197,8 +173,7 @@ def _build_install_script(profile: str, extra_apt: list[str]) -> str:
             "cargo build --manifest-path projects/WORKSPACE-GUARD/Cargo.toml"
         )
     if profile != "guard":
-        guest_defaults = f"{_GUEST_ROOT}/vm-install-defaults.yaml"
-        lines.append(f"make install-ci INSTALL_DEFAULTS={guest_defaults}")
+        lines.append(install_ci_command(_GUEST_INSTALL_DEFAULTS, _GUEST_AUX_DEFAULTS))
     return "\n".join(lines) + "\n"
 
 

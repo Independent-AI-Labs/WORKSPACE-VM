@@ -178,6 +178,8 @@ Rules:
 - `models` MUST be a non-empty ordered array.
 - Each entry MUST have a non-empty `providerID`.
 - Each entry MUST have a non-empty `modelID`.
+- Each entry MAY carry `attempts`, an integer >= 1. Default 3.
+- Each entry MAY carry `retryDelayMs`, an integer >= 0. Default 1000.
 - The first entry is the top moderator model.
 - The default top selector MUST resolve to `gpt-6-luna`.
 - Every selector MUST exist in the OpenCode provider and model registry.
@@ -597,7 +599,11 @@ The runtime tries selectors in list order.
 
 A valid verdict stops the list.
 
-A prompt or format failure moves to the next selector.
+Each model entry in `models.json` carries `attempts` (default 3) and
+`retryDelayMs` (default 1000). A transport failure retries the same selector
+after `retryDelayMs`, up to the entry's `attempts`.
+
+A prompt or format failure moves to the next selector and does not retry.
 
 A timeout moves to the next selector. After the list is exhausted, a timeout
 starts another cycle. `MODERATOR_TIMEOUT_CYCLES` is the cycle limit. The
@@ -608,7 +614,8 @@ error.
 
 The runtime never reports completion after an exhausted list.
 
-The audit records the selector, attempts, and model response identity.
+The audit records the selector, attempts, every failed attempt, and model
+response identity.
 
 ### 10.3 Prompt
 
@@ -730,7 +737,11 @@ The parser rejects:
 
 Failover order is defined in 10.2.
 
-OpenCode owns transport retries.
+The moderator owns transport retries for its own classifier calls. A transport
+failure retries the same selector up to its configured `attempts` before the
+list advances.
+
+`packages/llm` still retries the HTTP statuses it owns.
 
 The adapter never converts an exhausted list to `AGENT_COMPLETE`.
 

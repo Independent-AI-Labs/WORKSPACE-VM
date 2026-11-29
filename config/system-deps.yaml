@@ -154,3 +154,8 @@ requires:
     component: llamafile_vulkan
     platforms: [linux]
     optional: true
+  - check_cmd: setfacl
+    apt_package: acl
+    description: POSIX ACL tools (setfacl/getfacl) for the Git identity ownership split
+    platforms:
+      - linux

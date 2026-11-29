@@ -2,43 +2,45 @@
 FROM ubuntu:22.04 AS base
 RUN apt-get update && apt-get install -y --no-install-recommends \
         systemd iptables git curl rsync gnupg sudo ca-certificates make unzip openssh-client
-RUN useradd -m -s /bin/bash {{ container_user }} && usermod -aG sudo {{ container_user }}
-COPY workspace/ {{ container_install_root }}/workspace/
-COPY workspace/config/ {{ container_install_root }}/workspace/config/
-COPY Makefile pyproject.toml moon.yml {{ container_install_root }}/
-COPY tests/ {{ container_install_root }}/tests/
-ARG AGENT_UID=1000
+# Same uid as the host user: --userns=keep-id and the secret mounts rely on it.
+RUN useradd -m -u {{ container_uid }} -s /bin/bash {{ container_user }} && usermod -aG sudo {{ container_user }}
+# Workspace checkout paths + required repos (with .git) from the host checkout
+# (read-only build volume at /mnt/workspace-src). Paths and excludes come
+# from workspace/cli/vm_provision_spec.py, shared with the QEMU backend.
+# Repos are never cloned in the build.
+RUN test -f /mnt/workspace-src/Makefile{% for cmd in workspace_stage_commands %} && \
+    {{ cmd }}{% endfor %}
+
+# Sealed CI toolchain from the host (read-only build volume at
+# /mnt/workspace-ci). Excludes are build/tool caches only; cargo
+# incremental locks are root-only (0600) and unreadable when rootless.
+RUN test -x /mnt/workspace-ci/scripts/install-system-deps && \
+    rsync -a \
+        --exclude=/.mypy_cache/ --exclude=/.pytest_cache/ --exclude=/.ruff_cache/ \
+        --exclude=target/debug/incremental/ \
+        /mnt/workspace-ci/ /opt/workspace-ci/
 WORKDIR {{ container_install_root }}
+RUN make init-system && rm -rf /var/lib/apt/lists/*
+RUN chown -R {{ container_user }}:{{ container_user }} {{ container_install_root }}
 
 FROM base AS installer
-{% if ssh.mode == "inherit" %}
-{% for f in ssh.inherit_files -%}
-COPY --chown={{ container_user }}:{{ container_user }} {{ f.src }} {{ f.dst }}
-{% endfor %}
-RUN chmod 0700 {{ container_home }}/.ssh && chmod 0600 {{ container_home }}/.ssh/id_*
-{% elif ssh.mode == "custom" %}
-{% for f in ssh.files -%}
-COPY --chown={{ container_user }}:{{ container_user }} {{ f.src }} {{ f.dst }}
-{% endfor %}
-RUN chmod 0700 {{ container_home }}/.ssh && chmod 0600 {{ container_home }}/.ssh/id_*
-{% endif %}
-COPY {{ vm_install_defaults }} /tmp/install-defaults.yaml
-COPY {{ vm_temp_ssh_key_relpath }} /tmp/temp_ssh_key
-RUN make init && rm -rf /var/lib/apt/lists/*
-RUN mkdir -p ~/.ssh && chmod 700 ~/.ssh && \
+# COPY sources are relative to the build context: the VM dir.
+COPY --chown={{ container_user }}:{{ container_user }} {{ vm_install_defaults }} {{ guest_install_defaults }}
+COPY --chown={{ container_user }}:{{ container_user }} {{ vm_install_aux_defaults }} {{ guest_aux_defaults }}
+# Component install must run as the checkout owner (require-non-root).
+USER {{ container_user }}
+# Repos are pre-staged, so no clone is needed. Git credentials (for an
+# optional `git pull` by the installer) exist only during this RUN: the
+# forwarded host agent and/or ssh.mode keys as build secrets. No key is
+# written to a layer. ~/.ssh is created here; runtime keys mount into it.
+RUN {% if build_ssh_agent %}--mount=type=ssh,uid={{ container_uid }} {% endif %}{% for id in build_ssh_key_ids %}--mount=type=secret,id={{ id }},uid={{ container_uid }},mode=0400 {% endfor %}\
+    mkdir -p ~/.ssh && chmod 700 ~/.ssh && \
     ssh-keyscan github.com >> ~/.ssh/known_hosts && \
-    if [ -f /tmp/temp_ssh_key ] && [ -s /tmp/temp_ssh_key ]; then \
-        cp /tmp/temp_ssh_key ~/.ssh/id_rsa && \
-        chmod 600 ~/.ssh/id_rsa && \
-        make install-ci INSTALL_DEFAULTS=/tmp/install-defaults.yaml && \
-        rm -f ~/.ssh/id_rsa /tmp/temp_ssh_key; \
-    else \
-        make install-ci INSTALL_DEFAULTS=/tmp/install-defaults.yaml; \
-    fi
+    GIT_SSH_COMMAND="ssh{% for id in build_ssh_key_ids %} -i /run/secrets/{{ id }}{% endfor %}" \
+    {{ install_ci_command }}
 
 FROM installer AS runtime
-ARG OPENCODE_SERVER_PASSWORD
-ARG AGENT_UID=1000
+USER root
 
 {% if security.purge_sudo %}
 RUN SUDO_FORCE_REMOVE=yes apt-get purge -y sudo && rm -rf /etc/sudoers.d/*
@@ -54,7 +56,7 @@ RUN mkdir -p /workspace /transcripts /cache {{ container_home }}/.config/opencod
 COPY --chown={{ container_user }}:{{ container_user }} {{ vm_opencode_json }} {{ container_home }}/.config/opencode/config.json
 
 {% if credentials.mode == "clone" %}
-COPY --chown={{ container_user }}:{{ container_user }} {{ home }}/.config/opencode/ {{ container_home }}/.config/opencode/
+COPY --chown={{ container_user }}:{{ container_user }} {{ vm_opencode_home }}/ {{ container_home }}/.config/opencode/
 {% endif %}
 
 COPY {{ vm_opencode_service }} /etc/systemd/system/opencode.service
@@ -66,7 +68,7 @@ COPY {{ vm_traefik_dynamic }} /etc/traefik/dynamic.yml
 {% endif %}
 {% if network_enabled %}
 COPY {{ vm_workspace_network_service }} /etc/systemd/system/workspace-network.service
-COPY res/systemd/workspace-network-setup /usr/local/sbin/workspace-network-setup
+COPY {{ vm_network_setup }} /usr/local/sbin/workspace-network-setup
 RUN chmod +x /usr/local/sbin/workspace-network-setup
 {% endif %}
 {% if openvpn_enabled %}

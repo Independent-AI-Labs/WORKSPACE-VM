@@ -7,6 +7,10 @@ StartLimitBurst=3
 [Service]
 Type=exec
 # Wrapper sets PATH, dlopen helper, GPU selection, and LLAMA_ARG_* tuning.
+# The unit PATH includes the checkout toolchain so `uv` is found for the GPU
+# probe. DISABLE_LSFGVK skips a broken third-party implicit Vulkan layer.
+Environment=PATH={{ llamafile_project_root }}/.boot-linux/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=DISABLE_LSFGVK=1
 # The .llamafile must run bare (no CLI args) so embedded .args stays active.
 ExecStart={{ llamafile_server_script }} {{ llamafile_path }}
 EnvironmentFile=%h/.config/llamafile/llamafile-{{ llama_model }}.env

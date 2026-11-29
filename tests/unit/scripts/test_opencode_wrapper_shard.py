@@ -225,7 +225,10 @@ def _seed_reconcile_shard(
 
 
 def test_reconcile_unifies_project_ids_for_git_root(tmp_path: Path) -> None:
-    remote = "git@github.com:Modded-Software/Procedural-Worlds.git"
+    # Non-provisioned host: a github.com remote makes the git guard take the
+    # H4 ownership lock on this scratch repo, which then cannot be cleaned up
+    # by the unprivileged test user.
+    remote = "git@example.invalid:Modded-Software/Procedural-Worlds.git"
     repo = _make_repo_with_remote(tmp_path, "repo-a", remote)
     root_commit = (
         subprocess.check_output(
@@ -235,7 +238,7 @@ def test_reconcile_unifies_project_ids_for_git_root(tmp_path: Path) -> None:
         .splitlines()[0]
     )
     canonical = hashlib.sha1(
-        b"git-remote:github.com/Modded-Software/Procedural-Worlds"
+        b"git-remote:example.invalid/Modded-Software/Procedural-Worlds"
     ).hexdigest()
     assert canonical != root_commit
     db = _seed_reconcile_shard(
@@ -256,7 +259,7 @@ def test_reconcile_unifies_project_ids_for_git_root(tmp_path: Path) -> None:
 
 
 def test_reconcile_is_idempotent(tmp_path: Path) -> None:
-    remote = "git@github.com:Modded-Software/Procedural-Worlds.git"
+    remote = "git@example.invalid:Modded-Software/Procedural-Worlds.git"
     repo = _make_repo_with_remote(tmp_path, "repo-a", remote)
     root_commit = (
         subprocess.check_output(
@@ -266,7 +269,7 @@ def test_reconcile_is_idempotent(tmp_path: Path) -> None:
         .splitlines()[0]
     )
     canonical = hashlib.sha1(
-        b"git-remote:github.com/Modded-Software/Procedural-Worlds"
+        b"git-remote:example.invalid/Modded-Software/Procedural-Worlds"
     ).hexdigest()
     db = _seed_reconcile_shard(
         tmp_path / "xdg-data", _expected_shard(repo), str(repo), root_commit, canonical
@@ -284,7 +287,7 @@ def test_reconcile_is_idempotent(tmp_path: Path) -> None:
 
 def test_reconcile_noop_without_project_table(tmp_path: Path) -> None:
     repo = _make_repo_with_remote(
-        tmp_path, "repo-a", "git@github.com:example/example.git"
+        tmp_path, "repo-a", "git@example.invalid:example/example.git"
     )
     shard = _expected_shard(repo)
     db = tmp_path / "xdg-data" / "opencode" / shard

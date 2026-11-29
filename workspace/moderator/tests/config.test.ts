@@ -21,6 +21,24 @@ test("model source rejects an empty list", () => {
   assert.throws(() => parseModels({ models: [] }), /non-empty/);
 });
 
+test("model source defaults attempts and delay", () => {
+  const [model] = parseModels({ models: [{ providerID: "p", modelID: "one" }] });
+  assert.equal(model.attempts, 3);
+  assert.equal(model.retryDelayMs, 1000);
+});
+
+test("model source reads attempts and delay", () => {
+  const [model] = parseModels({ models: [{ providerID: "p", modelID: "one", attempts: 5, retryDelayMs: 250 }] });
+  assert.equal(model.attempts, 5);
+  assert.equal(model.retryDelayMs, 250);
+});
+
+test("model source rejects invalid attempts and delay", () => {
+  assert.throws(() => parseModels({ models: [{ providerID: "p", modelID: "one", attempts: 0 }] }), /attempts/);
+  assert.throws(() => parseModels({ models: [{ providerID: "p", modelID: "one", attempts: 1.5 }] }), /attempts/);
+  assert.throws(() => parseModels({ models: [{ providerID: "p", modelID: "one", retryDelayMs: -1 }] }), /retryDelayMs/);
+});
+
 test("jsonc stripping keeps strings and removes comments", () => {
   const text = stripJsonComments(`{"url":"https://x//y","models":["a",],}`);
   assert.equal(JSON.parse(text).url, "https://x//y");

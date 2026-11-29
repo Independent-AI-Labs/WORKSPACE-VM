@@ -89,3 +89,27 @@ def server_is_reachable(
             return int(response.status) == HTTP_OK
     except OSError:
         return False
+
+
+def server_is_ready(
+    base_url: str = DEFAULT_BASE_URL,
+    model: str = DEFAULT_MODEL,
+    timeout_s: float = 30.0,
+) -> bool:
+    """Report whether the server can actually produce an embedding.
+
+    A 200 from /health only proves the HTTP listener is up. The model may
+    still be loading or wedged, in which case a benchmark request blocks
+    until the caller's timeout instead of failing. Callers that skip when no
+    server is available need this stronger precondition, so a hung model is
+    reported as not ready rather than hanging the run.
+    """
+    if not server_is_reachable(base_url):
+        return False
+    try:
+        batch = embed_batch(
+            ["ready"], base_url=base_url, model=model, timeout_s=timeout_s
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+    return len(batch.vectors) == 1 and len(batch.vectors[0]) > 0

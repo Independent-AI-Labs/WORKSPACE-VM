@@ -8,6 +8,7 @@ from pathlib import Path
 
 from workspace.cli.vm_autostart import disable as autostart_disable
 from workspace.cli.vm_autostart import enable as autostart_enable
+from workspace.cli.vm_catalog import print_catalog
 from workspace.cli.vm_lifecycle import (
     delete,
     exec_cmd,
@@ -28,6 +29,7 @@ from workspace.cli.vm_snapshots import (
     snapshot_list,
 )
 from workspace.cli.vm_sync import sync
+from workspace.config_utils import PROJECT_ROOT
 
 _SUB_CMD_ARGS = 2
 _SNAPSHOT_ARGS = 3
@@ -38,7 +40,7 @@ _AUTOSTART_ARGS = 3
 
 def _usage() -> None:
     commands = (
-        "create|rebuild|sync|start|stop|delete|shell|exec|list|status|logs|kill|"
+        "create|catalog|rebuild|sync|start|stop|delete|shell|exec|list|status|logs|kill|"
         "snapshot|export|import|autostart"
     )
     print(
@@ -56,6 +58,10 @@ def _require_arg(args: list[str], name: str) -> str | None:
 
 def _run_create(args: list[str]) -> None:
     create(args[1])
+
+
+def _run_catalog(_args: list[str]) -> None:
+    print_catalog(PROJECT_ROOT)
 
 
 def _run_rebuild(args: list[str]) -> None:
@@ -162,6 +168,7 @@ def _run_autostart(args: list[str]) -> int | None:
 
 _HANDLERS: dict[str, tuple[Callable[[list[str]], int | None], bool]] = {
     "create": (_run_create, True),
+    "catalog": (_run_catalog, False),
     "rebuild": (_run_rebuild, True),
     "sync": (_run_sync, True),
     "start": (_run_start, True),

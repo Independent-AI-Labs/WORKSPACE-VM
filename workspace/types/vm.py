@@ -7,7 +7,7 @@ import posixpath
 import sys
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 VM_CONTAINER_USER = "workspace"
 VM_CONTAINER_HOME = posixpath.join("/", "home", VM_CONTAINER_USER)
@@ -75,7 +75,7 @@ class VMFileEntry(BaseModel):
 
 
 class VMSyncEntry(BaseModel):
-    """Directory-based sync rule for make vm sync."""
+    """Directory-based sync rule for `make vm-sync ID=<uuid>`."""
 
     dir: str
     strategy: Literal["merge", "overwrite", "skip"] = "merge"
@@ -192,13 +192,24 @@ class VMIsolationConfig(BaseModel):
     qemu: VMQemuConfig = Field(default_factory=VMQemuConfig)
 
 
+class VMAuxFeature(BaseModel):
+    """One install-aux.yaml feature selection for the guest (agent scope)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    args: dict[str, str] = Field(default_factory=dict)
+
+
 class VMConfig(BaseModel):
-    """Complete VM configuration - passed to make vm <config.yaml>.
+    """Complete VM configuration - passed to `make vm CONFIG=<config.yaml>`.
 
     Only 'components' is required. All other fields have sensible defaults.
     """
 
     components: list[str] = Field(...)
+    # Guest auxiliary features. Empty = none; host aux defaults never apply.
+    aux: dict[str, VMAuxFeature] = Field(default_factory=dict)
     extra_apt: list[str] = Field(default_factory=list)
 
     resources: VMResourcesConfig = Field(default_factory=VMResourcesConfig)

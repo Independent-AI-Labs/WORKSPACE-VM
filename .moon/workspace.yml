@@ -51,3 +51,8 @@ pipeline:
 
 # Disable telemetry: see CLAUDE.md guidance.
 telemetry: false
+
+# TD-069 (WORKSPACE-FORECAST): projects/ is gitignored by this repo, so the
+# default VCS walk hashed no project source and task caches never missed.
+hasher:
+  walkStrategy: 'glob'

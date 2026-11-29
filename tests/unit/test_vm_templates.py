@@ -8,6 +8,11 @@ from pathlib import Path
 import yaml
 from jinja2 import Environment, FileSystemLoader
 
+from workspace.cli.vm_provision_spec import (
+    build_provision_spec,
+    install_ci_command,
+    staging_commands,
+)
 from workspace.types.vm import (
     VM_CONTAINER_HOME,
     VM_CONTAINER_USER,
@@ -55,8 +60,22 @@ def _base_ctx(cfg: VMConfig, **extra: VmTemplateValue) -> Mapping[str, VmTemplat
         "container_install_root": VM_INSTALL_ROOT,
         "policy": cfg.network.policy,
         "proxy_url": cfg.network.proxy_url,
-        "vm_temp_ssh_key_relpath": ".vms/test-uuid/temp_ssh_key",
+        "container_uid": "1000",
+        "build_ssh_agent": False,
+        "build_ssh_key_ids": [],
         "vm_install_defaults": ".vms/test-uuid/vm-install-defaults.yaml",
+        "vm_install_aux_defaults": ".vms/test-uuid/vm-install-aux-defaults.yaml",
+        "guest_install_defaults": "/tmp/install-defaults.yaml",
+        "guest_aux_defaults": "/tmp/install-aux-defaults.yaml",
+        "workspace_stage_commands": staging_commands(
+            build_provision_spec(cfg.components),
+            "/mnt/workspace-src",
+            VM_INSTALL_ROOT,
+            sudo=False,
+        ),
+        "install_ci_command": install_ci_command(
+            "/tmp/install-defaults.yaml", "/tmp/install-aux-defaults.yaml"
+        ),
         "vm_opencode_json": ".vms/test-uuid/vm-opencode.json",
         "vm_opencode_service": ".vms/test-uuid/vm-opencode.service",
         "vm_traefik_service": ".vms/test-uuid/vm-traefik.service",
@@ -106,6 +125,47 @@ class TestDockerfileTemplate:
         assert "systemctl enable opencode.service" in result
         assert "systemctl enable traefik.service" in result
         assert "systemctl enable workspace-network.service" in result
+
+    def test_bootstrap_order_and_users(self) -> None:
+        cfg = VMConfig.model_validate({"components": ["opencode"]})
+        result = _render("Dockerfile.vm.j2", _base_ctx(cfg))
+        stage = result.index("RUN test -f /mnt/workspace-src/Makefile")
+        ci_copy = result.index(
+            "RUN test -x /mnt/workspace-ci/scripts/install-system-deps"
+        )
+        assert "/mnt/workspace-ci/ /opt/workspace-ci/" in result
+        init_system = result.index("RUN make init-system")
+        to_user = result.index(f"USER {VM_CONTAINER_USER}")
+        install = result.index(
+            "make install-ci INSTALL_DEFAULTS=/tmp/install-defaults.yaml "
+            "AUX_DEFAULTS=/tmp/install-aux-defaults.yaml"
+        )
+        to_root = result.index("USER root")
+        enable = result.index("systemctl enable opencode.service")
+        assert stage < ci_copy < init_system < to_user < install < to_root < enable
+        assert "COPY workspace/" not in result
+        assert (
+            "COPY --chown=workspace:workspace "
+            ".vms/test-uuid/vm-install-aux-defaults.yaml /tmp/install-aux-defaults.yaml"
+        ) in result
+        assert "RUN make init &&" not in result
+        assert "OPENCODE_SERVER_PASSWORD" not in result
+        assert "test-pw" not in result
+        assert f"useradd -m -u 1000 -s /bin/bash {VM_CONTAINER_USER}" in result
+
+    def test_no_ssh_key_ever_copied_into_a_layer(self) -> None:
+        for mode, files in (("inherit", []), ("custom", ["~/.ssh/id_ed25519"])):
+            cfg = VMConfig.model_validate(
+                {"components": ["opencode"], "ssh": {"mode": mode, "files": files}}
+            )
+            result = _render(
+                "Dockerfile.vm.j2",
+                _base_ctx(cfg, build_ssh_agent=True, build_ssh_key_ids=["ssh-key-0"]),
+            )
+            copies = [ln for ln in result.splitlines() if ln.startswith("COPY")]
+            assert not any(".ssh" in ln or "ssh_key" in ln for ln in copies)
+            assert "--mount=type=ssh,uid=1000 " in result
+            assert "--mount=type=secret,id=ssh-key-0,uid=1000,mode=0400" in result
 
 
 class TestOpenCodeService:

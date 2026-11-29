@@ -1,22 +1,19 @@
-"""Unit tests for vm_manager helper functions (no podman required)."""
+"""Unit tests for vm build/core helper functions (no podman required)."""
 
 from __future__ import annotations
 
-import contextlib
+import os
 import subprocess
 import sys
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
-import yaml as _yaml
 
 from workspace.cli.vm_build import (
     _build_run_args,
     _derive_cap_flags,
     _derive_network_flags,
     _get_uid,
-    _pre_copy_files,
 )
 from workspace.cli.vm_core import (
     PodmanNotDeployedError,
@@ -28,10 +25,8 @@ from workspace.cli.vm_core import (
     _remove_hosts_entry,
     _render_template,
 )
-from workspace.cli.vm_main import main
-from workspace.cli.vm_manager import create, rebuild
-from workspace.cli.vm_sync import sync
-from workspace.types.vm import VMConfig
+from workspace.cli.vm_ssh_keys import SSHFile
+from workspace.types.vm import VM_CONTAINER_HOME, VMConfig
 
 _PASSWORD_LEN = 32
 _UNIQUENESS_COUNT = 100
@@ -251,16 +246,23 @@ class TestGenerateDockerignore:
         di = vm_dir / ".dockerignore"
         assert di.exists()
         content = di.read_text()
-        assert "password" in content
-        assert "pid" in content
-        assert "vm.yaml" in content
+        lines = content.splitlines()
+        assert {"password", "pid", "vm.yaml"} <= set(lines)
+        # The build context is the VM dir; Traefik certs are COPYed from it.
+        assert "certs/" not in lines
 
 
 class TestBuildRunArgs:
+    @pytest.fixture(autouse=True)
+    def _deployed_podman(self, monkeypatch) -> None:
+        monkeypatch.setattr(
+            "workspace.cli.vm_build._podman_binary", lambda: Path("/ci/bin/podman")
+        )
+
     def test_minimal_config_args(self) -> None:
         cfg = VMConfig.model_validate({"components": ["opencode"]})
-        args = _build_run_args(cfg, "test-uuid")
-        assert "podman" in args[0]
+        args = _build_run_args(cfg, "test-uuid", [])
+        assert args[0] == "/ci/bin/podman"
         assert "run" in args
         assert "-d" in args
         assert "test-uuid" in args
@@ -276,9 +278,22 @@ class TestBuildRunArgs:
         assert "--pids-limit" in args
         assert "--health-on-failure=stop" in args
 
+    def test_ssh_files_mount_as_runtime_secrets(self, tmp_path: Path) -> None:
+        cfg = VMConfig.model_validate({"components": ["opencode"]})
+        files = [SSHFile(tmp_path / "id_ed25519", "id_ed25519", True)]
+        args = _build_run_args(cfg, "test-uuid", files)
+        idx = args.index("--secret")
+        uid, gid = os.getuid(), os.getgid()
+        assert args[idx + 1] == (
+            "test-uuid-ssh-0,type=mount,"
+            f"target={VM_CONTAINER_HOME}/.ssh/id_ed25519,"
+            f"uid={uid},gid={gid},mode=0600"
+        )
+        assert args[-1] == "workspace-vm:test-uuid"
+
     def test_read_only_args(self) -> None:
         cfg = VMConfig.model_validate({"components": ["opencode"]})
-        args = _build_run_args(cfg, "test-uuid")
+        args = _build_run_args(cfg, "test-uuid", [])
         assert "--read-only" in args
         assert "--tmpfs" in args
         assert "/tmp:rw,noexec,nosuid" in args
@@ -286,7 +301,7 @@ class TestBuildRunArgs:
 
     def test_no_new_privileges(self) -> None:
         cfg = VMConfig.model_validate({"components": ["opencode"]})
-        args = _build_run_args(cfg, "test-uuid")
+        args = _build_run_args(cfg, "test-uuid", [])
         assert "--security-opt" in args
         assert "no-new-privileges" in args
 
@@ -294,7 +309,7 @@ class TestBuildRunArgs:
         cfg = VMConfig.model_validate(
             {"components": ["opencode"], "env": {"KEY": "val"}}
         )
-        args = _build_run_args(cfg, "test-uuid")
+        args = _build_run_args(cfg, "test-uuid", [])
         assert "-e" in args
         assert "KEY=val" in args
 
@@ -302,7 +317,7 @@ class TestBuildRunArgs:
         cfg = VMConfig.model_validate(
             {"components": ["opencode"], "network": {"mode": "bridge"}}
         )
-        args = _build_run_args(cfg, "test-uuid")
+        args = _build_run_args(cfg, "test-uuid", [])
         assert "--network" in args
         assert "workspace-vm-net" in args
 
@@ -313,7 +328,7 @@ class TestBuildRunArgs:
                 "security": {"no_new_privileges": False, "read_only_rootfs": False},
             }
         )
-        args = _build_run_args(cfg, "test-uuid")
+        args = _build_run_args(cfg, "test-uuid", [])
         assert "no-new-privileges" not in args
         assert "--read-only" not in args
 
@@ -321,155 +336,3 @@ class TestBuildRunArgs:
 class TestRemoveHostsEntry:
     def test_no_file_no_error(self, tmp_path: Path) -> None:
         _remove_hosts_entry("nonexistent-uuid-12345")
-
-
-class TestVMMainDispatch:
-    """In-process tests for vm_main.main()."""
-
-    def test_no_args(self) -> None:
-        assert main([]) == 1
-
-    def test_create_missing_args(self) -> None:
-        assert main(["create"]) == 1
-
-    def test_rebuild_missing_args(self) -> None:
-        assert main(["rebuild"]) == 1
-
-    def test_sync_missing_args(self) -> None:
-        assert main(["sync"]) == 1
-
-    def test_unknown_subcommand(self) -> None:
-        assert main(["nonexistent"]) == 1
-
-    def test_create_with_config(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(subprocess, "run", _fake_subprocess_run)
-        monkeypatch.setattr("workspace.cli.vm_core._podman", _fake_podman_run)
-        monkeypatch.setattr(
-            "workspace.cli.hypervisor.podman_backend._ensure_podman_machine",
-            lambda: None,
-        )
-        monkeypatch.setattr("workspace.cli.vm_build._get_uid", lambda: "1000")
-        _patch_vms_dir(monkeypatch, tmp_path)
-        cfg = tmp_path / "test.yaml"
-        cfg.write_text("components: [opencode]")
-
-        rc = main(["create", str(cfg)])
-        assert rc == 0
-
-    def test_rebuild_with_uuid(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(subprocess, "run", _fake_subprocess_run)
-        monkeypatch.setattr("workspace.cli.vm_core._podman", _fake_podman_run)
-        monkeypatch.setattr(
-            "workspace.cli.vm_manager._ensure_podman_machine", lambda: None
-        )
-        monkeypatch.setattr("workspace.cli.vm_build._get_uid", lambda: "1000")
-        vms_dir = _patch_vms_dir(monkeypatch, tmp_path)
-        vm_dir = vms_dir / "test-uuid"
-        vm_dir.mkdir(parents=True, exist_ok=True)
-        (vm_dir / "vm.yaml").write_text("components: [opencode]")
-        (vm_dir / "password").write_text("a" * 32)
-        (vm_dir / "certs").mkdir(exist_ok=True)
-
-        rc = main(["rebuild", "test-uuid"])
-        assert rc == 0
-
-    def test_sync_with_uuid(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(subprocess, "run", _fake_subprocess_run)
-        monkeypatch.setattr("workspace.cli.vm_core._podman", _fake_podman_run)
-        monkeypatch.setattr("workspace.cli.vm_core._podman", _fake_podman_run)
-        vms_dir = _patch_vms_dir(monkeypatch, tmp_path)
-        monkeypatch.setattr("workspace.cli.vm_core._VMS_DIR", vms_dir)
-        vm_dir = vms_dir / "test-sync"
-        vm_dir.mkdir(parents=True, exist_ok=True)
-        (vm_dir / "vm.yaml").write_text(
-            _yaml.dump({"components": ["opencode"], "sync": [{"dir": str(tmp_path)}]})
-        )
-
-        rc = main(["sync", "test-sync"])
-        assert rc == 0
-
-
-class TestVMManagerCreate:
-    def test_create_monkeypatched(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(subprocess, "run", _fake_subprocess_run)
-        monkeypatch.setattr("workspace.cli.vm_core._podman", _fake_podman_run)
-        monkeypatch.setattr(
-            "workspace.cli.hypervisor.podman_backend._ensure_podman_machine",
-            lambda: None,
-        )
-        monkeypatch.setattr("workspace.cli.vm_build._get_uid", lambda: "1000")
-        _patch_vms_dir(monkeypatch, tmp_path)
-        cfg = tmp_path / "test.yaml"
-        cfg.write_text("components: [opencode]")
-
-        create(str(cfg))
-
-
-class TestVMManagerRebuild:
-    def test_rebuild_monkeypatched(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(subprocess, "run", _fake_subprocess_run)
-        monkeypatch.setattr("workspace.cli.vm_core._podman", _fake_podman_run)
-        monkeypatch.setattr(
-            "workspace.cli.vm_manager._ensure_podman_machine", lambda: None
-        )
-        monkeypatch.setattr("workspace.cli.vm_build._get_uid", lambda: "1000")
-        vms_dir = _patch_vms_dir(monkeypatch, tmp_path)
-        vm_dir = vms_dir / "test-uuid"
-        vm_dir.mkdir(parents=True, exist_ok=True)
-        (vm_dir / "vm.yaml").write_text("components: [opencode]")
-        (vm_dir / "password").write_text("a" * 32)
-        (vm_dir / "certs").mkdir(exist_ok=True)
-
-        rebuild("test-uuid")
-
-
-class TestVMManagerSync:
-    def test_missing_vm_yaml(self) -> None:
-        with contextlib.suppress(SystemExit):
-            sync("nonexistent-uuid-12345")
-
-    def test_sync_monkeypatched(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setattr(subprocess, "run", _fake_subprocess_run)
-        monkeypatch.setattr("workspace.cli.vm_core._podman", _fake_podman_run)
-        monkeypatch.setattr("workspace.cli.vm_core._podman", _fake_podman_run)
-        vms_dir = _patch_vms_dir(monkeypatch, tmp_path)
-        monkeypatch.setattr("workspace.cli.vm_core._VMS_DIR", vms_dir)
-        vm_dir = vms_dir / "test-sync"
-        vm_dir.mkdir(parents=True, exist_ok=True)
-        (vm_dir / "vm.yaml").write_text(
-            _yaml.dump({"components": ["opencode"], "sync": [{"dir": str(tmp_path)}]})
-        )
-        sync("test-sync")
-
-
-class TestPreCopyFiles:
-    def test_empty_files(self) -> None:
-        cfg = VMConfig.model_validate({"components": ["opencode"]})
-        _pre_copy_files(cfg, "test-uuid")
-
-
-def _fake_subprocess_run(*args, **kwargs):
-    class _Result:
-        returncode = 0
-        stdout = "12345\n"
-        stderr = ""
-
-    return _Result()
-
-
-def _fake_podman_run(*args, **kwargs):
-    class _Result:
-        returncode = 0
-        stdout = "healthy\n"
-        stderr = ""
-
-    return _Result()
-
-
-def _patch_vms_dir(monkeypatch, tmp_path: Path) -> MagicMock:
-    vms_dir = tmp_path / ".vms"
-    vms_dir.mkdir(exist_ok=True)
-    monkeypatch.setattr("workspace.cli.vm_core._VMS_DIR", vms_dir)
-    monkeypatch.setattr("workspace.cli.vm_manager._VMS_DIR", vms_dir)
-    monkeypatch.setattr("workspace.cli.vm_sync._VMS_DIR", vms_dir)
-    return vms_dir

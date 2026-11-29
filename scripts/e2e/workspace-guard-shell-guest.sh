@@ -59,12 +59,27 @@ expect_blocked() {
 
 section() { echo "==> $*"; }
 
+reset_audit_log() {
+    local log="$1"
+    install -d -m 0750 -o root -g root /var/lib/workspace-guard/audit
+    if [ ! -e "$log" ]; then
+        install -m 0600 -o root -g root /dev/null "$log"
+    fi
+    if lsattr -d "$log" 2>"$DEVNULL" | awk '{print $1}' | grep -q 'a'; then
+        chattr -a "$log"
+    fi
+    : > "$log"
+    chown root:root "$log"
+    chmod 0600 "$log"
+    chattr +a "$log"
+}
+
 # rerun_installer / rerun_check: re-run a lifecycle script as root and
 # print its full output on failure so repair-loop failures are
 # diagnosable from the e2e log.
 rerun_installer() {
     local out
-    if out="$("$ROOT_SH" "$GUARD_ROOT/scripts/install-shell-guard" 2>&1)"; then
+    if out="$("$ROOT_SH" "$GUARD_ROOT/scripts/guard-root-exec" "$GUARD_ROOT/scripts/install-shell-guard" 2>&1)"; then
         return 0
     fi
     echo "--- installer output ---" >&2
@@ -148,7 +163,7 @@ PRE_SH=/bin/bash
 [ -x /usr/lib/workspace-guard/sealed/bash ] && PRE_SH=/usr/lib/workspace-guard/sealed/bash
 if "$PRE_SH" "$GUARD_ROOT/scripts/shell-guard-check" >"$DEVNULL" 2>&1; then
     section "phase 0: previous install detected; uninstalling"
-    "$PRE_SH" "$GUARD_ROOT/scripts/uninstall-shell-guard" || { echo "ERROR: cleanup uninstall failed" >&2; exit 1; }
+    "$PRE_SH" "$GUARD_ROOT/scripts/guard-root-exec" "$GUARD_ROOT/scripts/uninstall-shell-guard" || { echo "ERROR: cleanup uninstall failed" >&2; exit 1; }
 fi
 
 BASH_PATH="$(readlink -f /bin/bash)"
@@ -167,19 +182,11 @@ for envf in /root/.cargo/env "$HOME/.cargo/env" "$AGENT_HOME/.cargo/env"; do
         break
     fi
 done
-if command -v cargo >"$DEVNULL" 2>&1; then
-    (cd "$GUARD_ROOT" && cargo build && cargo build --release) \
-        || { echo "ERROR: cargo build failed" >&2; exit 1; }
-    ok "cargo build (debug + release)"
-elif [ -n "${SHG_PREBUILT:-}" ] && [ -x "$SHG_PREBUILT" ]; then
-    mkdir -p "$GUARD_ROOT/target/agent/release" "$GUARD_ROOT/target/agent/debug"
-    install -m 0755 "$SHG_PREBUILT" "$RELEASE_BIN"
-    install -m 0755 "$SHG_PREBUILT" "$DEBUG_BIN"
-    ok "prebuilt guard binary staged ($SHG_PREBUILT)"
-else
-    echo "ERROR: no cargo in guest and SHG_PREBUILT not set" >&2
-    exit 1
-fi
+command -v cargo >"$DEVNULL" 2>&1 \
+    || { echo "ERROR: cargo is required in the guard guest" >&2; exit 1; }
+(cd "$GUARD_ROOT" && cargo build && cargo build --release) \
+    || { echo "ERROR: cargo build failed" >&2; exit 1; }
+ok "cargo build (debug + release)"
 [ -x "$RELEASE_BIN" ] || { echo "ERROR: release guard binary missing" >&2; exit 1; }
 # Direct-script repair loops keep the pinned path; the production make
 # install below is exercised with SHG_GUARD_BIN unset.
@@ -305,23 +312,22 @@ expect_status "oversize script exits 2" 2 \
     runuser -u "$AGENT_USER" -- "$SCRATCH" "$BIGF"
 rm -f "$BIGF"
 
-# Audit log (passwd home of the invoking uid).
-ALOG="$AGENT_HOME/.workspace-guard.log"
-rm -f "$ALOG"
+# Audit log (root-owned append-only sink).
+ALOG=/var/lib/workspace-guard/audit/shell-$AGENT_UID.log
+reset_audit_log "$ALOG"
 runuser -u "$AGENT_USER" -- "$SCRATCH" -c "$PB_PIPE" >"$DEVNULL" 2>&1
-if grep -q 'blocked rule: suppress-pipe' "$ALOG" && grep -q "uid=$AGENT_UID" "$ALOG"; then
-    ok "audit: block logged to passwd home"
+if grep -q 'reason=blocked%20rule:%20suppress-pipe' "$ALOG" && grep -q "|uid=$AGENT_UID|" "$ALOG"; then
+    ok "audit: block logged to root-owned sink"
 else
-    bad "audit: block logged to passwd home"
+    bad "audit: block logged to root-owned sink"
 fi
-rm -f "$ALOG"
+reset_audit_log "$ALOG"
 runuser -u "$AGENT_USER" -- "$SCRATCH" -c "SHGTOKEN=hunter2 $PB_PIPE" >"$DEVNULL" 2>&1
 if grep -q 'SHGTOKEN=...' "$ALOG" && ! grep -q hunter2 "$ALOG"; then
     ok "audit: NAME=value redaction"
 else
     bad "audit: NAME=value redaction"
 fi
-rm -f "$ALOG"
 
 # Verification failure fails closed.
 chmod 0755 /usr/lib/workspace-guard/sealed/bash
@@ -345,24 +351,11 @@ while IFS= read -r yfile; do
 done < <(find "$GUARD_ROOT/config" -maxdepth 1 -name '*.yaml' -print)
 ok "policy YAMLs root-owned for build provenance"
 
-if command -v cargo >"$DEVNULL" 2>&1; then
-    (cd "$GUARD_ROOT" && env -u SHG_GUARD_BIN make install-shell-guard) \
-        || { echo "ERROR: make install-shell-guard failed" >&2; exit 1; }
-else
-    E2E_CARGO_DIR="$(mktemp -d /tmp/shg-e2e-cargo.XXXXXX)"
-    cat > "$E2E_CARGO_DIR/cargo" <<'EOF'
-#!/bin/bash
-set -euo pipefail
-out="${CARGO_TARGET_DIR:?}/release/workspace-shell-guard"
-mkdir -p "$(dirname "$out")"
-install -m 0755 "${SHG_PREBUILT:?}" "$out"
-EOF
-    chmod 0755 "$E2E_CARGO_DIR/cargo"
-    (cd "$GUARD_ROOT" && env -u SHG_GUARD_BIN PATH="$E2E_CARGO_DIR:$PATH" make install-shell-guard) \
-        || { echo "ERROR: make install-shell-guard failed" >&2; exit 1; }
-    rm -rf "$E2E_CARGO_DIR"
-fi
-ok "make install-shell-guard applied"
+(cd "$GUARD_ROOT" && env -u SHG_GUARD_BIN make build-shell-guard) \
+    || { echo "ERROR: make build-shell-guard failed" >&2; exit 1; }
+(cd "$GUARD_ROOT" && env -u SHG_GUARD_BIN bash scripts/guard-root-exec scripts/install-shell-guard) \
+    || { echo "ERROR: install-shell-guard failed" >&2; exit 1; }
+ok "shell guard built and installed"
 
 # Relock policy YAMLs (production: operator relock script with sudo;
 # here we are root in the disposable guest).
@@ -418,11 +411,12 @@ dpkg-divert --list "$BASH_PATH" 2>"$DEVNULL" | grep -q "diversion of $BASH_PATH"
 expect_status "installed-root: -c passes (sealed escape)" 0 bash -c 'echo no'
 
 # Full battery as the non-root user through /bin/bash.
+ULOG=/var/lib/workspace-guard/audit/shell-$AGENT_UID.log
+reset_audit_log "$ULOG"
 run_battery "installed-$AGENT_USER" runuser -u "$AGENT_USER" -- bash
 
-ULOG="$AGENT_HOME/.workspace-guard.log"
-grep -q 'blocked rule: process-by-name' "$ULOG" \
-    && ok "audit: non-root block logged to user home" || bad "audit: non-root block"
+grep -q 'reason=blocked%20rule:%20process-by-name' "$ULOG" \
+    && ok "audit: non-root block logged to root-owned sink" || bad "audit: non-root block"
 
 # Idempotent reconcile is a no-op.
 rerun_installer && rerun_check \
@@ -451,8 +445,7 @@ rerun_installer && rerun_check \
     && ok "drift: hook repaired" || bad "drift: hook repaired"
 
 # Stale binary: same ELF with a trailing byte appended so the sha256
-# differs (with SHG_PREBUILT the debug and release paths are identical).
-# A trailing byte does not affect ELF loading.
+# differs. A trailing byte does not affect ELF loading.
 cp "$RELEASE_BIN" "$BASH_PATH.stale"
 printf 'x' >> "$BASH_PATH.stale"
 chown root:root "$BASH_PATH.stale"
@@ -486,7 +479,7 @@ rm -f /var/lib/workspace-guard/shg-repair
 
 # ---------------------------------------------------------------------------
 section "phase 6: uninstall + stock restore"
-"$ROOT_SH" "$GUARD_ROOT/scripts/uninstall-shell-guard" || { echo "ERROR: uninstall failed" >&2; exit 1; }
+"$ROOT_SH" "$GUARD_ROOT/scripts/guard-root-exec" "$GUARD_ROOT/scripts/uninstall-shell-guard" || { echo "ERROR: uninstall failed" >&2; exit 1; }
 ok "uninstall-shell-guard applied"
 st=0
 bash "$GUARD_ROOT/scripts/shell-guard-check" >"$DEVNULL" 2>&1 || st=$?

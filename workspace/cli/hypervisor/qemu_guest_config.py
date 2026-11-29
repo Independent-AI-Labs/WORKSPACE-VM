@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlparse
 
+from workspace.cli.vm_ssh_keys import resolve_ssh_files
 from workspace.cli.vpn_core import (
     find_workspace_root,
     resolve_vpn_auth,
@@ -245,15 +246,8 @@ def _apply_files(port: int, key: Path, cfg: VMConfig) -> None:
 
 
 def _apply_ssh(port: int, key: Path, cfg: VMConfig) -> None:
-    files: list[Path] = []
-    if cfg.ssh.mode == "inherit":
-        home = Path.home() / ".ssh"
-        for name in ("id_ed25519", "id_rsa", "config", "known_hosts"):
-            candidate = home / name
-            if candidate.is_file():
-                files.append(candidate)
-    elif cfg.ssh.mode == "custom":
-        files = [Path(os.path.expanduser(item)) for item in cfg.ssh.files]
+    # Same key selection as the Podman backend (workspace/cli/vm_ssh_keys.py).
+    files = resolve_ssh_files(cfg)
     if not files:
         return
     _ssh(
@@ -261,11 +255,8 @@ def _apply_ssh(port: int, key: Path, cfg: VMConfig) -> None:
         key,
         'set -euo pipefail\ninstall -d -m 0700 "$HOME/.ssh"\n',
     )
-    for source in files:
-        if not source.is_file():
-            msg = f"vm: SSH file not found: {source}"
-            raise FileNotFoundError(msg)
-        _copy_file(port, key, source, f".ssh/{source.name}")
+    for f in files:
+        _copy_file(port, key, f.src, f".ssh/{f.name}")
     _ssh(
         port,
         key,

@@ -24,11 +24,15 @@ _CERTS_SCRIPT = Path("workspace/scripts/bootstrap/bootstrap_certs.sh")
 _HEALTHCHECK_TIMEOUT = 120
 _HEALTHCHECK_POLL = 2
 _PODMAN_TIMEOUT = 600
+# Image builds run the full component install (make init-system +
+# install-ci); allow far longer than ordinary podman calls.
+_PODMAN_BUILD_TIMEOUT = 3600
 
 # Runtime binaries come from the deployed trust boundary provisioned by
 # deploy-ci (see vpn_core pathfinding seam + AGENTS.md): single explicit
 # source or fail. Checkout boot copies are forbidden (removed 2026-09-12).
-_DEPLOYED_BOOT_BIN = Path("/opt/workspace-ci") / boot_name() / "bin"
+_DEPLOYED_CI_ROOT = Path("/opt/workspace-ci")
+_DEPLOYED_BOOT_BIN = _DEPLOYED_CI_ROOT / boot_name() / "bin"
 
 
 class PodmanNotDeployedError(RuntimeError):
@@ -44,14 +48,21 @@ def _podman_binary() -> Path:
     return binary
 
 
-def _podman(*args: str, quiet: bool = False) -> subprocess.CompletedProcess[str]:
+def _podman_argv(*args: str) -> list[str]:
+    """argv for the deployed podman; never a bare PATH lookup."""
+    return [str(_podman_binary()), *args]
+
+
+def _podman(
+    *args: str, quiet: bool = False, timeout: int = _PODMAN_TIMEOUT
+) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
-            [str(_podman_binary()), *args],
+            _podman_argv(*args),
             capture_output=True,
             text=True,
             check=True,
-            timeout=_PODMAN_TIMEOUT,
+            timeout=timeout,
             env={**os.environ},
         )
     except subprocess.CalledProcessError as exc:
@@ -89,8 +100,12 @@ def _config_sha256(config: str | VMConfig) -> str:
 
 
 def _generate_dockerignore(vm_dir: Path) -> None:
+    """The VM dir is the build context; keep host-only state out of it.
+
+    `certs/` must stay in: the runtime stage COPYs it for Traefik.
+    """
     (vm_dir / ".dockerignore").write_text(
-        "password\npid\nvm.yaml\ncerts/\n.dockerignore\nDockerfile\n"
+        "password\npid\nvm.yaml\n.dockerignore\nDockerfile\n"
     )
 
 
@@ -124,7 +139,7 @@ def _ensure_podman_machine() -> None:
     machine = "podman-machine-default"
     try:
         subprocess.run(
-            ["podman", "machine", "inspect", machine],
+            _podman_argv("machine", "inspect", machine),
             capture_output=True,
             text=True,
             check=True,
@@ -137,7 +152,7 @@ def _ensure_podman_machine() -> None:
         )
         raise _PodmanMachineError(msg) from exc
     state = subprocess.run(
-        ["podman", "machine", "inspect", "--format", "{{.State}}", machine],
+        _podman_argv("machine", "inspect", "--format", "{{.State}}", machine),
         capture_output=True,
         text=True,
         check=True,

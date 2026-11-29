@@ -132,8 +132,9 @@ valid without modification.
 **FR-1.2** `vm_manager.create` and related lifecycle entry points SHALL dispatch to
 the backend implementation selected by `isolation.backend`.
 
-**FR-1.3** `make vm list`, `status`, `start`, `stop`, `delete`, `shell`, `exec`,
-`logs`, `config`, `rebuild`, and `sync` SHALL be backend-aware. QEMU parity is
+**FR-1.3** `make vm-list`, `vm-status`, `vm-start`, `vm-stop`, `vm-delete`,
+`vm-shell`, `vm-exec`, `vm-logs`, `vm-config`, `vm-rebuild`, and `vm-sync`
+(arguments as make variables, e.g. `ID=<uuid>`) SHALL be backend-aware. QEMU parity is
 required for every feature in SPEC §8, or the feature SHALL fail with a typed
 validation error that names the unsupported field.
 
@@ -193,6 +194,39 @@ fail schema validation with a remediation message. Silent ignore is forbidden.
 **FR-4.3** `vm-poc-qemu.yaml` MAY boot with SSH only (no `install-ci`). Full
 `install-ci` inside QEMU guests is required for `vm-full-ci-qemu.yaml` and the
 authoritative WORKSPACE-GUARD gate (`make test-vm-guard`).
+
+**FR-4.4 (REQ-VMH-020)** Both backends SHALL render provisioning from one shared
+spec (`workspace/cli/vm_provision_spec.py`): checkout paths, required repos,
+rsync excludes, and install commands. Backend code SHALL NOT keep its own copy.
+
+**FR-4.5 (REQ-VMH-021)** Workspace repos SHALL be staged from the host checkout,
+including `.git`. The build SHALL NOT clone repos and SHALL NOT need GitHub
+credentials. Required repos are the mandatory `workspaceClones` entries, repo
+ids listed in `components`, and repos implied by tool components (for example
+`browser` → `workspace-browser`).
+
+**FR-4.6 (REQ-VMH-022)** A required repo that is missing on the host SHALL fail
+before any image or disk is built. The error SHALL name the repo and the
+remediation (`make ensure-repos`).
+
+**FR-4.7 (REQ-VMH-023)** `VMConfig.aux` SHALL select auxiliary install features
+(`install-aux.yaml`) for the guest. Only `agent` scope features without root
+dependencies are allowed. Unknown ids, unknown args, blank arg values and
+enabled features with disabled dependencies SHALL fail validation. The
+guest SHALL NOT inherit host `install-aux-defaults.yaml`; an empty `aux` means
+no aux features.
+
+**FR-4.8 (REQ-VMH-024)** `components` SHALL contain only known tool names or
+`workspaceClones` ids. Unknown entries SHALL fail `create` and `rebuild`.
+
+**FR-4.9 (REQ-VMH-025)** `vm catalog` SHALL print a JSON catalog built from the
+installer loaders: tool groups and components, repos with `mandatory` and
+`present_on_host`, agent-scope aux features with args, and default components
+from `install-defaults.yaml`. Clients SHALL use it instead of parsing YAML.
+
+**FR-4.10 (REQ-VMH-026)** SSH keys for builds and runtime SHALL be passed as
+Podman secrets or guest files with mode 0600. Keys SHALL NOT be written into
+image layers.
 
 ### FR-5: QEMU Accelerator Selection
 

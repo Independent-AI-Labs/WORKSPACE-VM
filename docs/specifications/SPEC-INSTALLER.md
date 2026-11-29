@@ -107,11 +107,17 @@ system packages -> deploy-ci -> host aux TUI -> guard -> hooks -> limits
 | Target | Scope | Behaviour |
 |---|---|---|
 | `make install` | agent | component TUI + agent auxiliary defaults |
-| `make install-ci` | agent | component defaults + agent auxiliary defaults |
+| `make install-ci` | agent | `INSTALL_DEFAULTS` components + `AUX_DEFAULTS` agent features |
 | `make install-aux` | agent | host TUI, agent features only |
-| `make install-aux-ci` | agent | host defaults, agent features only |
-| `sudo make init` | root | system packages + `init-root` |
+| `make install-aux-ci` | agent | `AUX_DEFAULTS`, agent features only |
+| `sudo make init` | root | `init-system` + `init-root` |
+| `init-system` | root | system packages only (used by VM builds) |
 | `init-root` | root | deploy-ci + host TUI + guard + hooks + limits |
+
+`INSTALL_DEFAULTS` is `workspace/config/install-defaults.yaml` unless the caller
+passes an explicit path. A missing file fails `install-ci`. VMs pass per-VM
+`INSTALL_DEFAULTS` and `AUX_DEFAULTS`
+from `.vms/<uuid>/` (see SPEC-VM-HYPERVISOR §5.2); they never use host aux defaults.
 
 `init-root` chooses the TUI when stdin is a terminal; otherwise it uses
 `workspace/config/install-aux-defaults.yaml`. Override the file with

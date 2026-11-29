@@ -166,12 +166,22 @@ class IsolationBackend(Protocol):
 | `Makefile` | Add `install-qemu` target |
 | `docs/MIGRATION-PLAN.md` | Cross-reference hypervisor extension (optional) |
 
+### Shared provisioning
+
+| Path | Purpose |
+|------|---------|
+| `workspace/cli/vm_provision_spec.py` | Checkout paths, required repos, excludes, install commands (§5) |
+| `workspace/cli/vm_aux.py` | `VMConfig.aux` validation and `vm-install-aux-defaults.yaml` writer |
+| `workspace/cli/vm_catalog.py` | `vm catalog` JSON (§5.4) |
+| `workspace/cli/vm_ssh_keys.py` | SSH key resolution, build and runtime secrets |
+| `workspace/cli/vm_build.py` | Podman build context, staging volumes, run args |
+| `workspace/scripts/templates/Dockerfile.vm.j2` | Podman image; rsyncs per the shared spec |
+| `workspace/cli/hypervisor/qemu_provision.py` | QEMU guest rsync and install per the shared spec |
+
 ### Unchanged (Podman path)
 
 | Path | Reason |
 |------|--------|
-| `workspace/cli/vm_build.py` | Podman image build + run args - no QEMU changes |
-| `workspace/scripts/templates/Dockerfile.vm.j2` | Container-only |
 | `tests/e2e/test_vm_security.py` | Podman security assertions |
 
 ---
@@ -236,7 +246,7 @@ typed validation error. Silent ignore is not allowed.
 | `web_ui` | OpenCode plus Traefik | guest OpenCode service on `:4096`; SSH tunnel | Guest OpenCode service, auth, and localhost forwarding |
 | `mounts` | bind mounts | read-only virtio-9p | Additional read-only 9p shares |
 | `files` | pre-copy to volume | copy into guest workspace | Copy into guest workspace |
-| `sync` | `make vm sync` | QEMU `vm sync` over SSH | QEMU `vm sync` over SSH |
+| `sync` | `make vm-sync ID=<id>` | QEMU `vm sync` over SSH | QEMU `vm sync` over SSH |
 | `env` | container environment | `/etc/environment.d` | Guest login and service environment |
 | `provider` | OpenCode config | guest OpenCode config | Guest OpenCode config |
 | `credentials` | none, clone, api | none or clone; api rejected | Same modes with secret-safe handling |
@@ -259,7 +269,8 @@ Bridge policy mapping:
 ```
 .vms/<uuid>/
  vm.yaml # frozen config at create time
- vm-install-defaults.yaml
+ vm-install-defaults.yaml # components (§5.2)
+ vm-install-aux-defaults.yaml # aux features (§5.2)
  password # Podman: container password; QEMU: guest console password
  certs/ # Podman mTLS; QEMU web UI mTLS
  state.yaml # backend state, mode, profile, last error
@@ -310,16 +321,134 @@ Base image bootstrap:
 
 ---
 
-## 5. PodmanBackend
+## 5. Shared provisioning spec
 
-`PodmanBackend` is a **thin adapter**. `create()` SHALL execute the current
-`vm_manager.create` logic without modification:
+`workspace/cli/vm_provision_spec.py` is the single source for what goes into a
+guest. Podman (`Dockerfile.vm.j2`) and QEMU (`qemu_provision.py`) render from it.
 
-1. `_ensure_podman_machine()`
-2. Stage VPN assets, build context, render Dockerfile, `podman build`
-3. Create volumes, certs, bridge network, netns preflight
-4. `podman run` with `_build_run_args` security flags
-5. `_wait_healthy` via container healthcheck
+### 5.1 Contents
+
+| Item | Value |
+|------|-------|
+| Checkout paths | `Makefile`, `pyproject.toml`, `moon.yml`, `workspace/`, `config/`, `res/`, `tests/` |
+| Rsync excludes | `.vms/`, `.venv/`, `node_modules/`, `__pycache__/`, `target/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/` |
+| `.gitignore` | every copied tree honours its `.gitignore` files (`--filter=':- .gitignore'`), so build output such as `.next/` is never staged |
+| Checkout `.git` | excluded (root repo is not a git checkout in the guest) |
+| Project `.git` | included (`bootstrap-repos` and `walk-projects` need `.git/HEAD`) |
+| Required repos | mandatory `workspaceClones` + repo ids in `components` + implied repos |
+| Install command | `make install-ci INSTALL_DEFAULTS=<vm> AUX_DEFAULTS=<vm>` (agent), after the backend's system step (Podman `make init-system`, QEMU `make init`) |
+
+Implied repos come from tool components whose `detect_path` is under a
+`workspaceClones` path. Today: `browser` → `workspace-browser`.
+
+API:
+
+```python
+class StagedRepo(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    id: str  # workspace-ci
+    directory: str  # projects/WORKSPACE-CI
+
+
+class ProvisionSpec(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    checkout_paths: tuple[str, ...]
+    repos: tuple[StagedRepo, ...]
+
+
+def build_provision_spec(components: list[str]) -> ProvisionSpec: ...
+def missing_host_repos(spec: ProvisionSpec, root: Path) -> list[StagedRepo]: ...
+def require_host_repos(spec: ProvisionSpec, root: Path) -> None: ...
+def staging_commands(
+    spec: ProvisionSpec, src: str, dst: str, *, sudo: bool
+) -> list[str]: ...
+def install_ci_command(install_defaults: str, aux_defaults: str) -> str: ...
+def write_install_files(vm_dir: Path, cfg: VMConfig) -> InstallFiles: ...
+```
+
+`missing_host_repos` checks `<root>/<directory>/.git/HEAD`.
+`require_host_repos` raises `MissingHostRepoError` before any build step. The
+message names each repo and the fix: `make ensure-repos`. `vm_manager` runs the
+same check on `create` and `rebuild` and exits 1.
+
+The QEMU `guard` profile keeps its narrow scope: checkout paths plus `scripts/e2e/`,
+and only `workspace-guard` and `workspace-ci` from the spec repos.
+
+### 5.2 Per-VM install files
+
+`write_install_files` writes two files into `.vms/<uuid>/`:
+
+- `vm-install-defaults.yaml`: `components` from `VMConfig`.
+- `vm-install-aux-defaults.yaml`: `features` from `VMConfig.aux`, as written.
+  An empty `aux` writes an empty `features` map, so `install-aux-ci` selects
+  nothing. The host `install-aux-defaults.yaml` is never used.
+
+### 5.3 `VMConfig.aux`
+
+```python
+class VMAuxFeature(BaseModel):
+    enabled: bool = False
+    args: dict[str, str] = Field(default_factory=dict)
+
+
+class VMConfig(BaseModel):
+    aux: dict[str, VMAuxFeature] = Field(default_factory=dict)
+```
+
+`vm_aux.aux_issues` validates `aux` against `bootstrap_aux_defs.load_registry()`
+on `create` and `rebuild`:
+
+- Unknown feature id: error.
+- Feature that is `scope: root`, or requires a root feature: error (guests run
+  `install-aux-ci --scope agent`).
+- Unknown arg name or blank arg value: error. Omitted args use the registry
+  default.
+- Enabled feature whose `requires` entry is not enabled: error.
+
+### 5.4 `vm catalog`
+
+`vm catalog` (`make vm-catalog`) prints JSON to stdout. It uses the installer
+loaders, not its own parser.
+
+```json
+{
+  "groups": ["Core Dependencies", "..."],
+  "tools": [{"name": "uv", "label": "uv", "description": "...", "group": "Core Dependencies"}],
+  "repos": [{"id": "workspace-ci", "directory": "projects/WORKSPACE-CI",
+             "label": "...", "description": "...",
+             "mandatory": true, "present_on_host": true, "implied_by": []}],
+  "aux": [{"id": "diagnostics", "label": "...", "description": "...", "group": "...",
+           "requires": [],
+           "args": [{"name": "...", "description": "...", "default": "..."}]}],
+  "default_components": ["uv", "python", "node", "..."]
+}
+```
+
+- `aux` lists only VM-eligible features (agent scope, no root dependency).
+- `default_components` comes from `install-defaults.yaml`.
+- A loader error exits non-zero with the error on stderr. No partial output.
+
+### 5.5 PodmanBackend
+
+`PodmanBackend.create()`:
+
+1. `_ensure_podman_machine()`.
+2. Resolve components, aux and SSH files; build the provision spec; fail on
+   missing host repos.
+3. Write `vm-install-defaults.yaml` and `vm-install-aux-defaults.yaml`.
+4. Render `Dockerfile.vm.j2` and run `podman build` with read-only volumes:
+   - `/opt/workspace-ci` → `/mnt/workspace-ci` (CI toolchain, rsync copy);
+   - host workspace root → `/mnt/workspace-src` (checkout paths and repos, rsync per spec).
+5. SSH keys: `--ssh default` only with a usable agent; key files as
+   `--secret id=ssh-key-N`. Runtime keys as Podman secrets `<uuid>-ssh-N`.
+6. Create volumes, certs, bridge network, netns preflight.
+7. `podman run` with `_build_run_args` security flags.
+8. `_wait_healthy` via container healthcheck.
+
+Any failure triggers `_rollback_create`: container, image, volumes, secrets,
+hosts entry and `.vms/<uuid>/` are removed. Each failed rollback step is reported.
 
 No QEMU artifacts. `cfg.isolation.backend` is ignored except for backend selection.
 
@@ -452,17 +581,22 @@ Implemented behavior:
 `workspace/cli/hypervisor/qemu_provision.py` orchestrates post-boot setup:
 
 1. Wait for `/mnt/workspace-ro` (cloud-init mount).
-2. Rsync selected paths from RO mount to `/opt/workspace` (guest disk).
-3. `cd /opt/workspace && make init && make install-ci INSTALL_DEFAULTS=...`
-4. Stream output to `.vms/<uuid>/provision.log`.
+2. Rsync from the RO mount to `/opt/workspace` (guest disk) using
+   `vm_provision_spec.rsync_argv` (§5.1).
+3. Copy `vm-install-defaults.yaml` and `vm-install-aux-defaults.yaml` into the guest.
+4. `make init`, then `make install-ci INSTALL_DEFAULTS=... AUX_DEFAULTS=...`
+   as the guest user.
+5. Stream output to `.vms/<uuid>/provision.log`.
+
+Missing host repos fail before the overlay is created (§5.1).
 
 Current profile behavior:
 
 | Profile | Config | Rsync scope | install-ci |
 |---------|--------|-------------|------------|
 | `none` | `vm-poc-qemu.yaml` | None | No |
-| `guard` | `vm-guard-qemu.yaml` | Skeleton plus WORKSPACE-GUARD | Minimal, no install-ci |
-| `full-ci` | `vm-full-ci-qemu.yaml` | Skeleton plus CI, DATAOPS, GUARD, BROWSER | Yes, 13 components |
+| `guard` | `vm-guard-qemu.yaml` | Checkout paths plus WORKSPACE-GUARD | Minimal, no install-ci |
+| `full-ci` | `vm-full-ci-qemu.yaml` | Shared spec: checkout paths plus required repos | Yes |
 
 Target profile behavior:
 
@@ -473,11 +607,11 @@ Target profile behavior:
 | update mode | `create-only`, `sync`, `git-pull` |
 | failure recovery | resumable state and explicit partial-artifact policy |
 
-The `full-ci` profile currently copies four project repositories, not all of
+The `full-ci` profile copies the required repos from §5.1, not all of
 `projects/`. Documentation SHALL NOT claim full project coverage until the
 `workspace_scope: all` implementation and E2E test exist.
 
-**Always excluded from rsync:** `.vms/`, `.venv/`, `node_modules/`, `__pycache__/`.
+**Always excluded from rsync:** the §5.1 exclude list.
 
 **Optional (`QEMU_RSYNC_BOOT=1`, same host arch only):** copy host `.boot-linux/` into
 guest to skip cold downloads. macOS host `.boot-macos/` is never copied (wrong arch).
@@ -626,6 +760,7 @@ checks exit code.
 | `export` | missing | missing | portable bundle |
 | `import` | missing | missing | validated restore |
 | `autostart` | missing | missing | systemd user unit enable and disable |
+| `catalog` | backend-independent JSON (§5.4) | same | same |
 
 `vm` shell script reads `vm.yaml` and `state.yaml` to dispatch.
 
@@ -1034,6 +1169,11 @@ Status as of 2026-10-23.
 | Persistent lifecycle E2E | Implemented | Linux KVM pass 2026-10-25 |
 | Windows and Android WSL or chroot validation | Not implemented | Backlog |
 | macOS HVF re-validation | Not verified this cycle | Backlog |
+| Shared provisioning spec (§5) | In progress | `vm_provision_spec.py` |
+| Host repo staging, no in-build clone | In progress | Podman RO staging volume |
+| `VMConfig.aux` and per-VM aux defaults | In progress | `vm_aux.py` |
+| `vm catalog` | In progress | `vm_catalog.py` |
+| SSH keys as secrets | Implemented | `vm_ssh_keys.py`, unit tests |
 
 ### 17.1 Current truth
 

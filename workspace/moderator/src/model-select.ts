@@ -5,7 +5,12 @@ import { atomicWrite } from "./fs-atomic.ts";
 export interface ModelSelector {
   providerID: string;
   modelID: string;
+  attempts?: number;
+  retryDelayMs?: number;
 }
+
+export const DEFAULT_ATTEMPTS = 3;
+export const DEFAULT_RETRY_DELAY_MS = 1000;
 
 export function configRoot(env: NodeJS.ProcessEnv = process.env): string {
   const xdg = env.XDG_CONFIG_HOME;
@@ -41,7 +46,9 @@ export function parseModels(raw: unknown): ModelSelector[] {
     if (typeof modelID !== "string" || modelID.length === 0) {
       throw new Error("moderator model entry requires a non-empty modelID");
     }
-    result.push({ providerID, modelID });
+    const attempts = readCount(record, "attempts", DEFAULT_ATTEMPTS, 1);
+    const retryDelayMs = readCount(record, "retryDelayMs", DEFAULT_RETRY_DELAY_MS, 0);
+    result.push({ providerID, modelID, attempts, retryDelayMs });
   }
   assertSelectors(result, "moderator models.json requires a non-empty models array");
   return result;
@@ -88,6 +95,15 @@ export function parseSelectorList(value: string): ModelSelector[] {
   }
   assertSelectors(models, "model list must contain provider/model selectors");
   return models;
+}
+
+function readCount(record: Record<string, unknown>, field: string, defaultCount: number, min: number): number {
+  const value = record[field];
+  if (value === undefined) return defaultCount;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min) {
+    throw new Error(`moderator model entry field '${field}' must be an integer >= ${min}`);
+  }
+  return value;
 }
 
 function assertSelectors(models: readonly ModelSelector[], emptyMessage: string): void {

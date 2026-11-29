@@ -11,7 +11,7 @@ import yaml
 from workspace.cli.hypervisor.factory import get_backend
 from workspace.cli.hypervisor.podman_backend import PodmanBackend
 from workspace.cli.hypervisor.qemu_backend import QemuBackend
-from workspace.cli.vm_core import _VMS_DIR
+from workspace.cli.vm_core import _VMS_DIR, _podman_argv
 from workspace.types.vm import VMConfig
 
 
@@ -30,7 +30,7 @@ def backend_for_uuid(uuid: str) -> PodmanBackend | QemuBackend:
 def _write_podman_pid(uuid: str) -> None:
     try:
         result = subprocess.run(
-            ["podman", "inspect", "-f", "{{.State.Pid}}", uuid],
+            _podman_argv("inspect", "-f", "{{.State.Pid}}", uuid),
             capture_output=True,
             text=True,
             check=True,
@@ -97,10 +97,8 @@ def shell(uuid: str) -> None:
                 f"workspace@{host}",
             ],
         )
-    os.execvp(
-        "podman",
-        ["podman", "exec", "-it", "-u", "workspace", uuid, "/bin/bash"],
-    )
+    argv = _podman_argv("exec", "-it", "-u", "workspace", uuid, "/bin/bash")
+    os.execv(argv[0], argv)
 
 
 def exec_cmd(uuid: str, cmd: list[str]) -> None:
@@ -115,8 +113,8 @@ def exec_cmd(uuid: str, cmd: list[str]) -> None:
         if result.stderr:
             sys.stderr.write(result.stderr)
         return
-    os_exec = ["podman", "exec", uuid, *cmd]
-    os.execvp("podman", os_exec)
+    argv = _podman_argv("exec", uuid, *cmd)
+    os.execv(argv[0], argv)
 
 
 def list_vms() -> None:
@@ -157,7 +155,7 @@ def show_status(uuid: str) -> None:
     if backend.backend_name() == "podman":
         try:
             inspect = subprocess.run(
-                ["podman", "inspect", uuid],
+                _podman_argv("inspect", uuid),
                 capture_output=True,
                 text=True,
                 check=True,
@@ -168,7 +166,7 @@ def show_status(uuid: str) -> None:
                 sys.stderr.write(exc.stderr)
         try:
             stats = subprocess.run(
-                ["podman", "stats", "--no-stream", uuid],
+                _podman_argv("stats", "--no-stream", uuid),
                 capture_output=True,
                 text=True,
                 check=True,
@@ -198,7 +196,7 @@ def show_logs(uuid: str, extra_args: list[str]) -> None:
         else:
             subprocess.run(["tail", "-n", tail_n, str(log_file)], check=True)
         return
-    subprocess.run(["podman", "logs", *extra_args, uuid], check=True)
+    subprocess.run(_podman_argv("logs", *extra_args, uuid), check=True)
 
 
 def kill(uuid: str) -> None:

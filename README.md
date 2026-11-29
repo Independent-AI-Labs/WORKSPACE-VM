@@ -233,7 +233,7 @@ Pick **Podman** for everyday agent development (seconds to boot, rootless, defau
 
 **Workspace sharing:** both backends copy host workspace content into an isolated writable tree; neither mounts the host repo writable.
 
-- **Podman** ([`vm_build.py`](workspace/cli/vm_build.py), [`vm_sync.py`](workspace/cli/vm_sync.py)): `files:` pre-copies host paths into the `<uuid>-workspace` volume at create; `make vm sync` rsyncs per `sync:` rules; optional read-only `mounts:` bind host paths into the container. Agent writes go to `/workspace` inside the volume.
+- **Podman** ([`vm_build.py`](workspace/cli/vm_build.py), [`vm_sync.py`](workspace/cli/vm_sync.py)): `files:` pre-copies host paths into the `<uuid>-workspace` volume at create; `make vm-sync ID=<uuid>` rsyncs per `sync:` rules; optional read-only `mounts:` bind host paths into the container. Agent writes go to `/workspace` inside the volume.
 - **QEMU** ([`qemu_provision.py`](workspace/cli/hypervisor/qemu_provision.py)): host repo is virtio-9p **read-only** at `/mnt/workspace-ro`; provision rsyncs a profile-selected subset to `/opt/workspace` on the guest QCOW2, then runs `install-ci`. Host tree is never written by the guest.
 
 Podman shares the host kernel, so a named volume plus copy/sync is enough. QEMU runs a separate kernel and cannot use Podman volumes: virtio-9p exposes the host tree read-only, then rsync creates a writable guest-disk copy.
@@ -241,13 +241,13 @@ Podman shares the host kernel, so a named volume plus copy/sync is enough. QEMU 
 | `provision` | Current rsync scope (QEMU) |
 | :--- | :--- |
 | `none` | No provisioning |
-| `guard` | Skeleton + `projects/WORKSPACE-GUARD/` |
-| `full-ci` | Skeleton + `projects/WORKSPACE-CI/`, `DATAOPS`, `GUARD`, `BROWSER` |
+| `guard` | Checkout paths + `projects/WORKSPACE-GUARD/` |
+| `full-ci` | Checkout paths + `projects/WORKSPACE-CI/`, `DATAOPS`, `GUARD`, `BROWSER` |
 
 The full-ci profile does not copy every project repository yet. A
 `workspace_scope: all` option is part of the persistent VM roadmap.
 
-**Day-2 commands:** Podman supports `vm rebuild`, `make vm sync`, and client
+**Day-2 commands:** Podman supports `make vm-rebuild`, `make vm-sync`, and client
 certificate generation today. QEMU supports `start`, `stop`, `shell`, `exec`,
 `logs`, `status`, and `config`. QEMU rebuild, sync, snapshot, export, import, and
 autostart are planned and tracked in the guide. QEMU provision currently runs
@@ -265,7 +265,7 @@ workstreams tracked in
 
 ```bash
 make install-qemu          # once per host (QEMU + genisoimage + cloud-localds)
-make vm workspace/config/vm-full-ci-qemu.yaml
+make vm CONFIG=workspace/config/vm-full-ci-qemu.yaml
 make vm-list
 make test-e2e-qemu         # guard E2E in QEMU guest
 ```

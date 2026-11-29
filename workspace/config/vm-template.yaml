@@ -1,4 +1,4 @@
-# VM configuration - passed to `make vm <config.yaml>`
+# VM configuration - passed to `make vm CONFIG=<config.yaml>`
 # Only `components` is required. Everything else has defaults.
 #
 # This file is the canonical reference. See MIGRATION-PLAN.md §3.1 for field
@@ -12,7 +12,17 @@ components:
   - python
   - node
   - opencode
-  # ... any component from bootstrap-components.yaml
+  # ... any tool from bootstrap-components.yaml
+  # ... or any workspaceClones id from workspace-clones.yaml (e.g. workspace-portal).
+  # Mandatory repos (workspace-ci, workspace-dataops, workspace-guard) are always staged.
+  # Repos are copied from the host checkout; run `make ensure-repos` first.
+  # Unknown names fail create/rebuild. List all options: `make vm-catalog`.
+
+# Auxiliary install features (install-aux.yaml), agent scope only.
+# Empty or omitted = none. Host install-aux-defaults.yaml is never used.
+aux: {}
+#  diagnostics:
+#    enabled: true
 
 extra_apt:
   - "htop"

@@ -36,6 +36,7 @@ from workspace.cli.hypervisor.qemu_state import (
     process_matches,
 )
 from workspace.cli.vm_core import _VMS_DIR, _generate_password
+from workspace.cli.vm_provision_spec import write_install_files
 from workspace.cli.vpn_core import find_workspace_root
 from workspace.types.vm import VMConfig
 from workspace.utils.uuid_utils import uuid7
@@ -139,10 +140,7 @@ class QemuBackend:
         (vm_dir / "password").write_text(password)
         shutil.copy2(config_path, vm_dir / "vm.yaml")
 
-        install_defaults = vm_dir / "vm-install-defaults.yaml"
-        install_defaults.write_text(
-            yaml.dump({"components": cfg.components, "extra_apt": cfg.extra_apt})
-        )
+        install_files = write_install_files(vm_dir, cfg)
         ensure_state(vm_dir, profile=cfg.isolation.qemu.provision, mode=_vm_mode(cfg))
 
         q = cfg.isolation.qemu
@@ -192,7 +190,7 @@ class QemuBackend:
                     vm_dir=vm_dir,
                     ssh_port=int(ssh_port),
                     ssh_key=ssh_key,
-                    install_defaults=install_defaults,
+                    install_files=install_files,
                 )
             except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
                 mark_error(vm_dir, f"provisioning failed: {exc}")
@@ -351,7 +349,7 @@ class QemuBackend:
                     vm_dir=vm_dir,
                     ssh_port=ssh_port,
                     ssh_key=vm_dir / "qemu_ssh_ed25519",
-                    install_defaults=vm_dir / "vm-install-defaults.yaml",
+                    install_files=write_install_files(vm_dir, cfg),
                 )
             apply_guest_config(cfg, vm_dir, ssh_port=ssh_port)
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:

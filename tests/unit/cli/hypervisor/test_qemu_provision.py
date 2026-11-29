@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from workspace.cli.hypervisor import qemu_provision as qp
+from workspace.cli.vm_provision_spec import InstallFiles
 from workspace.types.vm import VMConfig
 
 _MIN_SSH_CALLS = 2
@@ -45,18 +46,29 @@ def test_provision_guest_runs_pipeline(
 
     monkeypatch.setattr(qp, "_wait_ro_mount", lambda *_a, **_k: None)
     monkeypatch.setattr(qp, "_ssh_run", _fake_ssh)
-    monkeypatch.setattr(qp, "_scp_file", lambda *_a, **_k: None)
     monkeypatch.setattr(qp.os.environ, "get", lambda key, default=None: default)
 
+    files = InstallFiles(
+        install_defaults=tmp_path / "defaults.yaml",
+        aux_defaults=tmp_path / "aux.yaml",
+    )
+    scps: list[str] = []
+    monkeypatch.setattr(
+        qp, "_scp_file", lambda _s, _l, remote: scps.append(str(remote))
+    )
     qp.provision_guest(
         cfg=_cfg("guard"),
         vm_dir=tmp_path,
         ssh_port=55000,
         ssh_key=tmp_path / "key",
-        install_defaults=tmp_path / "defaults.yaml",
+        install_files=files,
     )
     assert len(calls) >= _MIN_SSH_CALLS
     assert (tmp_path / "provision.log").is_file()
+    assert scps == [
+        "/opt/workspace/vm-install-defaults.yaml",
+        "/opt/workspace/vm-install-aux-defaults.yaml",
+    ]
 
 
 def test_provision_guest_none_is_noop(tmp_path: Path) -> None:
@@ -65,16 +77,21 @@ def test_provision_guest_none_is_noop(tmp_path: Path) -> None:
         vm_dir=tmp_path,
         ssh_port=55000,
         ssh_key=tmp_path / "key",
-        install_defaults=tmp_path / "defaults.yaml",
+        install_files=InstallFiles(
+            install_defaults=tmp_path / "d.yaml", aux_defaults=tmp_path / "a.yaml"
+        ),
     )
 
 
 def test_build_rsync_script_guard_profile() -> None:
-    script = qp._build_rsync_script("guard")
+    script = qp._build_rsync_script("guard", ["uv"])
     assert "projects/WORKSPACE-GUARD/" in script
+    assert "projects/WORKSPACE-CI/" in script
+    assert "projects/WORKSPACE-DATAOPS/" not in script
     assert "scripts/e2e/" in script
     assert "rsync -a" in script
-    assert "mkdir -p /opt/workspace/projects" in script
+    assert "/opt/workspace/projects" in script.splitlines()[1]
+    assert "/opt/workspace/scripts" in script.splitlines()[1]
     assert "chown -R workspace:workspace /opt/workspace" in script
     assert (
         "find /opt/workspace/projects/WORKSPACE-GUARD/config -type f -name '*.yaml'"
@@ -83,12 +100,13 @@ def test_build_rsync_script_guard_profile() -> None:
     assert "-exec chown root:root {} +" in script
 
 
-def test_build_rsync_script_full_ci_profile() -> None:
-    script = qp._build_rsync_script("full-ci")
+def test_build_rsync_script_full_ci_uses_shared_spec() -> None:
+    script = qp._build_rsync_script("full-ci", ["uv", "browser"])
     assert "projects/WORKSPACE-CI/" in script
     assert "projects/WORKSPACE-DATAOPS/" in script
     assert "projects/WORKSPACE-GUARD/" in script
     assert "projects/WORKSPACE-BROWSER/" in script
+    assert "/mnt/workspace-ro/res/" in script
     project_lines = [
         line for line in script.splitlines() if "/mnt/workspace-ro/projects/" in line
     ]
@@ -97,9 +115,18 @@ def test_build_rsync_script_full_ci_profile() -> None:
     assert "WORKSPACE-GUARD/config" not in script
 
 
-def test_build_rsync_script_skeleton_excludes_git() -> None:
-    script = qp._build_rsync_script("poc")
-    assert "--exclude=.git/" in script
+def test_build_rsync_script_full_ci_skips_unselected_repo() -> None:
+    script = qp._build_rsync_script("full-ci", ["uv"])
+    assert "projects/WORKSPACE-BROWSER/" not in script
+
+
+def test_build_rsync_script_checkout_excludes_git() -> None:
+    script = qp._build_rsync_script("full-ci", ["uv"])
+    checkout = [
+        line for line in script.splitlines() if "/mnt/workspace-ro/tests/" in line
+    ]
+    assert checkout
+    assert "--exclude=.git/" in checkout[0]
 
 
 def test_build_guard_trust_script() -> None:
@@ -118,7 +145,10 @@ def test_build_install_script_full_ci_runs_install_ci() -> None:
     script = qp._build_install_script("full-ci", [])
     assert 'export CI_WORKSPACE_ROOT="/opt/workspace"' in script
     assert 'PLAYWRIGHT_BROWSERS_PATH="/opt/workspace/.boot-linux/' in script
-    assert "make install-ci" in script
+    assert (
+        "make install-ci INSTALL_DEFAULTS=/opt/workspace/vm-install-defaults.yaml "
+        "AUX_DEFAULTS=/opt/workspace/vm-install-aux-defaults.yaml"
+    ) in script
 
 
 def test_wait_ro_mount_success(monkeypatch: pytest.MonkeyPatch) -> None:

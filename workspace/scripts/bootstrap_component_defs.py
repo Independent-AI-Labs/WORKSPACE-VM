@@ -186,6 +186,16 @@ def _load_components_yaml() -> tuple[list[Component], list[str]]:
     return components, manifest.groups
 
 
+def load_workspace_clones() -> WorkspaceClonesManifest:
+    """Load workspace-clones.yaml. A missing or malformed manifest raises."""
+    if not WORKSPACE_CLONES_YAML.is_file():
+        msg = f"workspace clone manifest missing: {WORKSPACE_CLONES_YAML}"
+        raise FileNotFoundError(msg)
+    with open(WORKSPACE_CLONES_YAML) as f:
+        raw = yaml.safe_load(f) or {}
+    return WorkspaceClonesManifest.model_validate(raw)
+
+
 def _load_workspace_repo_components() -> list[Component]:
     """Emit one Component per workspace-clones.yaml entry.
 
@@ -194,14 +204,7 @@ def _load_workspace_repo_components() -> list[Component]:
     install_component() routes WORKSPACE_REPO to
     `bootstrap-repos --include <id>` instead of a bootstrap shell script.
     """
-    if not WORKSPACE_CLONES_YAML.exists():
-        return []
-    try:
-        with open(WORKSPACE_CLONES_YAML) as f:
-            raw = yaml.safe_load(f) or {}
-    except (OSError, yaml.YAMLError):
-        return []
-    manifest = WorkspaceClonesManifest.model_validate(raw)
+    manifest = load_workspace_clones()
 
     components: list[Component] = []
     for entry_id, entry in manifest.workspaceClones.items():

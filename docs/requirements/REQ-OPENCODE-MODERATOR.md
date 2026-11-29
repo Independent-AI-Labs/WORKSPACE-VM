@@ -164,12 +164,15 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
     - `AGENT_STOPPED` / `USER_STOP`
 33. A missing verdict tool call, an invalid decision, an invalid reason, or a
     mismatched pair SHALL be a format failure.
-34. The classifier SHALL make one `LLM.generate` call per selector per cycle. A
-    format failure or a timeout SHALL move to the next selector. A timeout
-    SHALL start another cycle through the selector list. The cycle limit is
-    `MODERATOR_TIMEOUT_CYCLES`. The default is 3. A format failure SHALL NOT
-    start another cycle. A valid verdict SHALL stop the list. `packages/llm`
-    SHALL own transport retries.
+34. The classifier SHALL make up to its configured attempts `LLM.generate`
+    calls per selector per cycle. Each model entry in `models.json` SHALL carry
+    `attempts` (default 3) and `retryDelayMs` (default 1000). A transport
+    failure SHALL retry the same selector after `retryDelayMs`. A format
+    failure SHALL move to the next selector and SHALL NOT retry. A timeout
+    SHALL move to the next selector. A timeout SHALL start another cycle
+    through the selector list. The cycle limit is `MODERATOR_TIMEOUT_CYCLES`.
+    The default is 3. A format failure SHALL NOT start another cycle. A valid
+    verdict SHALL stop the list.
 35. When every selector fails, the moderator SHALL fail closed with a visible
     moderation error. It SHALL NOT become `AGENT_COMPLETE`.
 36. The classifier input SHALL contain:

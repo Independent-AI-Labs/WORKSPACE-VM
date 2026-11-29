@@ -82,6 +82,7 @@ export interface ClassifierCapture {
   input: Record<string, unknown> | null;
   prompt: string | null;
   systemSha256: string | null;
+  failures?: string[];
 }
 
 export interface ClassifierOutcome {

@@ -469,8 +469,8 @@ reverse proxy.
 
 ### 5.4 Certificate Generation
 
-Per-VM certificates live at `.vms/<uuid>/certs/`. The `make vm cert
-<id>` command generates:
+Per-VM certificates live at `.vms/<uuid>/certs/`. The `make vm-cert
+ID=<id>` command generates:
 
 | File | Purpose |
 |------|---------|
@@ -481,7 +481,7 @@ Per-VM certificates live at `.vms/<uuid>/certs/`. The `make vm cert
 Client certs are the "diagonal" - only someone holding the client key
 can establish an mTLS connection to that VM. Keys are gitignored; certs
 are generated per-VM and also gitignored (they contain per-UUID hostnames
-and are not reusable across deployments). The `make vm cert <id>` command
+and are not reusable across deployments). The `make vm-cert ID=<id>` command
 prints the client cert for out-of-band distribution.
 
 ### 5.5 Integration with WORKSPACE-DATAOPS Stack
@@ -606,7 +606,7 @@ other component.
 2. sudo make init          - system deps (apt packages)
 3. make core               - bootstrap uv, Python runtime, node, podman, etc.
 4. make install-ci         - install all components from install-defaults.yaml
-5. make vm <config.yaml>   - build + start an agent VM
+5. make vm CONFIG=<config.yaml>   - build + start an agent VM
 ```
 
 ### 8.2 `make install` Targets (Updated)
@@ -631,7 +631,7 @@ init-check → sync-package → build-guard → bootstrap_installer.py → regis
 
 ### 8.3 Certificate Generation
 
-Certificates are generated per-VM by `make vm cert <id>` (see §3.8 step 11).
+Certificates are generated per-VM by `make vm-cert ID=<id>` (see §3.8 step 11).
 Each VM gets its own CA + server cert + client cert under
 `.vms/<uuid>/certs/`. No shared certificate infrastructure - each VM is
 an independent security domain.
@@ -692,7 +692,7 @@ to `make install-ci` inside the container.
 **`workspace/config/vm-template.yaml`** (canonical reference):
 
 ```yaml
-# VM configuration - passed to `make vm <config.yaml>`
+# VM configuration - passed to `make vm CONFIG=<config.yaml>`
 # Only `components` is required. Everything else has defaults.
 
 # --- Install layer ---
@@ -755,7 +755,7 @@ files:                         # pre-copied into /workspace volume before first 
   - src: "workspace/config/"
     dst: "/workspace/config/"
 
-sync:                          # directory-based file sync, user-invoked via make vm sync
+sync:                          # directory-based file sync, user-invoked via make vm-sync ID=<id>
   - dir: "workspace/"
     strategy: merge            # merge | overwrite | skip
     exclude:
@@ -841,22 +841,25 @@ provider:
 
 #### 3.2 `make vm` Subcommands
 
+Arguments are make variables, never extra goals (there is no `%::` catch-all).
+Each target wraps `workspace/scripts/bin/vm <subcommand>`.
+
 ```
-make vm <config.yaml>           - build + create + start a VM (idempotent: rebuilds if config changed)
-make vm start <id>              - podman start <id> + write PID to .vms/<id>/pid
-make vm stop <id>               - podman stop <id> + remove PID file
-make vm resume <id>             - alias for start (restores from stopped state)
-make vm delete <id> [--purge]   - podman rm + optional volume rm
-make vm kill <id>               - read .vms/<id>/pid, send SIGKILL directly (bypasses podman)
-make vm shell <id>              - podman exec -it -u workspace <id> /bin/bash
-make vm exec <id> -- <cmd>      - podman exec <id> <cmd> (one-off, no TTY)
-make vm logs <id> [-f]          - podman logs [--follow] <id>
-make vm list                    - podman ps -a --filter label=workspace.type=vm
-make vm status <id>             - podman inspect + podman stats --no-stream
-make vm rebuild <id>            - re-run init + install-ci inside container, restart
-make vm sync <id>               - file sync per config.sync rules
-make vm config <id>             - print the YAML config used to create this VM
-make vm cert <id>               - generate/print client cert for mTLS access to this VM
+make vm CONFIG=<config.yaml>         - build + create + start a VM (idempotent: rebuilds if config changed)
+make vm-start ID=<id>                - podman start <id> + write PID to .vms/<id>/pid
+make vm-stop ID=<id>                 - podman stop <id> + remove PID file
+make vm-resume ID=<id>               - alias for start (restores from stopped state)
+make vm-delete ID=<id> [PURGE=1]     - podman rm + optional volume rm
+make vm-kill ID=<id>                 - read .vms/<id>/pid, send SIGKILL directly (bypasses podman)
+make vm-shell ID=<id>                - podman exec -it -u workspace <id> /bin/bash
+make vm-exec ID=<id> CMD='<cmd>'     - podman exec <id> bash -lc '<cmd>' (one-off, no TTY)
+make vm-logs ID=<id> [ARGS='-f']     - podman logs [--follow] <id>
+make vm-list                         - podman ps -a --filter label=workspace.type=vm
+make vm-status ID=<id>               - podman inspect + podman stats --no-stream
+make vm-rebuild ID=<id> [FRESH=1]    - re-run init + install-ci inside container, restart
+make vm-sync ID=<id>                 - file sync per config.sync rules
+make vm-config ID=<id>               - print the YAML config used to create this VM
+make vm-cert ID=<id>                 - generate/print client cert for mTLS access to this VM
 ```
 
 IDs are **UUIDv7** strings generated on first build. The config file is
@@ -997,7 +1000,7 @@ in `security.cap_add` take precedence.
 ├── <uuid>/
 │   ├── vm.yaml              # copy of the config used to create this VM
 │   ├── password             # random 32-char password for OPENCODE_SERVER_PASSWORD
-│   ├── pid                  # host PID of running container (written by make vm start)
+│   ├── pid                  # host PID of running container (written by make vm-start ID=<id>)
 │   ├── Dockerfile           # generated, per-VM, gitignored
 │   ├── .dockerignore        # generated
 │   └── certs/
@@ -1037,7 +1040,7 @@ Three named volumes per VM, created by `make vm`:
 Host bind mounts:
 - Each entry in `config.mounts` is passed as `--mount type=bind,src=<host-path>,dst=<container-path>,ro`
 
-`make vm delete --purge` removes all three volumes.
+`make vm-delete ID=<id> PURGE=1` removes all three volumes.
 
 #### 3.7 Network Isolation
 
@@ -1101,7 +1104,7 @@ the namespace routing.
 `vpn --action install-service` deploys systemd user unit (Linux) or
 LaunchAgent (macOS). OpenVPN Connect is not managed.
 
-#### 3.8 Build Process (What `make vm <config.yaml>` Does)
+#### 3.8 Build Process (What `make vm CONFIG=<config.yaml>` Does)
 
 ```
 1.  Validate config against schema
@@ -1157,7 +1160,7 @@ LaunchAgent (macOS). OpenVPN Connect is not managed.
 
 If a VM with the same config SHA256 already exists, `make vm` is
 idempotent: it prints the existing UUID instead of rebuilding. Use
-`make vm rebuild <id>` to force a rebuild from the stored `vm.yaml`.
+`make vm-rebuild ID=<id>` to force a rebuild from the stored `vm.yaml`.
 
 #### 3.10 Files to Create (Phase 3)
 
@@ -1261,7 +1264,7 @@ and Traefik config generation. Required for Commit 3 (templates).
 | 4.3 | Add Phase 3 `make vm*` targets to Makefile (see §3.9 for full list) |
 | 4.4 | Verify podman is in `install-defaults.yaml` as a default component (already present) |
 | 4.5 | Update `test_setup_shell_aliases.py` - replace old agent aliases with `oc` |
-| 4.6 | Test full `make install` from clean state, then `make vm <config>` end-to-end |
+| 4.6 | Test full `make install` from clean state, then `make vm CONFIG=<config>` end-to-end |
 
 **Artifacts:** Full installation + VM provisioning works end-to-end.
 
@@ -1300,14 +1303,14 @@ and Traefik config generation. Required for Commit 3 (templates).
 | AC-1 | `opencode` is the only agent CLI installed | `which claude` → not found; `which opencode` → found |
 | AC-2 | No old agent source code in repo | `find workspace -name "*claude*" -o -name "*gemini*" -o -name "*qwen*"` → empty |
 | AC-3 | Old docs are archived | `ls docs/archive/v2/` → populated |
-| AC-4 | `make vm <config.yaml>` builds and runs a VM container | `podman build` succeeds; `podman ps --filter label=workspace.type=vm` shows running VM |
+| AC-4 | `make vm CONFIG=<config.yaml>` builds and runs a VM container | `podman build` succeeds; `podman ps --filter label=workspace.type=vm` shows running VM |
 | AC-5 | Default: VM has no network | `podman exec <uuid> ip link` → only `lo` present |
 | AC-6 | Bridge mode: VM gets network IP | `podman inspect <uuid>` shows bridge network IP |
 | AC-7 | Bridge internet mode: blocks host access | With `network.mode: bridge` + `policy: internet`: `podman exec <uuid> curl <gateway-ip>` → timeout; `curl 1.1.1.1` → OK |
 | AC-8 | Web UI accessible via mTLS (bridge mode) | `curl -sfk --cert client.crt --key client.key https://<bridge-ip>:443` → 200 |
 | AC-9 | Basic Auth required for web UI | Same curl without Authorization header → 401 |
-| AC-10 | `make vm kill <id>` terminates hung container | SIGKILL via PID file; `podman ps` shows container exited |
-| AC-11 | `make vm list` shows all VMs with status | Output includes UUID, status, network mode |
+| AC-10 | `make vm-kill ID=<id>` terminates hung container | SIGKILL via PID file; `podman ps` shows container exited |
+| AC-11 | `make vm-list` shows all VMs with status | Output includes UUID, status, network mode |
 | AC-12 | All pre-commit hooks pass | `pre-commit run --all-files` → exit 0 |
 | AC-13 | Python CI tests pass | `make test` → exit 0 |
 
@@ -1324,7 +1327,7 @@ and Traefik config generation. Required for Commit 3 (templates).
 │ Bridge mode: VM gets IP      │     -      │      ✓       │
 │ Internet policy: blocks host │     -      │      ✓       │
 │ mTLS + Basic Auth access     │     -      │      ✓       │
-│ make vm kill works by PID    │     -      │      ✓       │
+│ make vm-kill works by PID    │     -      │      ✓       │
 │ Pre-commit hooks pass        │     ✓      │      ✓       │
 │ Python CI tests pass         │     ✓      │      ✓       │
 │ Full clean install + vm      │     -      │      ✓       │
@@ -1338,11 +1341,11 @@ and Traefik config generation. Required for Commit 3 (templates).
 | Risk | Likelihood | Impact | Mitigation |
 |------|-----------|--------|------------|
 | opencode-ai npm package incompatible with LLM endpoint | Low | High | Test against llamaserver before migration; opencode supports OpenAI-compatible API |
-| Traefik misconfiguration or cert expiry | Low | Critical | Each VM has its own Traefik (not shared); cert expiry printed at creation; `make vm cert <id>` regenerates; Traefik restart picks up new cert |
+| Traefik misconfiguration or cert expiry | Low | Critical | Each VM has its own Traefik (not shared); cert expiry printed at creation; `make vm-cert ID=<id>` regenerates; Traefik restart picks up new cert |
 | Loss of functionality from old agent CLIs | Medium | Medium | Audit all `workspace-*` commands before deletion; map each to opencode equivalent |
 | Container build fails on non-Linux | Low | Low | V3 targets Linux x86_64 only (no change from V2) |
 | opencode-ai version drift | Low | Low | Pin major version in bootstrap; test upgrade in CI |
-| Client certificate leaked | Low | Critical | `gitignore` all `.vms/**/*.key` and `.vms/**/password`; deployer rotates per-VM CA; `make vm cert` reissues |
+| Client certificate leaked | Low | Critical | `gitignore` all `.vms/**/*.key` and `.vms/**/password`; deployer rotates per-VM CA; `make vm-cert ID=<id>` reissues |
 
 ---
 

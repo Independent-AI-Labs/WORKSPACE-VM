@@ -72,13 +72,16 @@ def test_apply_ssh_inherit_copies_existing_files(
 ) -> None:
     home = tmp_path / "home"
     (home / ".ssh").mkdir(parents=True)
-    (home / ".ssh" / "id_ed25519").write_text("key")
+    (home / ".ssh" / "id_ed25519").write_text(
+        "-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n"
+    )
+    (home / ".ssh" / "known_hosts").write_text("github.com ssh-ed25519 AAAA\n")
     monkeypatch.setenv("HOME", str(home))
     copies: list[str] = []
     monkeypatch.setattr(gc, "_ssh", lambda *_a, **_k: None)
     monkeypatch.setattr(gc, "_copy_file", lambda _p, _k, src, dst: copies.append(dst))
     gc._apply_ssh(55100, tmp_path / "key", _config(ssh={"mode": "inherit"}))
-    assert copies == [".ssh/id_ed25519"]
+    assert copies == [".ssh/id_ed25519", ".ssh/known_hosts"]
 
 
 def test_apply_ssh_custom_missing_file(

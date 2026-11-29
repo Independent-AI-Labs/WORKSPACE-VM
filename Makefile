@@ -71,6 +71,9 @@ help: ## Show this help message
 	echo "WORKSPACE Agents - Available targets:"
 	echo ""
 	awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-28s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	echo ""
+	echo "Guard ops: sudo make guard-up | guard-refresh | guard-check | guard-down | guard-reset"
+	echo "(alias: refresh-guard -> guard-refresh)"
 
 # =============================================================================
 # Init & System Dependencies
@@ -81,7 +84,19 @@ init-check: ## Check system dependencies (via CI resolver)
 	$(SCRIPT_BASH) $(CI_DIR)/scripts/install-system-deps --check
 
 .PHONY: init
-init: ## Install system dependencies (platform-aware: brew on macOS, two-phase sudo on Linux)
+init: init-system ## Install system dependencies, then privileged bootstrap when root
+	if [ "$$(id -u)" = "0" ]; then \
+		$(MAKE) init-root; \
+	else \
+		echo ""; \
+		echo "⚠️  Privileged bootstrap steps remain (deploy-ci, guard install,"; \
+		echo "    root-owned hook/exemption files, syslog limits). Run: sudo make init"; \
+	fi
+
+# System packages only (no deploy-ci / guard / hooks). Used directly by
+# the VM image build, where /opt/workspace-ci is copied in pre-sealed.
+.PHONY: init-system
+init-system: ## Install system packages only (platform-aware: brew on macOS, two-phase sudo on Linux)
 ifeq ($(_OS),Darwin)
 	echo "==> Installing Homebrew + GNU tools (macOS)..."
 	bash $(CI_DIR)/scripts/bootstrap-homebrew
@@ -90,18 +105,10 @@ ifeq ($(_OS),Darwin)
 	echo "==> macOS system dependencies installed."
 else
 	echo "==> Installing system packages (Linux, two-phase sudo)..."
-	_missing=$$(mktemp); \
-	bash $(CI_DIR)/scripts/install-system-deps --export-missing "$$_missing"; \
-	bash $(CI_DIR)/scripts/install-system-deps --install-only "$$_missing"; \
-	rm -f "$$_missing"
+	_missing=$$(mktemp); trap 'rm -f "$$_missing"' EXIT; \
+	bash $(CI_DIR)/scripts/install-system-deps --export-missing "$$_missing" && \
+	bash $(CI_DIR)/scripts/install-system-deps --install-only "$$_missing"
 endif
-	if [ "$$(id -u)" = "0" ]; then \
-		$(MAKE) init-root; \
-	else \
-		echo ""; \
-		echo "⚠️  Privileged bootstrap steps remain (deploy-ci, guard install,"; \
-		echo "    root-owned hook/exemption files, syslog limits). Run: sudo make init"; \
-	fi
 
 # Privileged bootstrap (audit 2026-07-18 section 4.6). Every step that
 # needs root lives here so `make install` / `install-ci` stay non-root.
@@ -213,9 +220,12 @@ llama-setup-embedding-ci: init-check sync-package ## Non-interactive embedding s
 	$(UV) run python workspace/scripts/llama_setup_installer.py \
 		--defaults workspace/config/llama-setup-embedding-defaults.yaml
 
+INSTALL_DEFAULTS ?= workspace/config/install-defaults.yaml
+
 .PHONY: install-ci
-install-ci: require-non-root init-check sync-package ## Non-interactive component install (uses install-defaults.yaml)
-	$(UV) run python workspace/scripts/bootstrap_installer.py --defaults workspace/config/install-defaults.yaml && \
+install-ci: require-non-root init-check sync-package ## Non-interactive component install (INSTALL_DEFAULTS=<file>, default install-defaults.yaml)
+	test -f "$(INSTALL_DEFAULTS)" || { echo "ERROR: INSTALL_DEFAULTS file not found: $(INSTALL_DEFAULTS)" >&2; exit 1; }
+	$(UV) run python workspace/scripts/bootstrap_installer.py --defaults "$(INSTALL_DEFAULTS)" && \
 	$(MAKE) register-extensions && \
 	$(MAKE) install-shell && \
 	$(MAKE) ci-install-deps && \
@@ -394,60 +404,91 @@ uninstall-moderator: ## Remove the installed response moderator release
 # VM Management
 # =============================================================================
 
+# Arguments are make variables, never extra goals:
+#   make vm CONFIG=<yaml>              make vm-stop ID=<uuid>
+#   make vm-delete ID=<uuid> PURGE=1   make vm-exec ID=<uuid> CMD='ls -la'
+#   make vm-logs ID=<uuid> ARGS='--follow --tail 50'
+#   make vm-rebuild ID=<uuid> FRESH=1  make vm-snapshot ID=<uuid> ACTION=create NAME=<n>
+#   make vm-export ID=<uuid> DEST=<path>  make vm-import SRC=<path>
+#   make vm-autostart ACTION=enable|disable ID=<uuid>
+
+VM_CLI := bash workspace/scripts/bin/vm
+vm_require = $(if $(strip $($(1))),,$(error $@: $(1) is required - usage: make $@ $(2)))
+
 .PHONY: vm vm-start vm-stop vm-resume vm-delete vm-kill vm-shell vm-exec \
-	vm-logs vm-list vm-status vm-rebuild vm-sync vm-config vm-cert \
+	vm-logs vm-list vm-catalog vm-status vm-rebuild vm-sync vm-config vm-cert \
 	vm-snapshot vm-export vm-import vm-autostart
 
-vm: ## Build and start a VM from config file
-	bash workspace/scripts/bin/vm create "$(filter-out $@,$(MAKECMDGOALS))"
+vm: ## Build and start a VM: make vm CONFIG=<yaml>
+	$(call vm_require,CONFIG,CONFIG=<config.yaml>)
+	$(VM_CLI) create "$(CONFIG)"
+vm-start: ## Start a stopped VM: make vm-start ID=<uuid>
+	$(call vm_require,ID,ID=<uuid>)
+	$(VM_CLI) start "$(ID)"
+vm-stop: ## Stop a running VM: make vm-stop ID=<uuid>
+	$(call vm_require,ID,ID=<uuid>)
+	$(VM_CLI) stop "$(ID)"
+vm-resume: ## Start a stopped VM (alias): make vm-resume ID=<uuid>
+	$(call vm_require,ID,ID=<uuid>)
+	$(VM_CLI) start "$(ID)"
+vm-delete: ## Delete a VM; PURGE=1 also removes volumes or disks
+	$(call vm_require,ID,ID=<uuid> [PURGE=1])
+	$(VM_CLI) delete "$(ID)" $(if $(filter 1,$(PURGE)),--purge)
+vm-kill: ## Send SIGKILL via the stored PID: make vm-kill ID=<uuid>
+	$(call vm_require,ID,ID=<uuid>)
+	$(VM_CLI) kill "$(ID)"
+vm-shell: ## Open an interactive shell: make vm-shell ID=<uuid>
+	$(call vm_require,ID,ID=<uuid>)
+	$(VM_CLI) shell "$(ID)"
+# CMD reaches bash through the environment unexpanded ($(value)), so make never
+# re-parses its quoting or expands `$VAR` references meant for the VM shell.
+vm-exec: export VM_EXEC_CMD = $(value CMD)
+vm-exec: ## Run a command: make vm-exec ID=<uuid> CMD='<command>'
+	$(call vm_require,ID,ID=<uuid> CMD='<command>')
+	$(call vm_require,CMD,ID=<uuid> CMD='<command>')
+	$(VM_CLI) exec "$(ID)" -- bash -lc "$$VM_EXEC_CMD"
+vm-logs: ## Show VM logs: make vm-logs ID=<uuid> [ARGS='--follow --tail N']
+	$(call vm_require,ID,ID=<uuid> [ARGS='--follow --tail N'])
+	$(VM_CLI) logs "$(ID)" $(ARGS)
+vm-list: ## List all VMs
+	$(VM_CLI) list
+vm-catalog: ## Print VM install catalog (tools, repos, aux features) as JSON
+	$(VM_CLI) catalog
+vm-status: ## Show VM status: make vm-status ID=<uuid>
+	$(call vm_require,ID,ID=<uuid>)
+	$(VM_CLI) status "$(ID)"
+vm-rebuild: ## Rebuild from stored vm.yaml: make vm-rebuild ID=<uuid> [FRESH=1]
+	$(call vm_require,ID,ID=<uuid> [FRESH=1])
+	$(VM_CLI) rebuild "$(ID)" $(if $(filter 1,$(FRESH)),--fresh)
+vm-sync: ## Apply config.sync rules over SSH: make vm-sync ID=<uuid>
+	$(call vm_require,ID,ID=<uuid>)
+	$(VM_CLI) sync "$(ID)"
+vm-config: ## Print the vm.yaml of a VM: make vm-config ID=<uuid>
+	$(call vm_require,ID,ID=<uuid>)
+	$(VM_CLI) config "$(ID)"
+vm-cert: ## Generate or print the client cert: make vm-cert ID=<uuid>
+	$(call vm_require,ID,ID=<uuid>)
+	$(VM_CLI) cert "$(ID)"
+vm-snapshot: ## QEMU snapshot: make vm-snapshot ID=<uuid> ACTION=create|delete|list [NAME=<n>]
+	$(call vm_require,ID,ID=<uuid> ACTION=create|delete|list [NAME=<name>])
+	$(call vm_require,ACTION,ID=<uuid> ACTION=create|delete|list [NAME=<name>])
+	$(VM_CLI) snapshot "$(ID)" "$(ACTION)" $(if $(NAME),"$(NAME)")
+vm-export: ## Export a QEMU VM bundle: make vm-export ID=<uuid> DEST=<path>
+	$(call vm_require,ID,ID=<uuid> DEST=<path>)
+	$(call vm_require,DEST,ID=<uuid> DEST=<path>)
+	$(VM_CLI) export "$(ID)" "$(DEST)"
+vm-import: ## Import a QEMU VM bundle: make vm-import SRC=<path>
+	$(call vm_require,SRC,SRC=<path>)
+	$(VM_CLI) import "$(SRC)"
+vm-autostart: ## systemd user autostart: make vm-autostart ACTION=enable|disable ID=<uuid>
+	$(call vm_require,ACTION,ACTION=enable|disable ID=<uuid>)
+	$(call vm_require,ID,ACTION=enable|disable ID=<uuid>)
+	$(VM_CLI) autostart "$(ACTION)" "$(ID)"
 
-# Delegate host provision to WORKSPACE-GUARD (avoid vm catch-all swallowing targets).
+# Delegate host provision to WORKSPACE-GUARD.
 .PHONY: provision-host install-host-stack provision-host-preflight
 provision-host install-host-stack provision-host-preflight:
 	$(MAKE) -C $(GUARD_DIR) $@
-
-%::
-	echo "ERROR: unknown make target: '$@'" >&2
-	echo "Guard ops: sudo make guard-up | guard-refresh | guard-check | guard-down | guard-reset" >&2
-	echo "(alias: refresh-guard -> guard-refresh)" >&2
-	exit 1
-
-vm-start: ## start a stopped VM by ID
-	bash workspace/scripts/bin/vm start $(filter-out $@,$(MAKECMDGOALS))
-vm-stop: ## stop a running VM by ID
-	bash workspace/scripts/bin/vm stop $(filter-out $@,$(MAKECMDGOALS))
-vm-resume: ## start a stopped VM by ID (alias)
-	bash workspace/scripts/bin/vm start $(filter-out $@,$(MAKECMDGOALS))
-vm-delete: ## delete a VM; --purge also removes volumes or disks
-	bash workspace/scripts/bin/vm delete $(filter-out $@,$(MAKECMDGOALS))
-vm-kill: ## send SIGKILL using the stored PID
-	bash workspace/scripts/bin/vm kill $(filter-out $@,$(MAKECMDGOALS))
-vm-shell: ## open an interactive shell by ID
-	bash workspace/scripts/bin/vm shell $(filter-out $@,$(MAKECMDGOALS))
-vm-exec: ## run a command by ID
-	bash workspace/scripts/bin/vm exec $(filter-out $@,$(MAKECMDGOALS))
-vm-logs: ## show VM logs by ID
-	bash workspace/scripts/bin/vm logs $(filter-out $@,$(MAKECMDGOALS))
-vm-list: ## list all VMs
-	bash workspace/scripts/bin/vm list
-vm-status: ## show VM status by ID
-	bash workspace/scripts/bin/vm status $(filter-out $@,$(MAKECMDGOALS))
-vm-rebuild: ## rebuild a VM from stored vm.yaml; QEMU rebuild is roadmap
-	bash workspace/scripts/bin/vm rebuild $(filter-out $@,$(MAKECMDGOALS))
-vm-sync: ## apply config.sync rules over SSH
-	bash workspace/scripts/bin/vm sync $(filter-out $@,$(MAKECMDGOALS))
-vm-config: ## print the vm.yaml used to create <id>
-	bash workspace/scripts/bin/vm config $(filter-out $@,$(MAKECMDGOALS))
-vm-cert: ## generate or print client cert for <id>
-	bash workspace/scripts/bin/vm cert $(filter-out $@,$(MAKECMDGOALS))
-vm-snapshot: ## create, list, or delete a QEMU snapshot
-	bash workspace/scripts/bin/vm snapshot $(filter-out $@,$(MAKECMDGOALS))
-vm-export: ## export a QEMU VM bundle
-	bash workspace/scripts/bin/vm export $(filter-out $@,$(MAKECMDGOALS))
-vm-import: ## import a QEMU VM bundle
-	bash workspace/scripts/bin/vm import $(filter-out $@,$(MAKECMDGOALS))
-vm-autostart: ## enable or disable systemd user autostart
-	bash workspace/scripts/bin/vm autostart $(filter-out $@,$(MAKECMDGOALS))
 
 # =============================================================================
 # Git Hooks

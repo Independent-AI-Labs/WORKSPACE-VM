@@ -12,12 +12,30 @@ from pathlib import Path
 from typing import NamedTuple
 
 from workspace.cli.vm_core import (
+    _DEPLOYED_CI_ROOT,
+    _PODMAN_BUILD_TIMEOUT,
     _config_sha256,
     _generate_dockerignore,
     _podman,
+    _podman_argv,
+    _podman_binary,
     _render_template,
 )
-from workspace.cli.vpn_core import validate_ovpn
+from workspace.cli.vm_provision_spec import (
+    InstallFiles,
+    build_provision_spec,
+    install_ci_command,
+    require_host_repos,
+    staging_commands,
+)
+from workspace.cli.vm_ssh_keys import (
+    SSHFile,
+    agent_forwarding_available,
+    build_key_ids,
+    build_secret_args,
+    runtime_secret_args,
+)
+from workspace.cli.vpn_core import find_workspace_root, validate_ovpn
 from workspace.types.vm import (
     VM_CONTAINER_HOME,
     VM_CONTAINER_USER,
@@ -47,19 +65,19 @@ class _VPNAssetStagingError(RuntimeError):
 
 
 class _BuildContextInputs(NamedTuple):
-    install_defaults: Path
-    vm_temp_ssh_key_relpath: str
+    install_files: InstallFiles
+    ssh_files: list[SSHFile]
     staged_vpn_assets: Mapping[str, str]
 
 
 def _build_context_inputs(
-    install_defaults: Path,
-    vm_temp_ssh_key_relpath: str,
+    install_files: InstallFiles,
+    ssh_files: list[SSHFile],
     staged_vpn_assets: Mapping[str, str] | None = None,
 ) -> _BuildContextInputs:
     return _BuildContextInputs(
-        install_defaults=install_defaults,
-        vm_temp_ssh_key_relpath=vm_temp_ssh_key_relpath,
+        install_files=install_files,
+        ssh_files=ssh_files,
         staged_vpn_assets=staged_vpn_assets or {"vpn_config": "", "vpn_auth": ""},
     )
 
@@ -100,7 +118,10 @@ def _resolve_vpn_host_path(path_str: str, workspace_root: Path) -> Path:
 
 
 def _stage_vpn_assets(vm_dir: Path, cfg: VMConfig) -> dict[str, str]:
-    """Copy VPN files into the VM build directory; return repo-relative COPY paths."""
+    """Copy VPN files into the VM build directory (the build context).
+
+    Returns context-relative COPY sources.
+    """
     if not (cfg.network.mode == "openvpn" and cfg.network.vpn_type == "container"):
         return {"vpn_config": "", "vpn_auth": ""}
 
@@ -112,35 +133,16 @@ def _stage_vpn_assets(vm_dir: Path, cfg: VMConfig) -> dict[str, str]:
         raise _VPNConfigInvalid(src)
 
     shutil.copy2(src, vm_dir / "client.ovpn")
-    staged: dict[str, str] = {
-        "vpn_config": os.path.relpath(
-            (vm_dir / "client.ovpn").resolve(), workspace_root
-        ),
-        "vpn_auth": "",
-    }
+    staged: dict[str, str] = {"vpn_config": "client.ovpn", "vpn_auth": ""}
 
     if cfg.network.vpn_auth:
         auth_src = _resolve_vpn_host_path(cfg.network.vpn_auth, workspace_root)
         if not auth_src.is_file():
             raise _VPNAuthMissing(auth_src)
         shutil.copy2(auth_src, vm_dir / "auth.txt")
-        staged["vpn_auth"] = os.path.relpath(
-            (vm_dir / "auth.txt").resolve(), workspace_root
-        )
+        staged["vpn_auth"] = "auth.txt"
 
     return staged
-
-
-def _prepare_build_ssh_key(vm_dir: Path) -> str:
-    """Stage host SSH key for container build; return repo-relative COPY path."""
-    dest = vm_dir / "temp_ssh_key"
-    src = Path.home() / ".ssh" / "id_rsa"
-    if src.is_file():
-        shutil.copy2(src, dest)
-        dest.chmod(0o600)
-    else:
-        dest.touch()
-    return os.path.relpath(dest.resolve(), Path.cwd().resolve())
 
 
 def _derive_network_flags(config: VMConfig) -> list[str]:
@@ -182,25 +184,20 @@ def _derive_cap_flags(config: VMConfig) -> list[str]:
 def _pre_copy_files(config: VMConfig, uuid_str: str) -> None:
     if not config.files:
         return
+    args = _podman_argv(
+        "volume", "inspect", "-f", "{{.Mountpoint}}", f"{uuid_str}-workspace"
+    )
     try:
-        args = [
-            "podman",
-            "volume",
-            "inspect",
-            "-f",
-            "{{.Mountpoint}}",
-            f"{uuid_str}-workspace",
-        ]
         result = subprocess.run(
             args, capture_output=True, text=True, timeout=30, check=True
         )
     except subprocess.CalledProcessError as exc:
+        # Requested files are part of the VM contract: fail the create.
         print(
-            f"vm: WARNING: cannot inspect volume mountpoint: {exc.stderr}; "
-            "skipping pre-copy",
+            f"vm: cannot inspect workspace volume mountpoint: {exc.stderr}",
             file=sys.stderr,
         )
-        return
+        raise
     mountpoint = result.stdout.strip()
     for entry in config.files:
         src = Path(os.path.expanduser(entry.src))
@@ -210,11 +207,16 @@ def _pre_copy_files(config: VMConfig, uuid_str: str) -> None:
         elif src.is_file():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
+        else:
+            msg = f"vm: files entry source not found: {src}"
+            raise FileNotFoundError(msg)
 
 
-def _build_run_args(config: VMConfig, uuid_str: str) -> list[str]:
+def _build_run_args(
+    config: VMConfig, uuid_str: str, ssh_files: list[SSHFile]
+) -> list[str]:
     run_args: list[str] = [
-        "podman",
+        str(_podman_binary()),
         "run",
         "-d",
         "--systemd=always",
@@ -259,6 +261,7 @@ def _build_run_args(config: VMConfig, uuid_str: str) -> list[str]:
         run_args.extend(["-e", f"{env_key}={env_val}"])
     for mount_entry in config.mounts:
         run_args.extend(["--mount", f"type=bind,src={mount_entry},ro"])
+    run_args.extend(runtime_secret_args(uuid_str, ssh_files))
     run_args.append(f"{VM_IMAGE_PREFIX}:{uuid_str}")
     return run_args
 
@@ -268,7 +271,7 @@ def _ensure_bridge_network(cfg: VMConfig) -> None:
         return
     try:
         subprocess.run(
-            ["podman", "network", "exists", cfg.network.network_name],
+            _podman_argv("network", "exists", cfg.network.network_name),
             capture_output=True,
             check=True,
             timeout=30,
@@ -279,7 +282,7 @@ def _ensure_bridge_network(cfg: VMConfig) -> None:
             file=sys.stderr,
         )
         subprocess.run(
-            ["podman", "network", "create", cfg.network.network_name],
+            _podman_argv("network", "create", cfg.network.network_name),
             check=True,
             timeout=30,
         )
@@ -289,7 +292,7 @@ def _ensure_bridge_network(cfg: VMConfig) -> None:
 def _ensure_volume(vol_name: str) -> None:
     try:
         subprocess.run(
-            ["podman", "volume", "inspect", vol_name],
+            _podman_argv("volume", "inspect", vol_name),
             capture_output=True,
             check=True,
             timeout=30,
@@ -297,7 +300,7 @@ def _ensure_volume(vol_name: str) -> None:
     except subprocess.CalledProcessError as exc:
         print(f"vm: volume {vol_name} missing: {exc.stderr}; creating", file=sys.stderr)
         subprocess.run(
-            ["podman", "volume", "create", vol_name],
+            _podman_argv("volume", "create", vol_name),
             check=True,
             timeout=30,
         )
@@ -311,7 +314,20 @@ def _build_context(
 ) -> Mapping[str, object]:
     net_enabled = cfg.network.mode != "none"
     vpn_assets = inputs.staged_vpn_assets
+    spec = build_provision_spec(cfg.components)
+    require_host_repos(spec, find_workspace_root())
     return {
+        "workspace_stage_commands": staging_commands(
+            spec, _BUILD_SRC_MOUNT, VM_INSTALL_ROOT, sudo=False
+        ),
+        "install_ci_command": install_ci_command(
+            _GUEST_INSTALL_DEFAULTS, _GUEST_AUX_DEFAULTS
+        ),
+        "guest_install_defaults": _GUEST_INSTALL_DEFAULTS,
+        "guest_aux_defaults": _GUEST_AUX_DEFAULTS,
+        # COPY sources below are relative to the build context (vm_dir), so
+        # any WS_VM_DIR works, including one outside the workspace root.
+        "vm_install_aux_defaults": inputs.install_files.aux_defaults.name,
         "security": cfg.security,
         "credentials": cfg.credentials,
         "ssh": cfg.ssh,
@@ -322,16 +338,20 @@ def _build_context(
             cfg.network.mode == "openvpn" and cfg.network.vpn_type == "container"
         ),
         "password": password,
-        "certs": str(vm_dir / "certs"),
-        "vm_install_defaults": str(inputs.install_defaults),
-        "vm_temp_ssh_key_relpath": inputs.vm_temp_ssh_key_relpath,
-        "vm_opencode_json": str(vm_dir / "vm-opencode.json"),
-        "vm_opencode_service": str(vm_dir / "vm-opencode.service"),
-        "vm_traefik_service": str(vm_dir / "vm-traefik.service"),
-        "vm_traefik_static": str(vm_dir / "vm-traefik-static.yml"),
-        "vm_traefik_dynamic": str(vm_dir / "vm-traefik-dynamic.yml"),
-        "vm_workspace_network_service": str(vm_dir / "vm-workspace-network.service"),
-        "vm_openvpn_service": str(vm_dir / "vm-openvpn.service"),
+        "certs": "certs/",
+        "vm_install_defaults": inputs.install_files.install_defaults.name,
+        "container_uid": _get_uid(),
+        "build_ssh_agent": agent_forwarding_available(),
+        "build_ssh_key_ids": build_key_ids(inputs.ssh_files),
+        "vm_opencode_json": "vm-opencode.json",
+        "vm_opencode_service": "vm-opencode.service",
+        "vm_traefik_service": "vm-traefik.service",
+        "vm_traefik_static": "vm-traefik-static.yml",
+        "vm_traefik_dynamic": "vm-traefik-dynamic.yml",
+        "vm_workspace_network_service": "vm-workspace-network.service",
+        "vm_network_setup": _NETWORK_SETUP_NAME,
+        "vm_opencode_home": _OPENCODE_HOME_NAME,
+        "vm_openvpn_service": "vm-openvpn.service",
         "vpn_config": vpn_assets.get("vpn_config", ""),
         "vpn_auth": vpn_assets.get("vpn_auth", ""),
         "container_user": VM_CONTAINER_USER,
@@ -342,41 +362,75 @@ def _build_context(
     }
 
 
+_NETWORK_SETUP_NAME = "workspace-network-setup"
+_NETWORK_SETUP_SRC = Path("res/systemd/workspace-network-setup")
+# credentials.mode=clone: the host ~/.config/opencode, staged for COPY.
+_OPENCODE_HOME_NAME = "opencode-home"
+_BUILD_CI_MOUNT = "/mnt/workspace-ci"
+_BUILD_SRC_MOUNT = "/mnt/workspace-src"
+_GUEST_INSTALL_DEFAULTS = "/tmp/install-defaults.yaml"
+_GUEST_AUX_DEFAULTS = "/tmp/install-aux-defaults.yaml"
+
+
+class _CloneCredentialsMissingError(RuntimeError):
+    """credentials.mode clone needs the host OpenCode config directory."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"credentials.mode clone: {path} does not exist")
+
+
+class _CIRootMissingError(RuntimeError):
+    """The sealed /opt/workspace-ci toolchain is not deployed on the host."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(f"sealed CI toolchain missing at {root} - run: sudo make init")
+
+
 def _render_and_build(
     uuid_str: str,
-    password: str,
     vm_dir: Path,
     context: Mapping[str, object],
+    ssh_files: list[SSHFile],
 ) -> None:
+    # Secrets never reach the build command line or a layer: the password
+    # only via the rendered opencode unit, SSH keys only as --secret mounts.
+    if not (_DEPLOYED_CI_ROOT / "scripts" / "install-system-deps").is_file():
+        raise _CIRootMissingError(_DEPLOYED_CI_ROOT)
     (vm_dir / "Dockerfile").write_text(_render_template("Dockerfile.vm.j2", context))
     _generate_dockerignore(vm_dir)
     build_args = ["build", "--format", "docker"]
-    if sys.platform != "darwin":
+    if context["build_ssh_agent"]:
         build_args.extend(["--ssh", "default"])
+    build_args.extend(build_secret_args(ssh_files))
     build_args.extend(
         [
             "-t",
             f"{VM_IMAGE_PREFIX}:{uuid_str}",
-            "--build-arg",
-            f"AGENT_UID={_get_uid()}",
-            "--build-arg",
-            f"OPENCODE_SERVER_PASSWORD={password}",
+            # Build-time RO volume, not --build-context: buildah checksums a
+            # named context in full and the sealed tree has root-only files.
+            "--volume",
+            f"{_DEPLOYED_CI_ROOT}:{_BUILD_CI_MOUNT}:ro",
+            # Host checkout: checkout paths + repos rsynced per the provision spec.
+            "--volume",
+            f"{find_workspace_root()}:{_BUILD_SRC_MOUNT}:ro",
             "-f",
             str(vm_dir / "Dockerfile"),
-            ".",
+            # Context = the VM dir: every COPY source is a file staged there.
+            str(vm_dir),
         ]
     )
-    ssh_key = vm_dir / "temp_ssh_key"
     try:
-        _podman(*build_args)
+        _podman(*build_args, timeout=_PODMAN_BUILD_TIMEOUT)
     finally:
-        if ssh_key.exists():
-            ssh_key.unlink()
+        # Cloned credentials live in the image only, never in the VM dir.
+        staged_home = vm_dir / _OPENCODE_HOME_NAME
+        if staged_home.exists():
+            shutil.rmtree(staged_home)
 
 
 def _inspect(uuid_str: str, fmt: str) -> str:
     out = subprocess.run(
-        ["podman", "inspect", "-f", fmt, uuid_str],
+        _podman_argv("inspect", "-f", fmt, uuid_str),
         capture_output=True,
         text=True,
         check=True,
@@ -436,6 +490,14 @@ def _generate_companion_files(
         (vm_dir / "vm-workspace-network.service").write_text(
             _render_template("systemd-workspace-network.service.j2", context)
         )
+        shutil.copy2(
+            find_workspace_root() / _NETWORK_SETUP_SRC, vm_dir / _NETWORK_SETUP_NAME
+        )
+    if cfg.credentials.mode == "clone":
+        src = Path.home() / ".config" / "opencode"
+        if not src.is_dir():
+            raise _CloneCredentialsMissingError(src)
+        shutil.copytree(src, vm_dir / _OPENCODE_HOME_NAME, dirs_exist_ok=True)
     if context.get("openvpn_enabled"):
         (vm_dir / "vm-openvpn.service").write_text(
             _render_template("systemd-openvpn.service.j2", context)
