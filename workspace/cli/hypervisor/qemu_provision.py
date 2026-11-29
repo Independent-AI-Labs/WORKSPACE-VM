@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 import time
 from collections.abc import Callable
@@ -160,6 +161,12 @@ def _build_install_script(profile: str, extra_apt: list[str]) -> str:
                 f"{_GUEST_ROOT}/.boot-linux/bin/{name}"
                 for name in ("uv", "node", "npm")
             ]
+        )
+    if extra_apt:
+        pkgs = " ".join(shlex.quote(p) for p in extra_apt)
+        lines.append(
+            "sudo apt-get update -qq && "
+            f"sudo apt-get install -y --no-install-recommends {pkgs}"
         )
     lines.extend([f'cd "{_GUEST_ROOT}"', "make init"])
     if profile == "guard":

@@ -151,6 +151,24 @@ def test_build_install_script_full_ci_runs_install_ci() -> None:
     ) in script
 
 
+def test_build_install_script_installs_extra_apt() -> None:
+    script = qp._build_install_script("full-ci", ["acl", "htop"])
+    assert "apt-get install -y --no-install-recommends acl htop" in script
+    assert script.index("apt-get install") < script.index("make init")
+
+
+def test_build_install_script_empty_extra_apt_adds_no_apt() -> None:
+    script = qp._build_install_script("full-ci", [])
+    assert "apt-get" not in script
+
+
+def test_build_install_script_quotes_extra_apt_names() -> None:
+    script = qp._build_install_script("guard", ["acl; touch /tmp/pwned"])
+    assert "'acl; touch /tmp/pwned'" in script
+    apt = "apt-get install -y --no-install-recommends"
+    assert f"{apt} 'acl; touch /tmp/pwned'" in script
+
+
 def test_wait_ro_mount_success(monkeypatch: pytest.MonkeyPatch) -> None:
     ssh = qp._SshSession(55000, Path("/tmp/key"))
     responses = [

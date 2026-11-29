@@ -1,7 +1,7 @@
 #jinja2:lstrip_blocks:True
 FROM ubuntu:22.04 AS base
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        systemd iptables git curl rsync gnupg sudo ca-certificates make unzip openssh-client
+        systemd iptables git curl rsync gnupg sudo ca-certificates make unzip openssh-client acl
 # Same uid as the host user: --userns=keep-id and the secret mounts rely on it.
 RUN useradd -m -u {{ container_uid }} -s /bin/bash {{ container_user }} && usermod -aG sudo {{ container_user }}
 # Workspace checkout paths + required repos (with .git) from the host checkout
