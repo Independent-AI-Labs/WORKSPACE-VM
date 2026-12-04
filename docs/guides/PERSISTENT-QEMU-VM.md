@@ -202,5 +202,5 @@ posture. Target additions:
 
 - [REQ-VM-HYPERVISOR](../requirements/REQ-VM-HYPERVISOR.md)
 - [SPEC-VM-HYPERVISOR](../specifications/SPEC-VM-HYPERVISOR.md)
-- [REQ-ANDROID-WORKSPACE](../requirements/REQ-ANDROID-WORKSPACE.md)
+- [REQ-ANDROID-WORKSPACE](../proposals/REQ-ANDROID-WORKSPACE.md)
 - [REQ-OPENVPN](../requirements/REQ-OPENVPN.md)

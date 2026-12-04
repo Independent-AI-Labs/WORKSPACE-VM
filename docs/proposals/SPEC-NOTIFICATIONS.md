@@ -1,12 +1,20 @@
 # Workspace Notification Engine - Technical Specification
 
 **Document ID:** WS-SPEC-NOTIFICATIONS-v0.4
-**Status:** Draft - Operator decisions recorded (REQ §9); ready for implementation
+**Status:** Proposal - unbuilt (relocated from `docs/specifications/` on 2026-12-04)
 **Date:** 2026-09-13
 **Classification:** Internal - Enterprise
-**Requirements:** [REQ-NOTIFICATIONS](../requirements/REQ-NOTIFICATIONS.md)
+**Requirements:** [REQ-NOTIFICATIONS](REQ-NOTIFICATIONS.md)
+
+> **Implementation status: absent.** No notify core, priority resolver, cooldown state
+> writer, or channel fan-out exists in this repository. The shipped
+> `scripts/services/workspace_failure_notify.sh` is the pre-refactor monolith and still
+> reads `WORKSPACE_FAILURE_NOTIFY_DRY_RUN`. The himalaya managed build described here
+> lives in `projects/WORKSPACE-STREAMS`, outside this contract. Retained as design intent
+> under `docs/proposals/`.
+
 **References:**
-- [REQ-NOTIFICATIONS](../requirements/REQ-NOTIFICATIONS.md)
+- [REQ-NOTIFICATIONS](REQ-NOTIFICATIONS.md)
 - [AUDIT-SYSTEMD-DEPLOYMENT-SOURCE-DRIFT-2026-08](../audits/AUDIT-SYSTEMD-DEPLOYMENT-SOURCE-DRIFT-2026-08.md)
 - [scripts/services/workspace_failure_notify.sh](../../scripts/services/workspace_failure_notify.sh)
 - [projects/WORKSPACE-GATEWAY/res/docker/openbao-entrypoint.sh](../../projects/WORKSPACE-GATEWAY/res/docker/openbao-entrypoint.sh) (OpenBao house pattern)

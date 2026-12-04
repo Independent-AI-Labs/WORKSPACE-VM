@@ -303,7 +303,7 @@ Rules:
 - Startup alone does not classify or reclassify any response.
 - Duplicate suppression uses `lastTerminalAssistantID` only. Explicit
   `--run-mod` and `--run-mod-force` are exempt.
-- `inflightAssistantID` marks an in-flight classification. It is not a duplicate.
+- `inflightAssistantID` marks an in-flight classification, distinct from a duplicate.
 - A verdict applies only to the assistant identity that produced it.
 - The `VERDICT` event carries the response `agentMode`. The FSM uses it to
   select the mode judgment rule and the mode continuation text.
@@ -644,7 +644,7 @@ The prompt contains short examples for:
 - remaining work
 - no progress
 - user stop
-- a reporting demand that is not a stop
+- a reporting demand classified as continuing or stalled
 - self-answered question
 - next command left to the operator
 - an agent retry command that the agent can run itself
@@ -1075,11 +1075,12 @@ Verify:
 
 The audited 50-case fixture MAY be run for information.
 
-It is not part of acceptance.
+It is a unit-level classifier evidence fixture, exercised by
+`workspace/moderator/tests/classifier-cases.test.ts` against
+`workspace/moderator/tests/fixtures/classifier-cases.json`.
 
-It is not an integration test.
-
-It is not an end-to-end test.
+Acceptance gates, integration tests, and end-to-end tests are separate
+obligations defined elsewhere in this specification.
 
 ### 15.6 Model Selection
 
@@ -1141,7 +1142,7 @@ implementations active.
 - The runtime model source stays under `moderator/` to keep selection separate.
 - The user note lives at `workspace/config/opencode/moderator/user-note.md`.
 - The only surviving AgentCI behavior is the user-note injection.
-- Thinking effort is owned by the `oc` wrapper, not the plugin.
+- Thinking effort is owned by the `oc` wrapper; the plugin leaves it untouched.
 
 ## 18. Implementation Choices
 

@@ -50,7 +50,7 @@ Moderator runtime tests must not load or modify the user's installed moderator.
 
 Deterministic tests use a temporary local provider that emits the intended
 provider and Bash-tool sequence. They assert the actual OpenCode plugin hook
-effect, not only process exit.
+effect, going beyond process exit.
 
 `npm run test:live` uses `MODERATOR_LIVE_MODEL` when set. The default local
 selector is `workspace-gw-llamafile-no-auth//zip/MiniCPM5-1B-Q8_0.gguf`. Before

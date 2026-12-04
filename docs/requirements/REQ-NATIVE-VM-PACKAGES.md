@@ -7,7 +7,7 @@
 **Specification:** Pending
 **References:**
 - [REQ-VM-HYPERVISOR](REQ-VM-HYPERVISOR.md)
-- [REQ-ANDROID-WORKSPACE](REQ-ANDROID-WORKSPACE.md)
+- [REQ-ANDROID-WORKSPACE](../proposals/REQ-ANDROID-WORKSPACE.md)
 - [SPEC-VM-HYPERVISOR](../specifications/SPEC-VM-HYPERVISOR.md)
 - [PERSISTENT-QEMU-VM guide](../guides/PERSISTENT-QEMU-VM.md)
 
@@ -102,7 +102,7 @@ from the existing historical HVF result.
 ## 5. Native Android
 
 **NA-1** Native Android SHALL follow
-[REQ-ANDROID-WORKSPACE](REQ-ANDROID-WORKSPACE.md).
+[REQ-ANDROID-WORKSPACE](../proposals/REQ-ANDROID-WORKSPACE.md).
 
 **NA-2** Native Android SHALL package QEMU as W^X-safe `jniLibs` binaries.
 

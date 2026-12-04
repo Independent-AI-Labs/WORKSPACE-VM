@@ -3,7 +3,7 @@
 **Date:** 2026-10-23
 **Status:** Draft
 **Type:** Specification
-**Requirements:** [REQ-ANDROID-WORKSPACE](../requirements/REQ-ANDROID-WORKSPACE.md)
+**Requirements:** [REQ-ANDROID-WORKSPACE](../proposals/REQ-ANDROID-WORKSPACE.md)
 
 > Intended design for the Android app that runs a bundled Ubuntu ARM64 VM via
 > QEMU TCG inside the app sandbox. Not implemented; no Android module exists
@@ -18,7 +18,7 @@
 ---
 
 **Cross-references:**
-- [REQ-ANDROID-WORKSPACE](../requirements/REQ-ANDROID-WORKSPACE.md): requirements contract
+- [REQ-ANDROID-WORKSPACE](../proposals/REQ-ANDROID-WORKSPACE.md): requirements contract
 - [SPEC-VM-HYPERVISOR](SPEC-VM-HYPERVISOR.md): shared QEMU backend, argv patterns, and rootless bootstrap path
 
 ---

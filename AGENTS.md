@@ -135,6 +135,26 @@ runs the gates. There is NO other flow:
 - Coverage thresholds are earned, not configured - raise them only when actual coverage reaches that level.
 - NEVER add `--ignore-filename-regex` to exclude testable code.
 
+## Rule 2.5: No Useless Shit Disguised as Tests, Gates, or Verification
+
+- NEVER commit a debug probe, diagnostic, or one-off investigation script as
+  permanent production code, a deploy gate, or a test. Debug artifacts live in
+  `/tmp` and die with the session. Shipping one as a gate is how a broken
+  install passes verification and then rolls the host back.
+- NEVER attach a fake test, requirement, or spec row to your own addition to
+  make it look designed and covered. Paperwork does not make dead code real.
+- NEVER commit code whose only purpose is to look like a test, gate, probe, or
+  verification. If it does not exercise real behavior against real state, it is
+  dead weight. Delete it.
+- A grep for a string is not a test. A synthetic fixture is not a verification.
+  A check that passes while the thing it claims to verify is broken is worse
+  than no check at all.
+- Before committing any test, gate, or probe, run it against the real failure it
+  claims to catch. If it passes on broken code, it is fake. Do not commit it.
+- NEVER invent throwaway projects, fabricated artifacts, or scaffolding to make
+  your own addition look justified. Never weaken a policy so your addition passes.
+- If you cannot write a real check, write nothing and state the gap.
+
 ## Rule 3: One Commit Per Logical Change
 
 - Each commit has a single, clear purpose. No garbage commits.

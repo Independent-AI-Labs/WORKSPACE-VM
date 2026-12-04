@@ -38,19 +38,19 @@ repos:
         always_run: true
       - id: check-markdown-docs
         name: "Check Markdown Docs"
-        entry: "uv run --project /opt/workspace-ci --no-sync python -m ci.check_markdown_docs --all-md --check-remote"
+        entry: "PYTHONPATH=/opt/workspace-ci CI_CONFIG_DIR=/opt/workspace-ci/config /opt/workspace-ci/.boot-linux/bin/uv run --project /opt/workspace-ci --no-sync python -m ci.check_markdown_docs --all-md --check-remote"
         language: system
         pass_filenames: false
         always_run: true
       - id: check-dependency-versions
         name: "Check Dependency Versions"
-        entry: "uv run --project /opt/workspace-ci --no-sync python -m ci.check_dependency_versions"
+        entry: "PYTHONPATH=/opt/workspace-ci CI_CONFIG_DIR=/opt/workspace-ci/config /opt/workspace-ci/.boot-linux/bin/uv run --project /opt/workspace-ci --no-sync python -m ci.check_dependency_versions"
         language: system
         pass_filenames: false
         always_run: true
       - id: check-duplicate-dependencies
         name: "Check Duplicate Dependencies"
-        entry: "uv run --project /opt/workspace-ci --no-sync python -m ci.check_duplicate_dependencies"
+        entry: "PYTHONPATH=/opt/workspace-ci CI_CONFIG_DIR=/opt/workspace-ci/config /opt/workspace-ci/.boot-linux/bin/uv run --project /opt/workspace-ci --no-sync python -m ci.check_duplicate_dependencies"
         language: system
         pass_filenames: false
         always_run: true
@@ -98,7 +98,7 @@ repos:
         always_run: true
       - id: check-npm-lock-sync
         name: "Check Npm Lock Sync"
-        entry: "uv run --project /opt/workspace-ci --no-sync python -m ci.check_npm_lock_sync"
+        entry: "PYTHONPATH=/opt/workspace-ci CI_CONFIG_DIR=/opt/workspace-ci/config /opt/workspace-ci/.boot-linux/bin/uv run --project /opt/workspace-ci --no-sync python -m ci.check_npm_lock_sync"
         language: system
         pass_filenames: false
         always_run: true
@@ -116,7 +116,7 @@ repos:
         always_run: true
       - id: check-inline-code
         name: "Check Inline Code"
-        entry: "uv run --project /opt/workspace-ci --no-sync python -m ci.check_inline_code"
+        entry: "PYTHONPATH=/opt/workspace-ci CI_CONFIG_DIR=/opt/workspace-ci/config /opt/workspace-ci/.boot-linux/bin/uv run --project /opt/workspace-ci --no-sync python -m ci.check_inline_code"
         language: system
         pass_filenames: false
         always_run: true
@@ -128,7 +128,7 @@ repos:
         always_run: true
       - id: check-required-hooks-present
         name: "Check Required Hooks Present"
-        entry: "uv run --project /opt/workspace-ci --no-sync python -m ci.check_required_hooks_present"
+        entry: "PYTHONPATH=/opt/workspace-ci CI_CONFIG_DIR=/opt/workspace-ci/config /opt/workspace-ci/.boot-linux/bin/uv run --project /opt/workspace-ci --no-sync python -m ci.check_required_hooks_present"
         language: system
         pass_filenames: false
         always_run: true
@@ -168,13 +168,13 @@ repos:
         stages: [pre-push]
       - id: ruff-format
         name: ruff format
-        entry: uv run ruff format --config /opt/workspace-ci/ruff.toml .
+        entry: /opt/workspace-ci/.boot-linux/bin/uv run ruff format --config /opt/workspace-ci/ruff.toml .
         language: system
         pass_filenames: false
         always_run: true
       - id: ruff
         name: ruff lint
-        entry: uv run ruff check --config /opt/workspace-ci/ruff.toml --fix --exit-non-zero-on-fix .
+        entry: /opt/workspace-ci/.boot-linux/bin/uv run ruff check --config /opt/workspace-ci/ruff.toml --fix --exit-non-zero-on-fix .
         language: system
         pass_filenames: false
         always_run: true

@@ -244,8 +244,7 @@ root causes. Applied here, the relevant principle is to protect the release and
 enforcement boundary without unnecessarily granting the development installer
 machine-wide authority.
 
-Source:
-[NIST SP 800-218](https://csrc.nist.gov/pubs/sp/800/218/final).
+Source: NIST SP 800-218 (csrc.nist.gov/pubs/sp/800/218/final).
 
 ## Architecture Options
 

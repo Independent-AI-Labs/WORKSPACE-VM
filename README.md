@@ -15,7 +15,7 @@ Clone the repository and run `make install` to set up the core developer toolcha
 Before cloning or running workspace installers, confirm your host can support the components you plan to use:
 
 - **Operating system:** Linux (x86_64) or macOS (Apple Silicon or Intel). Most GPU and llama workflows are Linux-first; macOS is supported for general bootstrap and development.
-- **Elevated permissions:** `sudo` for system packages (apt/brew), Intel GPU drivers, QEMU firmware, logrotate limits, and optional `git-guard` installation. LLM/GPU prereqs are handled through `make llama-setup`, not the general bootstrap.
+- **Elevated permissions:** `sudo` for system packages (apt/brew), Intel GPU drivers, QEMU firmware, logrotate limits, and optional `git-guard` installation. LLM/GPU prereqs are owned by `make llama-setup`, which the general bootstrap delegates to.
 - **Boot directory:** Created and populated by installation; holds vendored binaries used by CLI extensions. The active deployment contract is [`projects/WORKSPACE-CI/docs/requirements/REQ-BOOT-LAYOUT.md`](projects/WORKSPACE-CI/docs/requirements/REQ-BOOT-LAYOUT.md).
 
 Install base system packages once per host (before or alongside your first workspace installer). `make install`, `make install-ci`, and `make llama-setup` all run `init-check` automatically; run the steps below manually only when you want to resolve apt/brew gaps ahead of time:
@@ -300,7 +300,7 @@ Full architecture: [`docs/specifications/SPEC-OPENVPN.md#architecture`](docs/spe
 
 ### Benchmarks
 
-Config-driven benchmarks under `benchmarks/` measure inference quality and latency on **your** stack, not a cloud API baseline. The flagship **transcript classifier** replays real OpenCode SQLite sessions turn-by-turn against a running llamafile server, simulating a rolling-window moderator with KV-cache reuse (`id_slot` + `cache_prompt`). Use it to regression-test model and server changes before agents depend on them.
+Config-driven benchmarks under `benchmarks/` measure inference quality and latency on **your** own stack, using your local server as the baseline. The flagship **transcript classifier** replays real OpenCode SQLite sessions turn-by-turn against a running llamafile server, simulating a rolling-window moderator with KV-cache reuse (`id_slot` + `cache_prompt`). Use it to regression-test model and server changes before agents depend on them.
 
 Requires a server up first (`make llama-setup` or `make -f Makefile.llamafile install-llamafile`):
 

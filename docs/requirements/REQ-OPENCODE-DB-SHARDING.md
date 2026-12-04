@@ -17,7 +17,7 @@ one sqlite DB per git repository, derived in the `oc`/`ocb` wrappers.
 - Benchmarks (`/tmp/opencode/sqlite-bench-v3.sh`, opencode-realistic WAL
   workload): LUKS adds no measurable cost:encrypted nvme1n1 beat plain
   nvme0n1 4.5x on fsync churn because nvme0n1 is a QLC DRAM-less Crucial P3
-  Plus (tProg 2.3ms); commit latency, not encryption, is the cost.
+  Plus (tProg 2.3ms); commit latency is the dominant cost.
 - Security posture: opencode DBs hold **non-redacted transcripts**; the
   Gateway database holds the redacted mirror. Therefore shards stay on the
   encrypted home:sharding must NOT relocate data to unencrypted mounts.

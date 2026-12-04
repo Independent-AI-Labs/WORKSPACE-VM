@@ -23,9 +23,7 @@ Start here for onboarding: [`../README.md`](../README.md)
 
 | Document | Scope |
 |----------|-------|
-| [`requirements/REQ-AGENT-POLICY.md`](requirements/REQ-AGENT-POLICY.md) | Agent policy engine: YAML DSL, profiles, audit trail (Draft) |
 | [`requirements/REQ-A2A.md`](requirements/REQ-A2A.md) | A2A remote-agent client integration, regulatory controls (Draft) |
-| [`requirements/REQ-ANDROID-WORKSPACE.md`](requirements/REQ-ANDROID-WORKSPACE.md) | Native Android app plus WSL or chroot developer path (Draft) |
 | [`requirements/REQ-INSTALLER.md`](requirements/REQ-INSTALLER.md) | Installer lifecycle, stage boundaries, auxiliary features (Active) |
 | [`requirements/REQ-LLAMA-SETUP-TUI.md`](requirements/REQ-LLAMA-SETUP-TUI.md) | `make llama-setup` unified llama/GPU setup wizard |
 | [`requirements/REQ-LLAMAFILE-MINICPM5-1B.md`](requirements/REQ-LLAMAFILE-MINICPM5-1B.md) | MiniCPM5-1B llamafile bundles (server + chat) |
@@ -38,8 +36,6 @@ Start here for onboarding: [`../README.md`](../README.md)
 
 | Document | Scope |
 |----------|-------|
-| [`specifications/SPEC-AGENT-POLICY.md`](specifications/SPEC-AGENT-POLICY.md) | Policy engine implementation: bash + yq pipeline, static plugin (Draft) |
-| [`specifications/SPEC-A2A.md`](specifications/SPEC-A2A.md) | A2A client implementation design (Draft) |
 | [`specifications/SPEC-ANDROID-WORKSPACE.md`](specifications/SPEC-ANDROID-WORKSPACE.md) | Android VM app implementation design (Draft) |
 | [`specifications/SPEC-INSTALLER.md`](specifications/SPEC-INSTALLER.md) | Installer registries, host TUI, storage seam writer (Active) |
 | [`specifications/SPEC-LLAMA-SETUP-TUI.md`](specifications/SPEC-LLAMA-SETUP-TUI.md) | Setup wizard phases, profiles, prereq scripts |
@@ -55,12 +51,23 @@ Start here for onboarding: [`../README.md`](../README.md)
 |----------|-------|
 | [`guides/PERSISTENT-QEMU-VM.md`](guides/PERSISTENT-QEMU-VM.md) | Persistent QEMU VM current capabilities, manual backup, limitations, and delivery roadmap |
 
-### proposals/ - plans and executed migrations
+### proposals/ - plans, executed migrations, and unbuilt designs
 
 | Document | Scope |
 |----------|-------|
 | [`proposals/MIGRATION-PLAN.md`](proposals/MIGRATION-PLAN.md) | V3 migration master plan (Active; see banner for current phase) |
 | [`proposals/MIGRATION-CLI-COMPONENTS-TO-DATAOPS.md`](proposals/MIGRATION-CLI-COMPONENTS-TO-DATAOPS.md) | CLI components move to WORKSPACE-DATAOPS (Executed 2026-06-01) |
+| [`proposals/REQ-AGENT-POLICY.md`](proposals/REQ-AGENT-POLICY.md) | Agent policy engine: named-rule YAML DSL, Bun execution, audit trail (Proposal - unbuilt) |
+| [`proposals/SPEC-AGENT-POLICY.md`](proposals/SPEC-AGENT-POLICY.md) | Policy engine implementation design: bash + yq pipeline, static plugin (Proposal - unbuilt) |
+| [`proposals/REQ-NOTIFICATIONS.md`](proposals/REQ-NOTIFICATIONS.md) | Notification engine: priority, cooldown state, channel fan-out (Proposal - unbuilt) |
+| [`proposals/SPEC-NOTIFICATIONS.md`](proposals/SPEC-NOTIFICATIONS.md) | Notification engine implementation design (Proposal - unbuilt) |
+| [`proposals/SPEC-A2A.md`](proposals/SPEC-A2A.md) | A2A client implementation design (Proposal - unbuilt) |
+| [`proposals/REQ-ANDROID-WORKSPACE.md`](proposals/REQ-ANDROID-WORKSPACE.md) | Native Android app plus WSL or chroot developer path (Proposal - unbuilt) |
+
+Documents marked **Proposal - unbuilt** were relocated here on 2026-12-04 after an
+audit traced their claims to the shipped tree and found no implementation. Each
+carries a banner naming the evidence. They are retained as design intent. The
+`requirements/` and `specifications/` trees describe shipped behavior.
 
 ### audits/ - dated audit reports
 
@@ -70,8 +77,8 @@ Start here for onboarding: [`../README.md`](../README.md)
 
 ### benchmarking/
 
-Generated report data (for example `llamafile-transcript-classifier/`);
-not hand-written documentation. See
+Generated report data (for example `llamafile-transcript-classifier/`). Every file
+here is machine-written benchmark output. See
 [`../benchmarks/llamafile/transcript_classifier/README.md`](../benchmarks/llamafile/transcript_classifier/README.md)
 for the benchmark itself.
 
@@ -85,7 +92,7 @@ for the benchmark itself.
 4. [`requirements/REQ-NATIVE-VM-PACKAGES.md`](requirements/REQ-NATIVE-VM-PACKAGES.md) - native Windows, macOS, Android, and Linux package workstreams.
 5. [`requirements/REQ-OPENVPN.md`](requirements/REQ-OPENVPN.md) + [`specifications/SPEC-OPENVPN.md`](specifications/SPEC-OPENVPN.md) - host/VM VPN automation.
 6. [`requirements/REQ-LLAMA-SETUP-TUI.md`](requirements/REQ-LLAMA-SETUP-TUI.md) + [`specifications/SPEC-LLAMAFILE-MINICPM5-1B.md`](specifications/SPEC-LLAMAFILE-MINICPM5-1B.md) - local LLM inference stack.
-7. Draft docs (`REQ-AGENT-POLICY`, `REQ-A2A`, `REQ-ANDROID-WORKSPACE` and their SPECs) - planned features.
+7. Unbuilt design proposals (`proposals/REQ-AGENT-POLICY`, `proposals/REQ-NOTIFICATIONS`, `proposals/REQ-ANDROID-WORKSPACE`, `proposals/SPEC-A2A` and their companions) plus the draft `requirements/REQ-A2A` contract - planned features with no implementation.
 8. [`proposals/MIGRATION-PLAN.md`](proposals/MIGRATION-PLAN.md) - historical V3 phase context.
 
 ## Archive

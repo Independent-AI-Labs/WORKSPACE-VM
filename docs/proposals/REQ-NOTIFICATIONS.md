@@ -1,13 +1,23 @@
 # Workspace Notification Engine - Enterprise Requirements Specification
 
 **Document ID:** WS-REQ-NOTIFICATIONS-v0.4
-**Status:** Draft - Operator decisions recorded (§9); ready for implementation
+**Status:** Proposal - unbuilt (relocated from `docs/requirements/` on 2026-12-04)
 **Date:** 2026-09-13
 **Classification:** Internal - Enterprise
-**Specification:** [SPEC-NOTIFICATIONS](../specifications/SPEC-NOTIFICATIONS.md)
+**Specification:** [SPEC-NOTIFICATIONS](SPEC-NOTIFICATIONS.md)
 **Authors:** Workspace Engineering
+
+> **Implementation status: absent.** The notification engine described here was never
+> built. `WORKSPACE_NOTIFY_DRY_RUN` appears only in this document pair; the shipped
+> `scripts/services/workspace_failure_notify.sh` still reads the previous
+> `WORKSPACE_FAILURE_NOTIFY_DRY_RUN` name at line 114 and remains a 145-line monolith
+> rather than the thin adapter FR-1.4 requires. There is no notify core, no cooldown
+> state writer, and `/mnt/ws-fast/notify/state/` is referenced only by these documents.
+> The forensic sampler (`scripts/setup/hang-evidence-sampler.sh` and its unit) is real
+> and stays adjacent to this design. Retained as design intent under `docs/proposals/`.
+
 **References:**
-- [SPEC-NOTIFICATIONS](../specifications/SPEC-NOTIFICATIONS.md) (Technical Specification)
+- [SPEC-NOTIFICATIONS](SPEC-NOTIFICATIONS.md) (Technical Specification)
 - [AUDIT-SYSTEMD-DEPLOYMENT-SOURCE-DRIFT-2026-08](../audits/AUDIT-SYSTEMD-DEPLOYMENT-SOURCE-DRIFT-2026-08.md) (prior OnFailure defect ruling)
 - [scripts/services/workspace_failure_notify.sh](../../scripts/services/workspace_failure_notify.sh) (existing notifier adapter)
 - [scripts/services/workspace_gitleaks_sweep.sh](../../scripts/services/workspace_gitleaks_sweep.sh) (migrated onto this engine in v1)

@@ -1,11 +1,20 @@
 # Agent Policy Engine - Enterprise Requirements Specification
 
 **Document ID:** WORKSPACE-REQ-POLICY-v1.0
-**Status:** Draft
+**Status:** Proposal - unbuilt (relocated from `docs/requirements/` on 2026-12-04)
 **Date:** 2026-06-08
 **Classification:** Internal - Enterprise
-**Specification:** [SPEC-AGENT-POLICY](../specifications/SPEC-AGENT-POLICY.md)
+**Specification:** [SPEC-AGENT-POLICY](SPEC-AGENT-POLICY.md)
 **Authors:** WORKSPACE-VM Engineering
+
+> **Implementation status: absent.** The shipped system is `workspace/scripts/bin/rules`
+> (bash) plus `workspace/config/opencode/plugins/add-user-message-context.template.js`.
+> That script deletes rules by numeric index and edits a JavaScript copy of the template.
+> This document specifies a different design: named-rule YAML policies, a Bun `$`
+> execution layer, an `ask` action, and hashed audit records. Those components are absent.
+> `workspace/config/policies/command_tiers.yaml` has no consumer, and the example rule
+> name `no-speculation` appears only in this document pair. Retained as design intent
+> under `docs/proposals/`. The live requirements tree describes shipped behavior only.
 **References:**
 - A2A Protocol Specification v1.0 (a2aproject/A2A, Linux Foundation)
 - opencode Plugin Hooks Interface (24 hook types, `@opencode-ai/plugin`)
@@ -17,7 +26,7 @@
 - DORA (Digital Operational Resilience Act), NIS2 Directive
 - WS-1 through WS-7 research programme (removed from repo, preserved in git history)
 - REQ-HOOKS (V2 Hook Validation Pipeline, removed from repo, preserved in git history)
-- [REQ-A2A](REQ-A2A.md) (A2A Remote Agent Integration)
+- [REQ-A2A](../requirements/REQ-A2A.md) (A2A Remote Agent Integration)
 - [GAP-ANALYSIS-A2A](../audits/GAP-ANALYSIS-A2A.md) (A2A Codebase Gap Analysis)
 
 ---
@@ -39,7 +48,7 @@ The policy engine provides:
 **Out of scope:**
 - Runtime policy enforcement engine (the static plugin evaluates policies at runtime via opencode's hook pipeline)
 - LLM-based policy evaluation (Phase 2, referenced from V2 REQ-HOOKS-050-057)
-- A2A Server endpoint hosting (covered by [REQ-A2A](REQ-A2A.md))
+- A2A Server endpoint hosting (covered by [REQ-A2A](../requirements/REQ-A2A.md))
 - Containerized agent isolation policy (covered by REQ-AGENT-CONTAINERS.md)
 - MCP protocol governance (separate requirement track)
 
@@ -424,7 +433,7 @@ The policy engine SHALL support ISO/IEC 42001 alignment:
 
 ### REG-5: A2A Protocol Governance Requirements
 
-The policy engine SHALL support A2A governance requirements identified in [REQ-A2A](REQ-A2A.md) and the A2A Protocol Specification v1.0:
+The policy engine SHALL support A2A governance requirements identified in [REQ-A2A](../requirements/REQ-A2A.md) and the A2A Protocol Specification v1.0:
 
 #### REG-5.1 - Pre-Action Authorization (A2A Community Consensus)
 

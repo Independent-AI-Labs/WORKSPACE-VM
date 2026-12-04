@@ -9,7 +9,7 @@
 **References:**
 - [SPEC-VM-HYPERVISOR](../specifications/SPEC-VM-HYPERVISOR.md) (Technical Specification)
 - [REQ-OPENVPN](REQ-OPENVPN.md) (VM network modes - Podman backend)
-- [REQ-ANDROID-WORKSPACE](REQ-ANDROID-WORKSPACE.md) (native Android package and WSL or chroot developer path)
+- [REQ-ANDROID-WORKSPACE](../proposals/REQ-ANDROID-WORKSPACE.md) (native Android package and WSL or chroot developer path)
 - [REQ-NATIVE-VM-PACKAGES](REQ-NATIVE-VM-PACKAGES.md) (native Windows, macOS, Android, and Linux packages)
 - [workspace/config/vm-template.yaml](../../workspace/config/vm-template.yaml) (VM config reference)
 - [projects/WORKSPACE-GUARD/docs/requirements/REQ-SANDBOX.md](../../projects/WORKSPACE-GUARD/docs/requirements/REQ-SANDBOX.md) (Guard install / cap E2E authority)
@@ -117,7 +117,7 @@ host → QEMU Linux guest → agent / guard install / tests
 
 Podman on macOS and `cargo test` on Darwin do not provide a separate guest kernel.
 Guard install and cap E2E must run inside a QEMU guest so changes apply to guest
-`/`, not host `/`.
+`/`, leaving the host `/` untouched.
 
 ---
 
@@ -176,7 +176,7 @@ guard-test surfaces in v1.
 with **selective rsync** into guest disk (`/opt/workspace`). The host tree is
 never written through the mount; rsync copies only the paths required by the
 active profile (see SPEC §6.6). Full `install-ci` runs against the guest-local
-copy, not the RO mount.
+copy produced by that rsync.
 
 **FR-3.5** QEMU backend SHALL write lifecycle artifacts under `.vms/<uuid>/`:
 `qemu.pid`, `ssh_port`, `disk.qcow2`, `cloud-init/`, and `vm.yaml` (same as Podman).
@@ -366,8 +366,8 @@ selection reason.
 **FR-10.5** Boot-dir binaries SHALL be required on all hosts. Missing binaries SHALL
 produce an explicit error with bootstrap instructions; host-PATH selection is prohibited.
 
-**FR-10.6** `config/system-deps.yaml` SHALL list host tools required by QEMU backend
-that are not QEMU itself: `cloud-image-utils` (`cloud-localds`), and on Linux
+**FR-10.6** `config/system-deps.yaml` SHALL list host tools required by QEMU backend,
+excluding QEMU itself: `cloud-image-utils` (`cloud-localds`), and on Linux
 `qemu-utils` when not fully bootstrapped.
 
 ### FR-11: Guest boot assets
@@ -607,7 +607,7 @@ evaluated:
 | crosvm | BSD-3 | Needs host hypervisor | Future fast path |
 | Firecracker | Apache-2.0 | Linux KVM only | Production microVMs later |
 | Cloud Hypervisor | Apache-2.0 | KVM/MSHV only | Not selected |
-| Rootless Podman | Apache-2.0 | Container, not VM | Retained default backend |
+| Rootless Podman | Apache-2.0 | Container isolation | Retained default backend |
 
 Full comparison table: [SPEC-VM-HYPERVISOR §15](../specifications/SPEC-VM-HYPERVISOR.md).
 
@@ -653,5 +653,5 @@ Status as of 2026-10-23.
 
 Release gate: AC-14 and AC-16 remain authoritative for guard behavior. The
 persistent product gate adds AC-17 through AC-30. Until they pass, documentation
-SHALL describe QEMU as a supported create and test backend, not as a complete
-persistent production VM.
+SHALL describe QEMU as a supported create and test backend, with complete
+persistent production VM status reserved until those gates pass.

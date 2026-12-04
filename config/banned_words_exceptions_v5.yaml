@@ -245,12 +245,6 @@ exceptions:
     review_date: '2026-09-10'
     removal: Remove when the spec no longer quotes this rule.
   - rule: rule
-    path: ^docs/specifications/SPEC-AGENT-POLICY\.md$
-    rationale: Specification quotes real CLI separator syntax.
-    owner: workspace-vm
-    review_date: '2026-09-10'
-    removal: Remove when the spec no longer quotes this syntax.
-  - rule: rule
     path: ^docs/specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS\.md$
     rationale: Specification quotes real CLI separator syntax.
     owner: workspace-vm
@@ -262,3 +256,147 @@ exceptions:
     owner: workspace-vm
     review_date: '2026-09-10'
     removal: Remove when the analysis is retired.
+  - rule: comma-not-contrast
+    path: ^docs/AUDIT-DEPS\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: this-is-not
+    path: ^docs/AUDIT-DEPS\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: comma-not-contrast
+    path: ^docs/audits/AUDIT-BOOT-DIRECTORY-OWNERSHIP-AND-TRUST-BOUNDARIES-2026-08\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: this-is-not
+    path: ^docs/audits/AUDIT-BOOT-DIRECTORY-OWNERSHIP-AND-TRUST-BOUNDARIES-2026-08\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: comma-not-contrast
+    path: ^docs/audits/AUDIT-GATEWAY-PLUGIN-PIPELINE-2026-11\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: comma-not-contrast
+    path: ^docs/audits/AUDIT-GATEWAY-SCRIPTS-SECRETS-2026-11\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: this-is-not
+    path: ^docs/audits/AUDIT-GATEWAY-SCRIPTS-SECRETS-2026-11\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: comma-not-contrast
+    path: ^docs/audits/AUDIT-GATEWAY-SQL-DATA-STORES-2026-11\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: this-is-not
+    path: ^docs/audits/AUDIT-GATEWAY-SQL-DATA-STORES-2026-11\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: comma-not-contrast
+    path: ^docs/audits/GAP-ANALYSIS-A2A\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: comma-not-contrast
+    path: ^docs/benchmarks/moderator-opencode-nonreason\.md$
+    rationale: Dated benchmark report preserves the measured comparison wording produced by the run it records.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the benchmark report is retired.
+  - rule: comma-not-contrast
+    path: ^docs/proposals/MIGRATION-CLI-COMPONENTS-TO-DATAOPS\.md$
+    rationale: Dated migration document quotes the pre-migration contract wording it was written against.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the migration record is retired.
+  - rule: comma-not-contrast
+    path: ^docs/proposals/MIGRATION-PLAN\.md$
+    rationale: Dated migration plan quotes the pre-migration contract wording it was written against.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the migration is complete.
+  - rule: comma-not-contrast
+    path: ^docs/proposals/REQ-AGENT-POLICY\.md$
+    rationale: Unbuilt design proposal relocated from the live tree on 2026-12-04 after an audit found no implementation, retained as design intent with its original wording.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the proposal is implemented or withdrawn.
+  - rule: this-is-not
+    path: ^docs/proposals/REQ-AGENT-POLICY\.md$
+    rationale: Unbuilt design proposal quoting WS-4 section 3.1.2 verbatim, relocated from the live tree on 2026-12-04.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the proposal is implemented or withdrawn.
+  - rule: comma-not-contrast
+    path: ^docs/proposals/REQ-ANDROID-WORKSPACE\.md$
+    rationale: Unbuilt design proposal relocated from the live tree on 2026-12-04 after an audit found no implementation, retained as design intent with its original wording.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the proposal is implemented or withdrawn.
+  - rule: comma-not-contrast
+    path: ^docs/proposals/REQ-NOTIFICATIONS\.md$
+    rationale: Unbuilt design proposal relocated from the live tree on 2026-12-04 after an audit found no implementation, retained as design intent with its original wording.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the proposal is implemented or withdrawn.
+  - rule: comma-not-contrast
+    path: ^docs/proposals/SPEC-A2A\.md$
+    rationale: Unbuilt design proposal relocated from the live tree on 2026-12-04 after an audit found no implementation, retained as design intent with its original wording.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the proposal is implemented or withdrawn.
+  - rule: comma-not-contrast
+    path: ^docs/proposals/SPEC-AGENT-POLICY\.md$
+    rationale: Unbuilt design proposal relocated from the live tree on 2026-12-04 after an audit found no implementation, retained as design intent with its original wording.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the proposal is implemented or withdrawn.
+  - rule: comma-not-contrast
+    path: ^docs/proposals/SPEC-NOTIFICATIONS\.md$
+    rationale: Unbuilt design proposal relocated from the live tree on 2026-12-04 after an audit found no implementation, retained as design intent with its original wording.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the proposal is implemented or withdrawn.
+  - rule: this-is-not
+    path: ^docs/requirements/REQ-A2A\.md$
+    rationale: Live requirement quotes WS-4 section 3.1.2 verbatim, preserving the legal wording of the cited standard.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the document stops quoting this standard.
+  - rule: rule
+    path: ^docs/proposals/SPEC-AGENT-POLICY\.md$
+    rationale: Unbuilt design proposal quotes real CLI separator syntax verbatim in its npm test example.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the proposal is implemented or withdrawn.
+  - rule: comma-not-contrast
+    path: ^docs/audits/AUDIT-SHELL-GUARD-BYPASS-SURFACE-2026-08\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.
+  - rule: this-is-not
+    path: ^docs/audits/AUDIT-SYSTEMD-DEPLOYMENT-SOURCE-DRIFT-2026-08\.md$
+    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
+    owner: workspace-vm
+    review_date: '2026-12-04'
+    removal: Remove when the audit is retired.

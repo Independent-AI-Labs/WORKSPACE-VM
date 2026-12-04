@@ -8,7 +8,7 @@
 **References:**
 - [REQ-VM-HYPERVISOR](../requirements/REQ-VM-HYPERVISOR.md)
 - [REQ-OPENVPN](../requirements/REQ-OPENVPN.md)
-- [REQ-ANDROID-WORKSPACE](../requirements/REQ-ANDROID-WORKSPACE.md)
+- [REQ-ANDROID-WORKSPACE](../proposals/REQ-ANDROID-WORKSPACE.md)
 - [workspace/types/vm.py](../../workspace/types/vm.py)
 - [workspace/cli/vm_manager.py](../../workspace/cli/vm_manager.py)
 - [workspace/cli/vm_build.py](../../workspace/cli/vm_build.py)
@@ -410,7 +410,7 @@ on `create` and `rebuild`:
 ### 5.4 `vm catalog`
 
 `vm catalog` (`make vm-catalog`) prints JSON to stdout. It uses the installer
-loaders, not its own parser.
+loaders as its single parsing path.
 
 ```json
 {
@@ -607,7 +607,7 @@ Target profile behavior:
 | update mode | `create-only`, `sync`, `git-pull` |
 | failure recovery | resumable state and explicit partial-artifact policy |
 
-The `full-ci` profile copies the required repos from §5.1, not all of
+The `full-ci` profile copies only the required repos listed in §5.1, a subset of
 `projects/`. Documentation SHALL NOT claim full project coverage until the
 `workspace_scope: all` implementation and E2E test exist.
 
@@ -773,7 +773,7 @@ checks exit code.
 QEMU is GPL-2.0. WORKSPACE-VM Python and shell code is proprietary to the workspace
 and invokes QEMU as a **separate program** (GPL FAQ: running an external program is
 not creating a derivative work). Distribution obligations attach to **QEMU binaries**
-we ship or symlink into `<boot-dir>/`, not to the orchestrator.
+we ship or symlink into `<boot-dir>/`; the orchestrator stays outside that scope.
 
 | Layer | License | QEMU coupling |
 |-------|---------|---------------|
@@ -781,7 +781,7 @@ we ship or symlink into `<boot-dir>/`, not to the orchestrator.
 | `workspace/scripts/bootstrap/bootstrap_qemu.sh` | Workspace | Installs upstream binaries + notices |
 | `<boot-dir>/bin/qemu-system-*` | GPL-2.0 | Upstream, unmodified |
 | `<boot-dir>/share/qemu/firmware/*` | BSD (EDK2) | Upstream distro packages |
-| `.vms/_base/*.qcow2` | Ubuntu terms | Guest image, not linked |
+| `.vms/_base/*.qcow2` | Ubuntu terms | Guest image, unlinked |
 | Guest cloud-init seed | Workspace-generated data | Not a derivative of QEMU |
 
 **Prohibited in v1:**
@@ -1102,7 +1102,7 @@ and native Linux package formats are separate workstreams tracked in
 - They SHALL consume the same backend contract.
 - They SHALL NOT be claimed as validated until they have their own E2E gates.
 - Android packaging remains aligned with
-  [REQ-ANDROID-WORKSPACE](../requirements/REQ-ANDROID-WORKSPACE.md).
+  [REQ-ANDROID-WORKSPACE](../proposals/REQ-ANDROID-WORKSPACE.md).
 - Windows packaging remains aligned with the future WHPX bundle specification.
 
 ---

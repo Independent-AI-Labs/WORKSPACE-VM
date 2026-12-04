@@ -64,7 +64,7 @@ engine/bundle build itself. **Vulkan** additionally requires `ggml-vulkan.so`
 - CUDA and SYCL backends for llamafile are out of scope (use `llamaserver@sycl`
   or `make llama-setup` stack `llama_cpp_sycl` instead).
 
-### Extensions (implemented elsewhere; not detailed in original CPU sections)
+### Extensions (implemented elsewhere; outside the original CPU sections)
 - **Vulkan GPU:** `make build-llamafile-vulkan-bundle`, headless GPU auto-select
   via `scripts/setup/lib/vulkan_gpu_probe.py`. See `Makefile.llamafile` and
   [`SPEC-LLAMA-SETUP-TUI.md`](SPEC-LLAMA-SETUP-TUI.md).
@@ -111,9 +111,8 @@ delta vs F16, fast, reasonable footprint).
 ## Architecture Support: Fat APE (AMD64 + ARM64)
 
 A single llamafile binary runs **natively on both AMD64 and ARM64**. This is
-not an optional extra build - it is the **default** behavior of the cosmocc
-build, and it is achieved without any cross-gcc, QEMU, or extra toolchain on
-the build host.
+the **default** behavior of the cosmocc build, and it is achieved without any
+cross-gcc, QEMU, or extra toolchain on the build host.
 
 ### How the fat binary is produced
 llamafile builds `llama.cpp` **twice** - once for AMD64, once for ARM64 - and
@@ -165,7 +164,7 @@ Per llamafile `docs/support.md`. The fat APE covers the union; CPU-only mode
 | OS | AMD64 | ARM64 | Notes |
 | --- | :---: | :---: | --- |
 | Linux 2.6.18+ | ✅ | ✅ | Primary target; both ISAs fully supported |
-| Darwin (macOS) 23.1.0+ | ✅ | ✅ | Inference requires Vulkan, not CPU |
+| Darwin (macOS) 23.1.0+ | ✅ | ✅ | Inference requires Vulkan; CPU inference is forbidden |
 | Windows 10+ | ✅ | ❌ | AMD64 only; Windows-on-ARM not supported by APE |
 | FreeBSD 13+ | ✅ | ✅ | Both ISAs |
 | NetBSD 9.2+ | ✅ | ❌ | AMD64 only |
@@ -176,7 +175,7 @@ Per llamafile `docs/support.md`. The fat APE covers the union; CPU-only mode
 - **APE loader (one-time, recommended):** On UNIX the fat APE self-extracts an
   ~8 KB loader to `$TMPDIR/.ape` (or `$HOME/.ape`). For faster, more reliable launch,
   install it systemwide - **requires root**, so on the workspace this is an
-  operator task, not an agent task:
+  operator task, outside the agent's remit:
   - Linux ARM64: copy `ape-aarch64.elf` → `/usr/bin/ape`, optionally register `binfmt_misc`.
   - Apple ARM64 (M1+): compile `cc -O -o ape bin/ape-m1.c` → `/usr/local/bin/ape` (needs Xcode CLT).
 - **GPU:** Vulkan is required. CPU inference is forbidden.
@@ -238,7 +237,7 @@ pipelines that reject polyglot binaries. Not required for normal operation.
 | Runtime binary | **Build from source** (cosmocc) | Guaranteed CPU-only APE; no GPU code compiled in |
 | Target architectures | **AMD64 + ARM64** (fat APE, default) | One file runs on both ISAs; ARM64 cross-compiled automatically from the x86_64 build host |
 | Quantization | **Q8_0** (1.15 GB) | Minimal quality drop vs F16; CPU-fast; sane footprint |
-| Default mode | **Server + Chat** (two bundles) | Server bundle = OpenAI HTTP endpoint; chat bundle = interactive TUI. Mode chosen by embedded `.args`, not by recompiling |
+| Default mode | **Server + Chat** (two bundles) | Server bundle = OpenAI HTTP endpoint; chat bundle = interactive TUI. Mode chosen by embedded `.args`, with recompiling unnecessary |
 | Server port | **8765** | Exotic port; avoids collision with workspace llamaserver flavors (8080/8081/8082) and the sandbox `rootlessport` on 8080 |
 | Decode mode | **No-think, temp 0** | Deterministic/greedy; latency-bound assistant default |
 
@@ -263,11 +262,11 @@ Aligned with existing workspace conventions (`projects/llama.cpp/`,
 | `scripts/setup/build-llamafile-bundle.sh` | bundle build script | **Git** |
 
 > **Storage seam:** weights and bundles live in the fast-storage models root
-> (`WS_MODELS_DIR`, default `/mnt/ws-fast/models` on the ext4 fast disk), not in
+> (`WS_MODELS_DIR`, default `/mnt/ws-fast/models` on the ext4 fast disk), outside
 > the checkout. The checkout `models/` tree holds only the tracked `.args`
 > manifests; `make sync-model-manifests MODEL=<name>` copies them into the
 > weights root before bundling. `make install-llamafile` and the Ansible role
-> resolve the same seam and fail closed when it is not mounted.
+> resolve the same seam and fail closed when the mount is absent.
 
 > The `.args` / `.args.chat` files are tracked because they are the source of
 > truth for each bundle's default behavior - small, human-readable, reviewable.

@@ -3,7 +3,7 @@
 **Date:** 2026-06-01
 **Status:** Draft
 **Type:** Requirements
-**Specification:** [SPEC-A2A](../specifications/SPEC-A2A.md)
+**Specification:** [SPEC-A2A](../proposals/SPEC-A2A.md)
 **Classification:** Internal - Enterprise
 **Document ID:** WORKSPACE-REQ-A2A-v1.0
 
@@ -17,9 +17,9 @@
 ---
 
 **Cross-references:**
-- [SPEC-A2A](../specifications/SPEC-A2A.md): companion specification (Draft)
+- [SPEC-A2A](../proposals/SPEC-A2A.md): companion specification (Proposal - unbuilt)
 - [GAP-ANALYSIS-A2A](../audits/GAP-ANALYSIS-A2A.md): point-in-time gap analysis of the closed PR #10452
-- [REQ-AGENT-POLICY](REQ-AGENT-POLICY.md): policy engine requirements governing remote-agent invocation
+- [REQ-AGENT-POLICY](../proposals/REQ-AGENT-POLICY.md): policy engine design proposal governing remote-agent invocation
 
 **References:**
 - A2A Protocol Specification v1.0 (a2aproject/A2A, Linux Foundation)

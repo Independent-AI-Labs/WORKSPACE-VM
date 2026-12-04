@@ -62,8 +62,9 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 ## 3. Terms
 
 - **Terminal response**: the newest assistant message with `finish == "stop"`.
-- **Real user message**: a user message that is not injected, not synthetic, and
-  not a moderator trace.
+- **Real user message**: a user message accepted by `realUserAncestor` after the
+  `isInjectedUser` and `isSyntheticUser` origin filters reject injected, synthetic,
+  and moderator-trace messages.
 - **Cycle**: the work span started by one real user message.
 - **Eligible response**: a terminal response that passes every deterministic
   eligibility rule in section 4.2.
@@ -95,11 +96,11 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 9. The moderator SHALL ignore a response with a nonterminal finish such as
     `tool-calls` and SHALL record `ignored-nonterminal`.
 10. The moderator SHALL ignore a response with `info.error` and SHALL record
-    `ignored-assistant-error`. This is not cancellation. Cancellation is the
-    `CANCELLED` event and SHALL record `cancelled`.
+    `ignored-assistant-error`. Cancellation is a separate path: the
+    `CANCELLED` event SHALL record `cancelled`.
 11. The moderator SHALL moderate responses produced by the `build` and `answer`
     agents. In `answer` mode it SHALL judge whether the user's question was
-    answered, not whether earlier build work remains. Open build todos SHALL NOT
+    answered. Earlier build work is outside this judgment. Open build todos SHALL NOT
     make an answer response continuing or stalled.
 12. The moderator SHALL ignore plan-mode responses with `ignored-plan-mode`.
 13. The moderator SHALL ignore compaction responses, summary responses,
@@ -255,7 +256,7 @@ The classifier SHALL apply this order and stop at the first match.
     - a short visible note for the transcript
 56. Both parts SHALL carry moderation metadata.
 57. Moderator-generated messages SHALL be excluded from real user context by
-    metadata, not by text.
+    metadata inspection.
 58. `AGENT_BLOCKED` SHALL leave the session idle and write one passive status
     line.
 59. `AGENT_STOPPED` SHALL leave the session idle and SHALL NOT write a transcript

@@ -87,7 +87,7 @@ Every install action MUST belong to exactly one stage.
 | FR-3.2 | Workspace repositories MUST come from `workspace/config/workspace-clones.yaml`. |
 | FR-3.3 | Auxiliary features MUST come from `workspace/config/install-aux.yaml`. |
 | FR-3.4 | Non-interactive selections MUST come from `workspace/config/install-defaults.yaml`. |
-| FR-3.5 | Unknown registry names MUST fail the install, not be skipped. |
+| FR-3.5 | Unknown registry names MUST fail the install with a non-zero exit. |
 
 ### FR-4: Auxiliary features (V1)
 

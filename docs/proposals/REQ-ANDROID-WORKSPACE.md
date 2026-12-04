@@ -1,14 +1,20 @@
 # Android Workspace Client - Requirements Specification
 
 **Document ID:** WS-REQ-ANDROID-WORKSPACE-v1.0
-**Status:** Draft
+**Status:** Proposal - unbuilt (relocated from `docs/requirements/` on 2026-12-04)
 **Date:** 2026-10-23
 **Classification:** Internal
 **Specification:** [SPEC-ANDROID-WORKSPACE](../specifications/SPEC-ANDROID-WORKSPACE.md)
 **Authors:** Workspace Engineering
+
+> **Implementation status: absent.** There is no Android project under `projects/`, and
+> the `pauth-impdef=on` QEMU flag this document requires appears nowhere in the shipped
+> code. Retained as design intent under `docs/proposals/`. The live requirements tree
+> describes shipped behavior only.
+
 **References:**
-- [REQ-VM-HYPERVISOR](REQ-VM-HYPERVISOR.md) (shared QEMU backend and rootless bootstrap path)
-- [REQ-NATIVE-VM-PACKAGES](REQ-NATIVE-VM-PACKAGES.md) (native package workstream contract)
+- [REQ-VM-HYPERVISOR](../requirements/REQ-VM-HYPERVISOR.md) (shared QEMU backend and rootless bootstrap path)
+- [REQ-NATIVE-VM-PACKAGES](../requirements/REQ-NATIVE-VM-PACKAGES.md) (native package workstream contract)
 - [AGENTS.md](../../AGENTS.md) (Universal Agent Rules)
 
 ---

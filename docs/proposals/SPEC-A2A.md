@@ -1,7 +1,7 @@
 # SPEC-A2A: A2A Remote Agent Integration Implementation
 
 **Date:** 2026-07-17
-**Status:** Draft
+**Status:** Proposal - unbuilt (relocated from `docs/specifications/` on 2026-12-04)
 **Type:** Specification
 **Requirements:** [REQ-A2A](../requirements/REQ-A2A.md)
 
