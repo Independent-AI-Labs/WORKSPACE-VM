@@ -22,15 +22,34 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _identity(path: Path) -> str:
+    """Content hash when readable, otherwise a metadata fingerprint.
+
+    A deployed guard grants the calling account execute-only access to
+    `/usr/bin/git`, so reading it is denied by design. The metadata basis
+    still detects replacement, ownership, mode, size, timestamp and inode
+    changes. The basis is named in the value so a reviewer can see which
+    measurement was taken.
+    """
+    try:
+        return f"sha256:{_sha256(path)}"
+    except PermissionError:
+        st = path.stat()
+        return (
+            f"meta:{st.st_uid}:{st.st_gid}:{stat.S_IMODE(st.st_mode)}:"
+            f"{st.st_size}:{st.st_mtime_ns}:{st.st_ino}"
+        )
+
+
 class HostGitFingerprint(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     git_exists: bool
-    git_sha256: str
+    git_identity: str
     git_mode: int | None
     original_exists: bool
     bash_exists: bool
-    bash_sha256: str
+    bash_identity: str
     bash_mode: int | None
     bash_real_exists: bool
 
@@ -41,11 +60,11 @@ def snapshot_host_git() -> HostGitFingerprint:
     bash_exists = _HOST_BASH.is_file()
     return HostGitFingerprint(
         git_exists=git_exists,
-        git_sha256=_sha256(_HOST_GIT) if git_exists else "",
+        git_identity=_identity(_HOST_GIT) if git_exists else "",
         git_mode=stat.S_IMODE(_HOST_GIT.stat().st_mode) if git_exists else None,
         original_exists=_HOST_GIT_ORIGINAL.exists(),
         bash_exists=bash_exists,
-        bash_sha256=_sha256(_HOST_BASH) if bash_exists else "",
+        bash_identity=_identity(_HOST_BASH) if bash_exists else "",
         bash_mode=stat.S_IMODE(_HOST_BASH.stat().st_mode) if bash_exists else None,
         bash_real_exists=_HOST_BASH_REAL.exists(),
     )

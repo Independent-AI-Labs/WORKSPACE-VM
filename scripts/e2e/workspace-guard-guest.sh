@@ -45,14 +45,20 @@ if [[ ! -x /usr/bin/setfacl ]]; then
 fi
 
 echo "==> QEMU guest: installing shell guard prerequisite..."
+# The guest has no published release: it tests the tree under test. Install
+# and uninstall therefore run the checkout scripts directly, the same model
+# e2e-host-exec.sh uses for the git guard. guard-root-exec is gone (HG-16)
+# and guard-release-exec refuses without a published immutable release.
 make build-shell-guard
-bash scripts/guard-root-exec scripts/install-shell-guard
+CI_DIR="${_CI_ROOT}" WORKSPACE_GUARD_ROOT="${_GUARD_ROOT}" \
+    bash "${_GUARD_ROOT}/scripts/install-shell-guard"
 
 echo "==> QEMU guest: host-exec E2E (authoritative)..."
 bash scripts/podman/e2e-host-exec.sh
 
 echo "==> QEMU guest: uninstalling shell guard prerequisite..."
-make uninstall-shell-guard
+CI_DIR="${_CI_ROOT}" WORKSPACE_GUARD_ROOT="${_GUARD_ROOT}" \
+    bash "${_GUARD_ROOT}/scripts/uninstall-shell-guard"
 
 echo "==> guest: shell-guard E2E (authoritative)..."
 bash /opt/workspace/scripts/e2e/workspace-guard-shell-guest.sh
