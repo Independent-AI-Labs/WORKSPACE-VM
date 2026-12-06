@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildCaseState, detectsRootBlock, inBranch, isCompaction, newestModeratedAssistant, realUserAncestor, selectWindow } from "../src/context.ts";
+import { assertFitsModeratorContext, buildCaseState, detectsRootBlock, inBranch, isCompaction, isContextLimitError, newestModeratedAssistant, realUserAncestor, selectWindow } from "../src/context.ts";
 import type { MessageFact } from "../src/types.ts";
 
 function user(id: string, text: string, parentID?: string): MessageFact {
@@ -79,4 +79,20 @@ test("injected moderator line is not the real user", () => {
 
 test("compaction mode is compaction", () => {
   assert.equal(isCompaction(assistant("a1", "summary", "u1", { mode: "compaction" })), true);
+});
+
+test("assertFitsModeratorContext honors an explicit limit", () => {
+  assert.doesNotThrow(() => assertFitsModeratorContext("abcd", 1));
+  assert.throws(() => assertFitsModeratorContext("abcde", 1), /moderator context is 2 tokens and MODERATOR_CTX is 1/);
+});
+
+test("buildCaseState threads the explicit limit", () => {
+  const input = { todos: [], previousResponse: "x".repeat(400), userMessages: ["work"], toolActivity: [], agentMode: "build" as const };
+  assert.throws(() => buildCaseState(input, 1), /moderator context is/);
+  assert.doesNotThrow(() => buildCaseState(input, 1_000_000));
+});
+
+test("isContextLimitError matches only the context failure", () => {
+  assert.equal(isContextLimitError("moderator context is 9 tokens and MODERATOR_CTX is 4"), true);
+  assert.equal(isContextLimitError("RequestExecutor.execute: HTTP transport failed"), false);
 });

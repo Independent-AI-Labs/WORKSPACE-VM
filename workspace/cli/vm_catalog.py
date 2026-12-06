@@ -34,6 +34,7 @@ class CatalogTool(TypedDict):
     label: str
     description: str
     group: str
+    needs: list[str]
 
 
 class CatalogRepo(TypedDict):
@@ -99,6 +100,7 @@ def build_catalog(root: Path) -> VMCatalog:
             label=c.label,
             description=c.description,
             group=c.group,
+            needs=list(c.needs),
         )
         for c in ALL_COMPONENTS
         if c.type != ComponentType.WORKSPACE_REPO

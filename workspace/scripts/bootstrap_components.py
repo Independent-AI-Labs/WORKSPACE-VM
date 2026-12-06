@@ -49,6 +49,9 @@ class Component(BaseModel):
     script: str | None = None
     script_path: str | None = None
 
+    # Other components this one explicitly requires (installed first).
+    needs: list[str] = []
+
     detect_cmd: list[str] | None = None
     detect_path: str | None = None
     version_pattern: str | None = None

@@ -381,19 +381,13 @@ def _run_from_defaults(defaults_file: Path) -> int:
 
     print(f"  Components to install: {', '.join(component_names)}\n")
 
-    # Resolve component names to Component objects
-    components: list[Component] = []
-    for name in component_names:
-        comp = _bootstrap_defs.get_component_by_name(name)
-        if comp:
-            components.append(comp)
-        else:
-            print(
-                f"{RED}Error:{RESET} Unknown component '{name}' in {defaults_file}. "
-                "Fix the selection or add it to bootstrap-components.yaml.",
-                file=sys.stderr,
-            )
-            return 1
+    try:
+        components = _bootstrap_defs.components_from_names(
+            component_names, defaults_file
+        )
+    except ValueError as exc:
+        print(f"{RED}Error:{RESET} {exc}", file=sys.stderr)
+        return 1
 
     env = get_bootstrap_env()
     pending: list[Component] = []
@@ -486,6 +480,12 @@ def _main_impl() -> int:
 
     component_components = _extract_components(selected)
     components = [*repo_components, *component_components]
+
+    try:
+        components = _bootstrap_defs.resolve_component_needs(components)
+    except ValueError as exc:
+        print(f"{RED}Error:{RESET} {exc}", file=sys.stderr)
+        return 1
 
     if not components:
         print(f"\n{YELLOW}Nothing selected. Exiting.{RESET}")

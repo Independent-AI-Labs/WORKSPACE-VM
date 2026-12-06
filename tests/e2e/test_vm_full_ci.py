@@ -2,7 +2,7 @@
 
 This test builds a VM with the complete install-defaults.yaml component list
 (13 tools + 3 workspace repos) and verifies the container is functional.
-Requires ubuntu:22.04 cached and 30+ minutes to complete.
+Requires ubuntu:24.04 cached and 30+ minutes to complete.
 """
 
 from __future__ import annotations

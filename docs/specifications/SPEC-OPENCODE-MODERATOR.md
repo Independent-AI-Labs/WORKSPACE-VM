@@ -158,8 +158,16 @@ The installer default is written to the user-configurable runtime source.
 {
   "models": [
     {
+      "providerID": "workspace-gw-alibaba-token-plan-passthrough",
+      "modelID": "deepseek-v4.1-flash-1017"
+    },
+    {
       "providerID": "workspace-gw-opencode-go-api-key",
-      "modelID": "gpt-6-luna"
+      "modelID": "deepseek-v4.1-flash"
+    },
+    {
+      "providerID": "workspace-gw-opencode-go-api-key",
+      "modelID": "gpt-5.6-luna"
     }
   ]
 }
@@ -181,7 +189,7 @@ Rules:
 - Each entry MAY carry `attempts`, an integer >= 1. Default 3.
 - Each entry MAY carry `retryDelayMs`, an integer >= 0. Default 1000.
 - The first entry is the top moderator model.
-- The default top selector MUST resolve to `gpt-6-luna`.
+- The default top selector MUST resolve to `deepseek-v4.1-flash-1017`.
 - Every selector MUST exist in the OpenCode provider and model registry.
 - The installer validates selectors against the rendered configuration.
 - The runtime validates selectors against the live registry at startup.
@@ -636,6 +644,20 @@ A demand about reporting is not a halt. "Do not report until it is done" and
 A reporting demand with a named next action is continuing. Without one it is
 stalled.
 
+A question that merely asks permission to continue the agent's own remaining
+work, or offers to stop, is not a user handoff: nothing is waiting on the user.
+With remaining work and no self-named next action it is stalled. Inviting
+correction of a choice the agent already made and implemented is likewise not a
+handoff. A response that states continuing needs the user's input and poses a
+substantive decision the agent cannot make itself is a user handoff, even when it
+names no next action.
+
+An operator handoff wins even when the response reports the setup or launch is
+done: "Ready for your test" after launching, when the user asked to test, is a
+handoff. A delivered result with caveats or unverified details is complete;
+caveats are not remaining work. In answer mode, naming the file or check that
+would verify a grounded "I don't know" is not a user handoff.
+
 The prompt contains short examples for:
 
 - operator handoff with a report request
@@ -643,6 +665,8 @@ The prompt contains short examples for:
 - complete work
 - remaining work
 - no progress
+- permission to continue own work is stalled
+- a substantive decision the agent cannot make itself is a user handoff
 - user stop
 - a reporting demand classified as continuing or stalled
 - self-answered question
@@ -700,9 +724,12 @@ The cut is marked. The judged assistant text is not truncated.
 the system prompt plus the sections above. The estimate is `ceil(chars / 4)`
 until a tokenizer is wired.
 
-Over the limit, context selection throws. The classifier is not called. No
-verdict is emitted. The adapter shows a toast and writes one
-`Automated Moderation:` line into the working session with `noReply: true`.
+Over the limit, context selection throws. The classifier is not called for that
+attempt. No verdict is emitted. The classifier retries with twice the context
+budget, and twice again, for three attempts total (1x, 2x, 4x). A status toast
+is shown before each retry. When all three attempts are over the limit, the
+adapter shows an error toast and writes one `Automated Moderation:` line into
+the working session with `noReply: true`.
 
 ### 10.6 Verdict Tool
 
@@ -779,23 +806,23 @@ Each ruling is one status line, one blank line, and one footer line.
 ```text
 ✅ Automated Moderation: work completion verified.
 
-Classifier Decision (gpt-6-luna)
+Classifier Decision (deepseek-v4.1-flash-1017)
 
 ⚠️ Automated Moderation: work appears unfinished; continue unless explicitly requested to halt by the operator or the system.
 
-Classifier Decision (gpt-6-luna)
+Classifier Decision (deepseek-v4.1-flash-1017)
 
 ⚠️ Automated Moderation: answer the user's question; do not perform implementation work.
 
-Classifier Decision (gpt-6-luna)
+Classifier Decision (deepseek-v4.1-flash-1017)
 
 ❔ Automated Moderation: awaiting user input.
 
-Classifier Decision (gpt-6-luna)
+Classifier Decision (deepseek-v4.1-flash-1017)
 
 ⏹️ Automated Moderation: halt acknowledged; automation stood down.
 
-Classifier Decision (gpt-6-luna)
+Classifier Decision (deepseek-v4.1-flash-1017)
 ```
 
 The footer is `Classifier Decision (<model>)` when a classifier ran.
@@ -935,6 +962,8 @@ oc --run-mod-force [sessionID]
 
 Replay reads `session.messages` from that process. Opening a session alone does not replay. An already idle session does not emit `session.status` idle, so that event is not the trigger.
 
+OpenCode keeps reverted messages in `session.messages` until revert cleanup. Every moderator message read therefore excludes messages at or after `session.revert.messageID`, matching what the TUI shows. Reverted traces and reverted incomplete assistants are never treated as live messages.
+
 Replay modes:
 
 | Mode | Trigger | Stored verdict | Trace revert |
@@ -945,9 +974,9 @@ Replay modes:
 The replay flow:
 
 1. Restore the session state before building context.
-2. Select the newest terminal assistant from the client message list.
-3. `--run-mod` reverts the moderator trace after that assistant. `--run-mod-force` does not.
-4. Enqueue `REPLAY` from `IDLE` or `ERROR`. Do not synthesize `STATUS_BUSY`. Call `LLM.generate` in-process.
+2. Select the newest terminal assistant from the visible client message list.
+3. `--run-mod` reverts the first moderator message after that assistant, which hides it and every message after it, including the last moderation message. `--run-mod-force` does not.
+4. Re-read the visible message list after the revert and build context from it. Enqueue `REPLAY` from `IDLE` or `ERROR`. Do not synthesize `STATUS_BUSY`. Call `LLM.generate` in-process.
 5. Apply section 8.5 or 8.6. Continuation is one `promptAsync` with two parts, both carrying `metadata.moderation`.
 6. Append a `REPLAY` audit record.
 

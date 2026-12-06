@@ -163,7 +163,7 @@ export function buildCaseState(input: {
   userMessages: readonly string[];
   toolActivity: readonly string[];
   agentMode: AgentMode;
-}): string {
+}, limit?: number): string {
   const sections: string[] = [
     "The agent's latest response (judge this):",
     input.previousResponse,
@@ -181,7 +181,7 @@ export function buildCaseState(input: {
   if (input.todos.length > 0) sections.push("", "Tracked todos:", summarizeTodos(input.todos));
   sections.push("", modeMessage(input.agentMode));
   const text = sections.join("\n");
-  assertFitsModeratorContext(text);
+  assertFitsModeratorContext(text, limit);
   return text;
 }
 
@@ -192,10 +192,13 @@ export function moderatorContextLimit(): number {
   return Number(raw);
 }
 
-export function assertFitsModeratorContext(text: string): void {
-  const limit = moderatorContextLimit();
+export function assertFitsModeratorContext(text: string, limit: number = moderatorContextLimit()): void {
   const tokens = Math.ceil(text.length / 4);
   if (tokens > limit) throw new Error(`moderator context is ${tokens} tokens and MODERATOR_CTX is ${limit}`);
+}
+
+export function isContextLimitError(message: string): boolean {
+  return message.includes("MODERATOR_CTX") || message.includes("moderator context is");
 }
 
 export function summarizeTodos(todos: readonly TodoFact[]): string {

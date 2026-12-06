@@ -7,6 +7,7 @@ function input(): ModeratorInput {
     client: {
       session: {
         messages: async () => ({ data: [] }),
+        get: async () => ({ data: {} }),
         todo: async () => ({ data: [] }),
         prompt: async () => ({ data: {} }),
         promptAsync: async () => ({}),

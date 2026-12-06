@@ -73,14 +73,10 @@ mkdir -p "$BROWSERS_DIR"
 # Check for key system dependencies BEFORE downloading (Linux only).
 MISSING_LIBS=()
 if [[ "$(uname -s)" != "Darwin" ]]; then
-    for lib in libnss3 libgbm1 libatk-bridge2.0-0t64 libatk-bridge2.0-0; do
-        if ! dpkg -s "${lib}" ; then
-            case "$lib" in
-                libatk-bridge2.0-0)
-                    dpkg -s libatk-bridge2.0-0t64  && continue ;;
-                libatk-bridge2.0-0t64)
-                    dpkg -s libatk-bridge2.0-0    && continue ;;
-            esac
+    # Ubuntu 24.04 (noble) names; t64 is the 64-bit time_t rename. One explicit
+    # name per lib - no alternative-name probing.
+    for lib in libnss3 libgbm1 libatk-bridge2.0-0t64; do
+        if ! dpkg -s "${lib}"; then
             MISSING_LIBS+=("$lib")
         fi
     done

@@ -18,6 +18,7 @@ This file is Layer 2: schemas + loader. Dep direction: this -> bootstrap_compone
 
 import json
 import platform
+from pathlib import Path
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -74,6 +75,8 @@ class ComponentManifestEntry(BaseModel):
     package: str | None = None
     package_ref: str | None = None
     requires: list[RequiresEntry] | None = None
+    # Explicit component dependencies (other component names), installed first.
+    needs: list[str] = Field(default_factory=list)
 
     def to_component(self, pkg_versions: dict[str, str]) -> Component:
         package = self.package
@@ -89,6 +92,7 @@ class ComponentManifestEntry(BaseModel):
             package=package,
             script=self.script,
             script_path=self.script_path,
+            needs=list(self.needs),
             detect_cmd=self.detect_cmd,
             detect_path=self.detect_path,
             version_pattern=self.version_pattern,
@@ -246,3 +250,62 @@ def get_component_by_name(name: str) -> Component | None:
         if comp.name == name:
             return comp
     return None
+
+
+class UnknownComponentNeedError(ValueError):
+    """A component declares a `needs` entry that is not a known component."""
+
+    def __init__(self, component: str, need: str) -> None:
+        super().__init__(f"component '{component}' needs unknown component '{need}'")
+
+
+def resolve_component_needs(selected: list[Component]) -> list[Component]:
+    """Expand explicit `needs` dependencies and order dependencies first.
+
+    Transitive: a needed component's own needs are added too. An unknown need
+    raises; resolution never substitutes a different component. Returns a stable
+    topological order (dependencies before dependents), de-duplicated by name.
+    """
+    by_name = {c.name: c for c in ALL_COMPONENTS}
+    ordered: list[Component] = []
+    seen: set[str] = set()
+    visiting: set[str] = set()
+
+    def visit(comp: Component) -> None:
+        if comp.name in seen:
+            return
+        if comp.name in visiting:
+            msg = f"cyclic component needs at '{comp.name}'"
+            raise ValueError(msg)
+        visiting.add(comp.name)
+        for need in comp.needs:
+            dep = by_name.get(need)
+            if dep is None:
+                raise UnknownComponentNeedError(comp.name, need)
+            visit(dep)
+        visiting.discard(comp.name)
+        seen.add(comp.name)
+        ordered.append(comp)
+
+    for comp in selected:
+        visit(comp)
+    return ordered
+
+
+def components_from_names(names: list[str], source: Path) -> list[Component]:
+    """Map selection names to definitions, then expand `needs`.
+
+    Raises ValueError naming `source` when a name is unknown, and propagates
+    the needs-resolution errors unchanged.
+    """
+    selected: list[Component] = []
+    for name in names:
+        comp = get_component_by_name(name)
+        if comp is None:
+            msg = (
+                f"Unknown component '{name}' in {source}. "
+                "Fix the selection or add it to bootstrap-components.yaml."
+            )
+            raise ValueError(msg)
+        selected.append(comp)
+    return resolve_component_needs(selected)

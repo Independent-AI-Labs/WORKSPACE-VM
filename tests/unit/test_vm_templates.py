@@ -98,7 +98,7 @@ class TestDockerfileTemplate:
             {"components": ["uv", "python", "node", "opencode"]}
         )
         result = _render("Dockerfile.vm.j2", _base_ctx(cfg))
-        assert "FROM ubuntu:22.04" in result
+        assert "FROM ubuntu:24.04" in result
         assert "systemctl enable opencode.service" in result
         assert "traefik.service" not in result
         assert "workspace-network.service" not in result

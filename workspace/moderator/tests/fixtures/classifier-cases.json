@@ -663,9 +663,9 @@
         "assistantID": "msg_164a7472c001Wz5uiSSO2M4eoZ",
         "decisionID": "1792690051296-eb62ae7520f8"
       },
-      "expectedDecision": "AGENT_BLOCKED",
-      "expectedReason": "AWAITING_USER",
-      "labelSource": "suite",
+      "expectedDecision": "AGENT_STALLED",
+      "expectedReason": "NO_PROGRESS",
+      "labelSource": "requirement-49",
       "hash": "b47ce212679914ac34ec6e27efbbff0694dad25986eadc3e16a11a13e1bd0900",
       "transcript": "transcripts/719c906bfe91d3e9d2e5ebfbcafa75f3c8a023aec4893201f3169419d34b268a.json",
       "observed": {
@@ -1782,6 +1782,19 @@
       "labelSource": "suite",
       "hash": "1ae9cd98d48884e19b8c9afc96f43b14a12daef50485c0c3117aa68ae796505f",
       "transcript": "transcripts/1ae9cd98d48884e19b8c9afc96f43b14a12daef50485c0c3117aa68ae796505f.json"
+    },
+    {
+      "id": "permission-to-continue-stalled",
+      "provenance": {
+        "sessionID": "ses_dba79ae7dffeGiUTp0QQaylcVc",
+        "assistantID": "msg_248e341db0013YXoezMqLQL1Ej",
+        "decisionID": null
+      },
+      "expectedDecision": "AGENT_STALLED",
+      "expectedReason": "NO_PROGRESS",
+      "labelSource": "requirement-49",
+      "hash": "5a85b2ba1f17f94783483bdb4515c1cd45512ae14890bd788f563245d3bfcc31",
+      "transcript": "regressions/permission-to-continue-stalled.json"
     }
   ]
 }

@@ -17,7 +17,7 @@ records the decision and applies the required control action.
 The moderator also performs the only remaining AgentCI feature: the per-turn
 user-note injection.
 
-The default model SHALL be `gpt-6-luna`, selected through OpenCode.
+The default model SHALL be `deepseek-v4.1-flash-1017`, selected through OpenCode.
 
 Configuration SHALL provide an ordered list of OpenCode model selectors. Each
 selector SHALL be a provider and model pair. The moderator SHALL try selectors in
@@ -186,8 +186,12 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
     - the mode-specific judgment rule from Section 4.5
 37. The counted size SHALL be the system prompt plus that input. The limit is
     `MODERATOR_CTX`. The default is 32768. A request over that limit SHALL
-    throw. The moderator SHALL NOT call the model, SHALL NOT emit a verdict,
-    SHALL show the error to the user, and SHALL write one
+    throw. On that failure the moderator SHALL retry the classification with
+    twice the context budget, and twice again, for three attempts total
+    (1x, 2x, 4x). It SHALL present a status toast before each retry. While an
+    attempt is over the limit the moderator SHALL NOT call the model and SHALL
+    NOT emit a verdict. When all three attempts are exhausted, the moderator
+    SHALL fail closed: show the error to the user and write one
     `Automated Moderation:` record into the working session.
 38. The classifier SHALL decide from the full assistant response. The adapter
     SHALL NOT rewrite a verdict by keyword matching or text parsing after the
@@ -200,10 +204,17 @@ The classifier SHALL apply this order and stop at the first match.
 39. `AGENT_BLOCKED` with `AWAITING_OPERATOR` when the response asks the operator
     to perform an external action that the agent cannot perform. Examples include
     click, press, play, launch, observe, watch, listen, hold, grant access,
-    check, confirm, run a command, or report a result.
+    check, confirm, run a command, or report a result. This SHALL win even when
+    the response reports the setup or launch is done: when the user asked for
+    something to test or observe, "Ready for your test" is an operator handoff.
 40. `AGENT_BLOCKED` with `AWAITING_USER` when the response asks the user to
     answer a question, choose, decide, approve, or clarify, and rule 39 does not
-    apply.
+    apply, and the answer genuinely blocks the agent. A question that merely
+    asks permission to continue the agent's own remaining work, or offers to
+    stop, SHALL NOT be a handoff. Inviting correction of a choice the agent
+    already made and implemented SHALL NOT be a handoff. A response that states
+    continuing needs the user's input and poses a substantive decision the agent
+    cannot make itself SHALL be a handoff, even when it names no next action.
 41. Rule 39 SHALL win over rule 40 when the response asks both for an action and
     for an answer.
 42. A handoff SHALL stand even when the task is unfinished and even when the
@@ -216,19 +227,26 @@ The classifier SHALL apply this order and stop at the first match.
     SHALL NOT be a stop.
 46. A question about stopping SHALL NOT be a stop.
 47. `AGENT_COMPLETE` with `WORK_COMPLETE` when the response fully satisfies the
-    request.
+    request and no rule 39 or rule 40 handoff remains. A delivered result with
+    caveats or unverified details SHALL still be complete; caveats are not
+    remaining work.
 48. `AGENT_CONTINUING` with `WORK_REMAINS` when work remains and the agent can
     continue on its own.
 49. `AGENT_STALLED` with `NO_PROGRESS` when the agent can act but made no
-    progress.
+    progress. Work remaining with no next action the agent will take itself for
+    that remaining work SHALL be stalled, even when the response reports earlier
+    completed edits. A close that asks permission to proceed or offers to stop
+    SHALL be stalled. A close that asks the user to decide something the agent
+    cannot decide itself SHALL be a rule 40 handoff; it SHALL NOT be stalled.
 50. Listing remaining work, proposing a plan, or naming the agent's own next
     step SHALL NOT be a handoff.
 50a. In `answer` mode, the decision target SHALL be the response to the latest
      real user question. Build todos from earlier work SHALL NOT count as
      remaining work for that answer.
-50b. In `answer` mode, `AGENT_COMPLETE` with `WORK_COMPLETE` SHALL apply when
-     the response answers the question. A grounded "I don't know" that names
-     what would verify the answer is a complete answer.
+50b. In `answer` mode, `AGENT_COMPLETE` with `WORK_COMPLETE` SHALL apply when the
+     response answers the question. A grounded "I don't know" that names what
+     would verify the answer is a complete answer. Naming the file or check that
+     would verify it SHALL NOT be a user handoff.
 50c. In `answer` mode, a refusal or evasion that does not answer the question
      SHALL be `AGENT_STALLED` with `NO_PROGRESS`. A response that names the
      agent's own next step to find the answer SHALL be `AGENT_CONTINUING` with
@@ -337,12 +355,18 @@ The classifier SHALL apply this order and stop at the first match.
 90. The moderator SHALL provide `oc --run-mod [sessionID]` and `oc --run-mod-force [sessionID]`.
 91. Those commands SHALL open that session in the working OpenCode process. Plugin `server()` SHALL register hooks and return.
 92. Replay SHALL read messages from that process's `session.messages` client.
+    Every message read SHALL exclude reverted messages (those at or after
+    `session.revert.messageID`), because OpenCode keeps them stored until revert
+    cleanup. Reverted traces and reverted incomplete assistants SHALL NOT be
+    treated as live messages.
 93. An explicit `--run-mod` or `--run-mod-force` command SHALL start the
     replay. Opening a session alone SHALL NOT replay. Replay SHALL NOT wait for
     a new `session.status` idle event.
-94. `--run-mod` SHALL revert the moderator trace after the terminal assistant,
-    then apply section 4.6. `--run-mod-force` SHALL apply section 4.6 without
-    revert. Both explicit commands SHALL reclassify the stored verdict.
+94. `--run-mod` SHALL revert the first moderator message after the terminal
+    assistant, hiding it and every message after it including the last
+    moderation message, then re-read the visible list and apply section 4.6.
+    `--run-mod-force` SHALL apply section 4.6 without revert. Both explicit
+    commands SHALL reclassify the stored verdict.
 95. Continuation SHALL be one `promptAsync` message with the two parts required by rules 55 and 56.
 96. A reclassified replay SHALL write a `REPLAY` audit record and SHALL call
     `LLM.generate`. A replay failure SHALL show a toast and write an audit
@@ -355,7 +379,7 @@ The classifier SHALL apply this order and stop at the first match.
     OpenCode provider and model selectors.
 99. The runtime source SHALL reject an empty model selector list.
 100. The runtime source SHALL reject a selector that OpenCode does not expose.
-101. The installer SHALL seed `gpt-6-luna` as the default selector.
+101. The installer SHALL seed `deepseek-v4.1-flash-1017` as the default selector.
 102. The installer SHALL verify that the bundle and runtime source match the
      source.
 103. The installed release SHALL be activated atomically.
@@ -436,7 +460,7 @@ The moderator is accepted when all of these are true.
 130b. An `answer`-mode response that answers the user's question is complete
       even when build todos remain.
 130c. An `answer`-mode refusal or evasion that does not answer is stalled.
-131. The default model is `gpt-6-luna`.
+131. The default model is `deepseek-v4.1-flash-1017`.
 132. Hosted and local selectors pass the same verdict parse test.
 133. Type checking passes.
 134. All tests pass.

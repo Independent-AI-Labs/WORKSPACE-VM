@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { appendDecision, auditRecord, persistState, restoreState, sessionDirectory } from "./audit.ts";
 import { requireData } from "./client-read.ts";
-import { classify } from "./classifier.ts";
+import { classify, MAX_CONTEXT_ATTEMPTS, type ContextRetryStatus } from "./classifier.ts";
 import type { GenerateFn } from "./generate.ts";
 import {
   assistantText,
@@ -10,6 +10,7 @@ import {
   inBranch,
   isAnswer,
   isCompaction,
+  isContextLimitError,
   isInjectedUser,
   isPlan,
   isTerminal,
@@ -38,6 +39,7 @@ import type {
 export interface ModeratorClient {
   session: {
     messages(input: { path: { id: string }; query?: Record<string, unknown> }): Promise<{ data?: MessageFact[]; error?: unknown }>;
+    get(input: { path: { id: string } }): Promise<{ data?: { revert?: { messageID?: string } }; error?: unknown }>;
     todo(input: { path: { id: string } }): Promise<{ data?: TodoFact[]; error?: unknown }>;
     prompt(input: { path: { id: string }; body: Record<string, unknown> }): Promise<{ data?: { info?: { id?: string } } }>;
     promptAsync(input: { path: { id: string }; body: Record<string, unknown> }): Promise<unknown>;
@@ -142,7 +144,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
             effectResults.push({ effect: effect.type, status: "error", error: message });
             if (effect.type !== "WRITE_DECISION" && effect.type !== "WRITE_TRACE") {
               session.lastError = message;
-              if (isContextLimit(message)) await writeTrace(sessionID, session, undefined, message);
+              if (isContextLimitError(message)) await writeTrace(sessionID, session, undefined, message);
             }
             if (effect.type !== "WRITE_DECISION") enqueue(sessionID, { type: "EFFECT_ERROR", error: message }, true);
             break;
@@ -216,7 +218,9 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
         userMessages: loaded.prompts,
         toolActivity: loaded.toolActivity,
         agentMode: loaded.turn.agentMode,
-      }, input.generate, abort.signal);
+      }, input.generate, abort.signal, (status) => {
+        toasts.push(sessionID, contextRetryToast(status));
+      });
       if (abort.signal.aborted || session.generation !== generation) return { type: "CANCELLED", reason: "superseded" };
       session.lastSelector = outcome.capture.selector;
       if (outcome.verdict === undefined) {
@@ -239,7 +243,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
   };
 
   const sendContinuation = async (sessionID: string, session: Session, verdict: Verdict, agentMode: AgentMode): Promise<void> => {
-    const existing = requireData(await input.client.session.messages({ path: { id: sessionID } }), "moderator session.messages");
+    const existing = await loadMessages(input.client, sessionID);
     const assistant = newestModeratedAssistant(existing);
     const assistantIndex = assistant === undefined ? -1 : existing.findIndex((message) => message.info.id === assistant.info.id);
     const alreadyContinued = assistantIndex >= 0 && existing.slice(assistantIndex + 1).some((message) => message.parts.some((part) => part.synthetic === true && part.metadata?.moderation === true));
@@ -263,7 +267,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
   const verifyPrompt = async (sessionID: string, agentMode: AgentMode): Promise<void> => {
     const expected = continuationLine(agentMode);
     for (let attempt = 0; attempt < CONTINUATION_VERIFY_ATTEMPTS; attempt += 1) {
-      const messages = requireData(await input.client.session.messages({ path: { id: sessionID } }), "moderator session.messages");
+      const messages = await loadMessages(input.client, sessionID);
       if (messages.some((message) => message.parts.some((part) => part.synthetic === true && part.metadata?.moderation === true && typeof part.text === "string" && part.text.startsWith(expected)))) return;
       await sleep(VERIFY_INTERVAL_MS);
     }
@@ -330,7 +334,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
       session.generation += 1;
       session.abort?.abort();
       session.abort = null;
-      const messages = requireData(await input.client.session.messages({ path: { id: sessionID } }), "moderator session.messages");
+      const messages = await loadMessages(input.client, sessionID);
       const assistant = newestModeratedAssistant(messages);
       if (assistant?.info.id === undefined) throw new Error("moderator replay found no completed assistant response");
       if (!isTerminal(assistant)) throw new Error(`moderator replay found no finished assistant: finish=${String(assistant.info.finish)}`);
@@ -342,14 +346,14 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
         }
       }
       const todos = requireData(await input.client.session.todo({ path: { id: sessionID } }), "moderator session.todo");
-      const loaded = buildContext(messages, todos, session, true);
+      const loaded = buildContext(await loadMessages(input.client, sessionID), todos, session, true);
       session.context = loaded;
       enqueue(sessionID, { type: "REPLAY", turn: loaded.turn });
     } catch (error) {
       replayStarted.delete(sessionID);
       get(sessionID).replayInFlight = false;
       const message = error instanceof Error ? error.message : String(error);
-      if (isContextLimit(message)) await writeTrace(sessionID, get(sessionID), undefined, message);
+      if (isContextLimitError(message)) await writeTrace(sessionID, get(sessionID), undefined, message);
       toasts.push(sessionID, toast("error", message));
       await failClosed(sessionID, error);
     }
@@ -440,10 +444,6 @@ function messageID(response: unknown): string | null {
   return typeof data?.info?.id === "string" ? data.info.id : null;
 }
 
-function isContextLimit(message: string): boolean {
-  return message.includes("MODERATOR_CTX") || message.includes("moderator context is");
-}
-
 async function failClosed(sessionID: string, error: unknown): Promise<void> {
   const message = error instanceof Error ? error.message : String(error);
   await appendDecision(sessionDirectory(sessionID), {
@@ -467,6 +467,15 @@ async function failClosed(sessionID: string, error: unknown): Promise<void> {
   });
 }
 
+function contextRetryToast(status: ContextRetryStatus): ToastBody {
+  return {
+    title: "Moderator: retrying",
+    message: `Context limit exceeded; retrying with ${status.limit} tokens (attempt ${status.attempt}/${MAX_CONTEXT_ATTEMPTS}).`,
+    variant: "warning",
+    duration: 4000,
+  };
+}
+
 function toast(kind: ToastKind, errorText: string | null): ToastBody {
   const table: Record<ToastKind, ToastBody> = {
     checking: { title: "Moderator", message: "Checking the completed response.", variant: "info", duration: 2000 },
@@ -482,7 +491,14 @@ function toast(kind: ToastKind, errorText: string | null): ToastBody {
 }
 
 async function loadMessages(client: ModeratorClient, sessionID: string): Promise<MessageFact[]> {
-  return requireData(await client.session.messages({ path: { id: sessionID } }), "moderator session.messages");
+  const [messageResult, sessionResult] = await Promise.all([
+    client.session.messages({ path: { id: sessionID } }),
+    client.session.get({ path: { id: sessionID } }),
+  ]);
+  const messages = requireData(messageResult, "moderator session.messages");
+  const cutoff = requireData(sessionResult, "moderator session.get").revert?.messageID;
+  if (cutoff === undefined) return messages;
+  return messages.filter((message) => (message.info.id ?? "") < cutoff);
 }
 
 function sleep(ms: number): Promise<void> {

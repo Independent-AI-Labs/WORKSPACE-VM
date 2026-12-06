@@ -45,7 +45,7 @@ def _podman_available() -> bool:
 def _base_image_cached() -> bool:
     try:
         subprocess.run(
-            ["podman", "image", "exists", "ubuntu:22.04"],
+            ["podman", "image", "exists", "ubuntu:24.04"],
             capture_output=True,
             text=True,
             timeout=10,
@@ -125,9 +125,9 @@ def podman_available() -> None:
 
 @pytest.fixture(scope="session")
 def vm_build_capable(podman_available) -> None:
-    """Skip full-build tests if ubuntu:22.04 image is not cached."""
+    """Skip full-build tests if ubuntu:24.04 image is not cached."""
     if not _base_image_cached():
-        pytest.skip("ubuntu:22.04 image not cached - skipping build tests")
+        pytest.skip("ubuntu:24.04 image not cached - skipping build tests")
 
 
 @pytest.fixture
@@ -170,7 +170,7 @@ def _fake_uuid() -> str:
 def test_vm(podman_available, vm_tracker: VMTracker) -> str:
     """Create a lightweight test VM using podman run (no build).
 
-    Bootstraps a container with ubuntu:22.04 sleep infinity,
+    Bootstraps a container with ubuntu:24.04 sleep infinity,
     fakes .vms/<uuid>/ directory with pid and vm.yaml,
     and registers it for automatic cleanup.
     """
@@ -209,7 +209,7 @@ def test_vm(podman_available, vm_tracker: VMTracker) -> str:
             "1",
             "--pids-limit",
             "64",
-            "ubuntu:22.04",
+            "ubuntu:24.04",
             "sleep",
             "infinity",
         ],

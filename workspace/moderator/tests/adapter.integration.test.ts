@@ -4,6 +4,8 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModeratorAdapter, type ModeratorClient } from "../src/adapter.ts";
+import { buildCaseState } from "../src/context.ts";
+import { CLASSIFIER_SYSTEM_PROMPT } from "../src/prompt.ts";
 import type { MessageFact } from "../src/types.ts";
 
 function history(response: string, agent = "build"): MessageFact[] {
@@ -26,6 +28,7 @@ function memory(response: string, decision: string, reason: string, agent = "bui
   const toasts: string[] = [];
   const continuationParts: string[] = [];
   let continuations = 0;
+  let revertMessageID: string | undefined;
   const messages = history(response, agent);
   const client = {
     session: {
@@ -41,8 +44,12 @@ function memory(response: string, decision: string, reason: string, agent = "bui
         return { data: { info: { id: "c1" } } };
       },
       async messages() { return { data: messages }; },
+      async get() { return { data: revertMessageID === undefined ? {} : { revert: { messageID: revertMessageID } } }; },
       async todo() { return { data: [] }; },
-      async revert() { return {}; },
+      async revert(input: { body: { messageID: string } }) {
+        revertMessageID = input.body.messageID;
+        return {};
+      },
     },
     tui: {
       async showToast(input: { body: Record<string, unknown> }) {
@@ -158,4 +165,75 @@ test("replay reverts the moderator trace before classifying", async () => {
   await new Promise((resolve) => { setTimeout(resolve, 150); });
   assert.equal(reverted, "note");
   assert.equal(value.continuations, 1);
+});
+
+async function until(predicate: () => boolean, timeoutMs = 15000): Promise<void> {
+  const start = Date.now();
+  while (!predicate()) {
+    if (Date.now() - start > timeoutMs) throw new Error("toast condition not met in time");
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+  }
+}
+
+test("context exhaustion shows retry toasts and fails closed", async () => {
+  const value = memory("done", "AGENT_COMPLETE", "WORK_COMPLETE");
+  process.env.MODERATOR_CTX = "1";
+  await run(value);
+  delete process.env.MODERATOR_CTX;
+  await until(() => value.toasts.filter((text) => text.includes("retrying with")).length === 2);
+  const retries = value.toasts.filter((text) => text.includes("retrying with"));
+  assert.equal(retries[0]?.includes("attempt 2/3"), true);
+  assert.equal(retries[1]?.includes("attempt 3/3"), true);
+  assert.equal(value.traces.length, 1);
+  assert.equal(value.traces[0]?.includes("moderator context is"), true);
+  assert.equal(value.continuations, 0);
+});
+
+test("context retry at doubled budget completes with a status toast", async () => {
+  const caseText = buildCaseState({ todos: [], previousResponse: "done", userMessages: ["finish the task"], toolActivity: [], agentMode: "build" }, 1_000_000);
+  const tokens = Math.ceil((CLASSIFIER_SYSTEM_PROMPT.length + 1 + caseText.length) / 4);
+  const value = memory("done", "AGENT_COMPLETE", "WORK_COMPLETE");
+  process.env.MODERATOR_CTX = String(tokens - 1);
+  await run(value);
+  delete process.env.MODERATOR_CTX;
+  await until(() => value.toasts.some((text) => text.includes("retrying with")));
+  const retries = value.toasts.filter((text) => text.includes("retrying with"));
+  assert.equal(retries.length, 1);
+  assert.equal(retries[0]?.includes("attempt 2/3"), true);
+  assert.equal(value.traces.length, 1);
+  assert.equal(value.traces[0]?.includes("Classifier Decision (m)"), true);
+  assert.equal(value.continuations, 0);
+  assert.equal(value.toasts.some((text) => text.includes("MODERATOR_CTX")), false);
+});
+
+test("replay ignores reverted messages and re-judges the visible assistant", async () => {
+  const value = memory("done", "AGENT_COMPLETE", "WORK_COMPLETE");
+  const store = value.client.session.messages as () => Promise<{ data: MessageFact[] }>;
+  const list = (await store()).data;
+  list.push({ info: { id: "note", role: "user", parentID: "a1" }, parts: [{ type: "text", text: "⚠️ Automated Moderation: old ruling", synthetic: true, metadata: { moderation: true } }] });
+  list.push({ info: { id: "zz", role: "assistant", parentID: "note" }, parts: [{ type: "text", text: "" }] });
+  value.client.session.get = async () => ({ data: { revert: { messageID: "note" } } });
+  const root = await mkdtemp(join(tmpdir(), "moderator-test-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  const adapter = createModeratorAdapter({ client: value.client, generate: value.generate }, [{ providerID: "p", modelID: "m" }]);
+  await adapter.replay("s2", false);
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  assert.equal(value.traces.length, 1);
+  assert.equal(value.traces[0]?.includes("Classifier Decision (m)"), true);
+  assert.equal(value.continuations, 0);
+});
+
+test("replay hides every moderation message after the judged assistant", async () => {
+  const value = memory("more work remains", "AGENT_CONTINUING", "WORK_REMAINS");
+  const store = value.client.session.messages as () => Promise<{ data: MessageFact[] }>;
+  const list = (await store()).data;
+  list.push({ info: { id: "note", role: "user", parentID: "a1" }, parts: [{ type: "text", text: "⚠️ Automated Moderation: old", synthetic: true, metadata: { moderation: true } }] });
+  list.push({ info: { id: "zz", role: "user", parentID: "note" }, parts: [{ type: "text", text: "Continue the unfinished work.", synthetic: true, metadata: { moderation: true } }] });
+  const root = await mkdtemp(join(tmpdir(), "moderator-test-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  const adapter = createModeratorAdapter({ client: value.client, generate: value.generate }, [{ providerID: "p", modelID: "m" }]);
+  await adapter.replay("s3", false);
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  assert.equal(value.continuations, 1);
+  assert.equal(value.traces.length, 1);
 });

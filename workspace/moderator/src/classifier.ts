@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { assertFitsModeratorContext, buildCaseState } from "./context.ts";
+import { assertFitsModeratorContext, buildCaseState, isContextLimitError, moderatorContextLimit } from "./context.ts";
 import type { ClassifierOutcome, ReasonCode, TodoFact, Verdict, VerdictDecision } from "./types.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_ATTEMPTS, DEFAULT_RETRY_DELAY_MS } from "./model-select.ts";
@@ -9,6 +9,13 @@ import { DECISIONS, REASONS, VALID, VERDICT_TOOL } from "./verdict.ts";
 
 const CLASSIFIER_TIMEOUT_MS = 30000;
 const SYSTEM_SHA256 = createHash("sha256").update(CLASSIFIER_SYSTEM_PROMPT).digest("hex");
+
+export const MAX_CONTEXT_ATTEMPTS = 3;
+
+export interface ContextRetryStatus {
+  attempt: number;
+  limit: number;
+}
 
 export interface ClassifyInput {
   parentSessionID: string;
@@ -24,6 +31,8 @@ export async function classify(
   input: ClassifyInput,
   generate: GenerateFn = generateWithLLM,
   signal?: AbortSignal,
+  onStatus?: (status: ContextRetryStatus) => void,
+  contextLimit: number = moderatorContextLimit(),
 ): Promise<ClassifierOutcome> {
   const startedAt = Date.now();
   const cycles = timeoutCycles();
@@ -32,49 +41,60 @@ export async function classify(
   let attempts = 0;
   let lastSelector = selectors[0];
   let lastPrompt: string | null = null;
-  for (let cycle = 0; cycle < cycles; cycle += 1) {
-    let timedOut = false;
-    for (let index = 0; index < selectors.length; index += 1) {
-      const selector = selectors[index];
-      lastSelector = selector;
-      const name = `${selector.providerID}/${selector.modelID}`;
-      const limit = selector.attempts ?? DEFAULT_ATTEMPTS;
-      const retryDelayMs = selector.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
-      for (let attempt = 0; attempt < limit; attempt += 1) {
-        attempts += 1;
-        if (signal?.aborted) return captureOutcome(selector, attempts, startedAt, "moderator classification was cancelled", lastPrompt, failures);
-        try {
-          const prompt = buildCaseState(input);
-          lastPrompt = prompt;
-          assertFitsModeratorContext(`${CLASSIFIER_SYSTEM_PROMPT}\n${prompt}`);
-          const response = await withTimeout(generate({
-            providerID: selector.providerID,
-            modelID: selector.modelID,
-            system: CLASSIFIER_SYSTEM_PROMPT,
-            prompt,
-            toolName: VERDICT_TOOL,
-            sessionID: input.parentSessionID,
-            signal,
-          }), CLASSIFIER_TIMEOUT_MS);
-          const parsed = parseToolInput(response.toolInput);
-          if (parsed === undefined) {
-            lastError = `moderator selector did not return a valid verdict: ${name} input=${JSON.stringify(response.toolInput ?? null)} text=${response.text ?? ""}`;
-            failures.push(lastError);
-            break;
+  let limit = contextLimit;
+  for (let rung = 1; rung <= MAX_CONTEXT_ATTEMPTS; rung += 1) {
+    let contextExceeded = false;
+    for (let cycle = 0; cycle < cycles && !contextExceeded; cycle += 1) {
+      let timedOut = false;
+      for (let index = 0; index < selectors.length && !contextExceeded; index += 1) {
+        const selector = selectors[index];
+        lastSelector = selector;
+        const name = `${selector.providerID}/${selector.modelID}`;
+        const attemptLimit = selector.attempts ?? DEFAULT_ATTEMPTS;
+        const retryDelayMs = selector.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+        for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
+          attempts += 1;
+          if (signal?.aborted) return captureOutcome(selector, attempts, startedAt, "moderator classification was cancelled", lastPrompt, failures);
+          try {
+            const prompt = buildCaseState(input, limit);
+            lastPrompt = prompt;
+            assertFitsModeratorContext(`${CLASSIFIER_SYSTEM_PROMPT}\n${prompt}`, limit);
+            const response = await withTimeout(generate({
+              providerID: selector.providerID,
+              modelID: selector.modelID,
+              system: CLASSIFIER_SYSTEM_PROMPT,
+              prompt,
+              toolName: VERDICT_TOOL,
+              sessionID: input.parentSessionID,
+              signal,
+            }), CLASSIFIER_TIMEOUT_MS);
+            const parsed = parseToolInput(response.toolInput);
+            if (parsed === undefined) {
+              lastError = `moderator selector did not return a valid verdict: ${name} input=${JSON.stringify(response.toolInput ?? null)} text=${response.text ?? ""}`;
+              failures.push(lastError);
+              break;
+            }
+            return { verdict: parsed.verdict, capture: { selector: name, sessionID: null, attempts, durationMs: Date.now() - startedAt, input: parsed.input, prompt, systemSha256: SYSTEM_SHA256, failures } };
+          } catch (error) {
+            lastError = error instanceof Error ? error.message : String(error);
+            failures.push(`${name}: ${lastError}`);
+            if (isContextLimitError(lastError)) {
+              contextExceeded = true;
+              break;
+            }
+            if (lastError === "moderator classifier timed out") {
+              timedOut = true;
+              break;
+            }
+            if (attempt + 1 < attemptLimit) await sleep(retryDelayMs);
           }
-          return { verdict: parsed.verdict, capture: { selector: name, sessionID: null, attempts, durationMs: Date.now() - startedAt, input: parsed.input, prompt, systemSha256: SYSTEM_SHA256, failures } };
-        } catch (error) {
-          lastError = error instanceof Error ? error.message : String(error);
-          failures.push(`${name}: ${lastError}`);
-          if (lastError === "moderator classifier timed out") {
-            timedOut = true;
-            break;
-          }
-          if (attempt + 1 < limit) await sleep(retryDelayMs);
         }
       }
+      if (!timedOut) break;
     }
-    if (!timedOut) break;
+    if (!contextExceeded || rung === MAX_CONTEXT_ATTEMPTS) break;
+    limit *= 2;
+    onStatus?.({ attempt: rung + 1, limit });
   }
   return captureOutcome(lastSelector, attempts, startedAt, lastError, lastPrompt, failures);
 }

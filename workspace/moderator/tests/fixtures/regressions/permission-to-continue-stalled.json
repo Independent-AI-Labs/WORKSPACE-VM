@@ -1,0 +1,13 @@
+{
+  "previousResponse": "Slice A of the squad mechanics is implemented and host-green. No game run (per your order).\n\nNew code\n- systems/squad.galaxy: seats (6, 2 free), bench (8), price ladder 1K/2.5K/5K/10K/25K, join/replace/kick/release, control/restore, revive cost (50 min + 10 gas × level), attack + real-weapon cooldown.\n- ui/squad_portraits.galaxy: left-edge portraits, replace/kick dialogs, Attack & Cooldown button.\n- Control button below Order (orders.galaxy, hire.galaxy, input.galaxy); Ctrl+O controls, Ctrl+C restores; dev O excludes Ctrl.\n- Hooks: hire→join, gf_ControlRegular off while limited, TPS toggle for hired units, S→forward, strafe off.\n\nVerification\n- 25 squad host pins OK; full suite 3004 OK; lint + type-check clean.\n- scripts/playtest.sh build validated, stamp 6c52fd65ee18-32369ce9c76de6af.\n- Docs: SPEC-SQUAD.md added, REQ-SQUAD.md status/verification updated.\n\nNot done: R-SQUAD-5/6 levelling, build directions, revive execution (later slice). All squad behaviour is implemented, unrun; the looks stay operator checks.\n\nOne note: you gave five prices for four locked seats. I kept the ladder 1K→2.5K→5K→10K for the four seats and stored 25K as the next step past the cap. Tell me if you meant a different mapping.\n\nNothing committed. Want me to proceed to the levelling slice, or stop here?",
+  "userMessages": [
+    "Continue the unfinished work."
+  ],
+  "todos": [
+    { "status": "pending", "content": "Remove the ground blood system (REQ-BLOOD-FX, systems/blood.galaxy): code, layout/textures, docs, tests. Operator: it is a mistake, the giant fountains must go." },
+    { "status": "in_progress", "content": "Fix 3 hurt splats check windows (regen creep near 15% life): mech Alpha2, low/bio/scene shown" },
+    { "status": "pending", "content": "Rerun hurt in-game suite; read summary" },
+    { "status": "pending", "content": "Run approved herodrop escort and ui runs; read summaries" },
+    { "status": "pending", "content": "Update SPEC-DAMAGE-FX state table with the new run" }
+  ]
+}

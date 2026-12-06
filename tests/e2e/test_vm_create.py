@@ -147,7 +147,7 @@ class TestVMCreate:
         vm_tracker.register(uuid_val)
         dockerfile = _VMS_DIR / uuid_val / "Dockerfile"
         assert dockerfile.exists()
-        assert "FROM ubuntu:22.04" in dockerfile.read_text()
+        assert "FROM ubuntu:24.04" in dockerfile.read_text()
 
     def test_certs_generated(
         self,

@@ -1,12 +1,16 @@
 {
   "models": [
     {
-      "providerID": "workspace-gw-opencode-go-api-key",
-      "modelID": "gpt-6-luna"
+      "providerID": "workspace-gw-alibaba-token-plan-passthrough",
+      "modelID": "deepseek-v4.1-flash-1017"
     },
     {
-      "providerID": "workspace-gw-minicpm5-2b",
-      "modelID": "MiniCPM5-2B-FP8-Q8_0.gguf"
+      "providerID": "workspace-gw-opencode-go-api-key",
+      "modelID": "deepseek-v4.1-flash"
+    },
+    {
+      "providerID": "workspace-gw-opencode-go-api-key",
+      "modelID": "gpt-5.6-luna"
     }
   ]
 }

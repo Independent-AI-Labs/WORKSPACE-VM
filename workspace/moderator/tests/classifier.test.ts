@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classify, parseToolInput } from "../src/classifier.ts";
+import { classify, parseToolInput, type ContextRetryStatus } from "../src/classifier.ts";
+import { buildCaseState, isContextLimitError } from "../src/context.ts";
+import { CLASSIFIER_SYSTEM_PROMPT } from "../src/prompt.ts";
 import type { GenerateFn } from "../src/generate.ts";
 
 const input = {
@@ -139,4 +141,81 @@ test("absent attempts uses three calls", async () => {
   const result = await classify([{ providerID: "p", modelID: "one", retryDelayMs: 0 }], input, generate);
   assert.equal(calls, 3);
   assert.equal(result.capture.attempts, 3);
+});
+
+function caseTokens(): number {
+  const text = buildCaseState(input, 1_000_000);
+  return Math.ceil((CLASSIFIER_SYSTEM_PROMPT.length + 1 + text.length) / 4);
+}
+
+test("context limit retries at doubled budget and succeeds", async () => {
+  const base = caseTokens() - 1;
+  const statuses: ContextRetryStatus[] = [];
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    return { toolInput: { decision: "AGENT_CONTINUING", reason: "WORK_REMAINS" } };
+  };
+  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate, undefined, (status) => statuses.push(status), base);
+  assert.equal(result.verdict?.decision, "AGENT_CONTINUING");
+  assert.equal(calls, 1);
+  assert.equal(result.capture.attempts, 2);
+  assert.deepEqual(statuses, [{ attempt: 2, limit: base * 2 }]);
+  assert.equal(result.capture.failures?.length, 1);
+});
+
+test("context escalation reaches the third attempt", async () => {
+  const base = Math.floor(caseTokens() / 2) - 1;
+  const statuses: ContextRetryStatus[] = [];
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    return { toolInput: { decision: "AGENT_CONTINUING", reason: "WORK_REMAINS" } };
+  };
+  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate, undefined, (status) => statuses.push(status), base);
+  assert.equal(result.verdict?.decision, "AGENT_CONTINUING");
+  assert.equal(calls, 1);
+  assert.equal(result.capture.attempts, 3);
+  assert.deepEqual(statuses, [{ attempt: 2, limit: base * 2 }, { attempt: 3, limit: base * 4 }]);
+});
+
+test("context limit exhausts three attempts and fails closed", async () => {
+  const statuses: ContextRetryStatus[] = [];
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    return { toolInput: { decision: "AGENT_COMPLETE", reason: "WORK_COMPLETE" } };
+  };
+  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate, undefined, (status) => statuses.push(status), 1);
+  assert.equal(result.verdict, undefined);
+  assert.equal(calls, 0);
+  assert.equal(result.capture.attempts, 3);
+  assert.deepEqual(statuses, [{ attempt: 2, limit: 2 }, { attempt: 3, limit: 4 }]);
+  assert.equal(isContextLimitError(result.error ?? ""), true);
+  assert.equal(result.capture.failures?.length, 3);
+});
+
+test("context limit fails fast without trying the next selector", async () => {
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    return { toolInput: { decision: "AGENT_COMPLETE", reason: "WORK_COMPLETE" } };
+  };
+  const result = await classify([
+    { providerID: "p", modelID: "one" },
+    { providerID: "p", modelID: "two" },
+  ], input, generate, undefined, undefined, 1);
+  assert.equal(calls, 0);
+  assert.equal(result.capture.selector, "p/one");
+  assert.equal(result.capture.attempts, 3);
+});
+
+test("transport failure does not escalate the context budget", async () => {
+  const statuses: ContextRetryStatus[] = [];
+  const generate: GenerateFn = async () => {
+    throw new Error("RequestExecutor.execute: HTTP transport failed");
+  };
+  const result = await classify([{ providerID: "p", modelID: "one", attempts: 2, retryDelayMs: 0 }], input, generate, undefined, (status) => statuses.push(status), 1_000_000);
+  assert.equal(result.verdict, undefined);
+  assert.deepEqual(statuses, []);
 });

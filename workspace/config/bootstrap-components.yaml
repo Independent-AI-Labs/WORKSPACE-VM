@@ -139,6 +139,9 @@ components:
     type: script
     group: 'AI Coding Assistants'
     script: 'bootstrap_opencode.sh'
+    # bootstrap_opencode.sh installs via the workspace boot npm, which the
+    # `node` component provides. Explicit dependency, never an alternate node.
+    needs: [node]
     detect_path: '.boot-linux/bin/opencode'
     version_cmd: ['.boot-linux/bin/opencode', '--version']
     version_pattern: '(\d+\.\d+\.\d+)'

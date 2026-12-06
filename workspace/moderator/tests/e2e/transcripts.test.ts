@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { createModeratorAdapter, type ModeratorClient } from "../../src/adapter.ts";
 import { sessionDirectory } from "../../src/audit.ts";
 import { generateWithLLM } from "../../src/generate.ts";
+import { readModels } from "../../src/model-select.ts";
 import type { MessageFact } from "../../src/types.ts";
 import { loadClassifierCases, scoreClassifierCase } from "../support/classifier-cases.ts";
 
@@ -40,6 +41,7 @@ async function runCase(sessionID: string, messages: MessageFact[], todos: Array<
         return { data: { info: { id: "c1" } } };
       },
       async messages() { return { data: messages }; },
+      async get() { return { data: {} }; },
       async todo() { return { data: todos }; },
       async revert() { return {}; },
     },
@@ -64,7 +66,7 @@ async function runCase(sessionID: string, messages: MessageFact[], todos: Array<
 }
 
 const cases = await loadClassifierCases();
-const selectors = [{ providerID: "workspace-gw-opencode-go-api-key", modelID: "gpt-6-luna" }];
+const selectors = await readModels();
 let labeled = 0;
 let labeledMatched = 0;
 for (const item of cases) {
