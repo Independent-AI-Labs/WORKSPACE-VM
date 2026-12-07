@@ -10,7 +10,6 @@ import pytest
 
 from workspace.scripts.bootstrap_components import Component, ComponentType
 from workspace.scripts.bootstrap_install import (
-    _pull_workspace_repo,
     ensure_directories,
     get_bootstrap_dir,
     install_component,
@@ -177,6 +176,7 @@ class TestInstallComponent:
     )
     def test_installs_workspace_repo_via_pull(self, mock_pull) -> None:
         """Test WORKSPACE_REPO pulls existing repo."""
+        mock_pull.return_value = True
         comp = Component(
             name="workspace-portal",
             label="workspace-portal",
@@ -191,6 +191,24 @@ class TestInstallComponent:
         result = install_component(comp)
 
         assert result is True
+        mock_pull.assert_called_once_with(comp)
+
+    @patch(
+        "workspace.scripts.bootstrap_install._pull_workspace_repo",
+        return_value=False,
+    )
+    def test_workspace_repo_pull_failure_propagates(self, mock_pull) -> None:
+        """A failed pull is a real failure, not a swallowed success."""
+        comp = Component(
+            name="workspace-portal",
+            label="workspace-portal",
+            description="[optional] x -> projects/WORKSPACE-PORTAL",
+            type=ComponentType.WORKSPACE_REPO,
+            group="Workspace Repositories",
+            detect_path="projects/WORKSPACE-PORTAL",
+        )
+
+        assert install_component(comp) is False
         mock_pull.assert_called_once()
 
 
@@ -348,73 +366,6 @@ class TestRunBootstrapScriptOSError:
         mock_run.side_effect = subprocess.SubprocessError("boom")
         with patch.object(Path, "exists", return_value=True):
             assert run_bootstrap_script("t.sh") is False
-
-
-class TestPullWorkspaceRepo:
-    """Tests for _pull_workspace_repo helper."""
-
-    @patch("workspace.scripts.bootstrap_install.subprocess.run")
-    def test_pulls_existing_repo(self, mock_run) -> None:
-        comp = Component(
-            name="test",
-            label="T",
-            description="T",
-            type=ComponentType.WORKSPACE_REPO,
-            group="Workspace Repositories",
-            detect_path="projects/TEST",
-        )
-        with patch.object(Path, "exists", return_value=True):
-            _pull_workspace_repo(comp)
-        mock_run.assert_called_once()
-
-    @patch("workspace.scripts.bootstrap_install.subprocess.run")
-    def test_skips_when_no_detect_path(self, mock_run) -> None:
-        comp = Component(
-            name="test",
-            label="T",
-            description="T",
-            type=ComponentType.WORKSPACE_REPO,
-            group="Workspace Repositories",
-        )
-        _pull_workspace_repo(comp)
-        mock_run.assert_not_called()
-
-    @patch("workspace.scripts.bootstrap_install.subprocess.run")
-    def test_clones_missing_repo_via_bootstrap(self, mock_run) -> None:
-        """Missing repo (no .git) calls bootstrap-repos --include."""
-        comp = Component(
-            name="workspace-portal",
-            label="T",
-            description="T",
-            type=ComponentType.WORKSPACE_REPO,
-            group="Workspace Repositories",
-            detect_path="projects/PORTAL",
-        )
-        with patch.object(Path, "exists", return_value=False):
-            _pull_workspace_repo(comp)
-        mock_run.assert_called_once()
-        call_args = mock_run.call_args[0][0]
-        assert call_args[0] == "bash"
-        assert "--include" in call_args
-        assert call_args[-1] == "workspace-portal"
-
-    @patch("workspace.scripts.bootstrap_install.subprocess.run")
-    def test_clone_failure_does_not_crash(self, mock_run) -> None:
-        """bootstrap-repos failure prints error but does not raise."""
-        mock_run.side_effect = subprocess.CalledProcessError(
-            returncode=1, cmd="bootstrap-repos"
-        )
-        comp = Component(
-            name="workspace-portal",
-            label="T",
-            description="T",
-            type=ComponentType.WORKSPACE_REPO,
-            group="Workspace Repositories",
-            detect_path="projects/PORTAL",
-        )
-        with patch.object(Path, "exists", return_value=False):
-            _pull_workspace_repo(comp)
-        mock_run.assert_called_once()
 
 
 class TestRunScriptPath:

@@ -8,7 +8,15 @@ SCRIPT_DIR="$(cd "$(dirname "$SCRIPT_SOURCE")" && pwd)"
 WORKSPACE_ROOT="$(cd "${SCRIPT_DIR}/../../.." && pwd)"
 BOOT_DIR="${BOOT_LINUX_DIR:-${WORKSPACE_ROOT}/.boot-linux}"
 BOOT_BIN="${BOOT_DIR}/bin"
-NPM="${BOOT_BIN}/npm"
+# Node/npm come from the sealed WORKSPACE-CI boot dir (the `node` component
+# provisions them there). One explicit, configurable source, no alternate.
+CI_DIR="${CI_DIR:-/opt/workspace-ci}"
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    NODE_BIN="${CI_DIR}/.boot-macos/node-env/bin"
+else
+    NODE_BIN="${CI_DIR}/.boot-linux/node-env/bin"
+fi
+NPM="${NODE_BIN}/npm"
 
 if [[ "$(id -u)" == "0" ]]; then
     echo "ERROR: local OpenCode installation must run as the checkout owner, not root" >&2
@@ -24,11 +32,11 @@ if [[ ! -w "$BOOT_DIR" || ! -w "$BOOT_BIN" ]]; then
 fi
 
 if [[ ! -x "$NPM" ]]; then
-    echo "ERROR: npm not found at ${NPM}" >&2
+    echo "ERROR: npm not found at ${NPM}. Run 'make core' first." >&2
     exit 1
 fi
 
-PATH="${BOOT_BIN}:${PATH}" "$NPM" install --prefix "$BOOT_DIR" opencode-ai@latest
+PATH="${NODE_BIN}:${BOOT_BIN}:${PATH}" "$NPM" install --prefix "$BOOT_DIR" opencode-ai@latest
 ln -sfn ../node_modules/.bin/opencode "${BOOT_BIN}/opencode"
 
 if [[ ! -x "${BOOT_BIN}/opencode" ]]; then
@@ -36,4 +44,4 @@ if [[ ! -x "${BOOT_BIN}/opencode" ]]; then
     exit 1
 fi
 
-echo "opencode $(PATH="${BOOT_BIN}:${PATH}" "${BOOT_BIN}/opencode" --version)"
+echo "opencode $(PATH="${NODE_BIN}:${BOOT_BIN}:${PATH}" "${BOOT_BIN}/opencode" --version)"

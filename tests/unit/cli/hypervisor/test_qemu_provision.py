@@ -147,7 +147,8 @@ def test_build_install_script_full_ci_runs_install_ci() -> None:
     assert 'PLAYWRIGHT_BROWSERS_PATH="/opt/workspace/.boot-linux/' in script
     assert (
         "make install-ci INSTALL_DEFAULTS=/opt/workspace/vm-install-defaults.yaml "
-        "AUX_DEFAULTS=/opt/workspace/vm-install-aux-defaults.yaml"
+        "AUX_DEFAULTS=/opt/workspace/vm-install-aux-defaults.yaml "
+        "WORKSPACE_REPOS_STAGED=1"
     ) in script
 
 

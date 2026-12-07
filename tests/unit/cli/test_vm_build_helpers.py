@@ -96,7 +96,9 @@ class TestBuildContext:
         assert "WORKSPACE-BROWSER" not in stage
         assert ctx["install_ci_command"] == (
             "make install-ci INSTALL_DEFAULTS=/tmp/install-defaults.yaml "
-            "AUX_DEFAULTS=/tmp/install-aux-defaults.yaml"
+            "AUX_DEFAULTS=/tmp/install-aux-defaults.yaml WORKSPACE_REPOS_STAGED=1 "
+            "CI_WORKSPACE_ROOT=/opt/workspace "
+            "PLAYWRIGHT_BROWSERS_PATH=/opt/workspace/.boot-linux/playwright-browsers"
         )
         # COPY sources are relative to the build context (the VM dir).
         assert ctx["vm_install_aux_defaults"] == "aux.yaml"

@@ -27,6 +27,8 @@ def test_catalog_sections(tmp_path: Path) -> None:
     tools = {t["name"]: t for t in cat["tools"]}
     assert "uv" in tools
     assert tools["browser"]["group"] == "Browser & Device Automation"
+    assert tools["opencode"]["needs"] == ["node"]
+    assert tools["uv"]["needs"] == []
     assert "Workspace Repositories" not in cat["groups"]
     assert not any(t["name"].startswith("workspace-") for t in cat["tools"])
 

@@ -10,6 +10,7 @@ from jinja2 import Environment, FileSystemLoader
 
 from workspace.cli.vm_provision_spec import (
     build_provision_spec,
+    guest_boot_node_commands,
     install_ci_command,
     staging_commands,
 )
@@ -74,7 +75,12 @@ def _base_ctx(cfg: VMConfig, **extra: VmTemplateValue) -> Mapping[str, VmTemplat
             sudo=False,
         ),
         "install_ci_command": install_ci_command(
-            "/tmp/install-defaults.yaml", "/tmp/install-aux-defaults.yaml"
+            "/tmp/install-defaults.yaml",
+            "/tmp/install-aux-defaults.yaml",
+            VM_INSTALL_ROOT,
+        ),
+        "guest_boot_node_commands": " && ".join(
+            guest_boot_node_commands(VM_INSTALL_ROOT)
         ),
         "vm_opencode_json": ".vms/test-uuid/vm-opencode.json",
         "vm_opencode_service": ".vms/test-uuid/vm-opencode.service",
@@ -138,7 +144,7 @@ class TestDockerfileTemplate:
         to_user = result.index(f"USER {VM_CONTAINER_USER}")
         install = result.index(
             "make install-ci INSTALL_DEFAULTS=/tmp/install-defaults.yaml "
-            "AUX_DEFAULTS=/tmp/install-aux-defaults.yaml"
+            "AUX_DEFAULTS=/tmp/install-aux-defaults.yaml WORKSPACE_REPOS_STAGED=1"
         )
         to_root = result.index("USER root")
         enable = result.index("systemctl enable opencode.service")
@@ -152,6 +158,8 @@ class TestDockerfileTemplate:
         assert "OPENCODE_SERVER_PASSWORD" not in result
         assert "test-pw" not in result
         assert f"useradd -m -u 1000 -s /bin/bash {VM_CONTAINER_USER}" in result
+        # ubuntu:24.04's default UID-1000 user must be removed first.
+        assert "userdel -r ubuntu" in result
 
     def test_no_ssh_key_ever_copied_into_a_layer(self) -> None:
         for mode, files in (("inherit", []), ("custom", ["~/.ssh/id_ed25519"])):

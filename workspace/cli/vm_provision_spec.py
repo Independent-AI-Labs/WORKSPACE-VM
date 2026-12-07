@@ -173,11 +173,48 @@ def staging_commands(
     ]
 
 
-def install_ci_command(install_defaults: str, aux_defaults: str) -> str:
+def install_ci_command(
+    install_defaults: str, aux_defaults: str, workspace_root: str
+) -> str:
+    # Repos are staged from the host; the guest has no git credentials, so
+    # install-ci must not pull (explicit staged mode, never an alternate path).
+    # CI_WORKSPACE_ROOT is explicit: the deployed CI (/opt/workspace-ci) sits
+    # outside the guest workspace, so ci.sh's walk-up cannot infer the root.
+    # Passed as a make variable so it exports to every nested repo's recipes.
+    # PLAYWRIGHT_BROWSERS_PATH points at the writable checkout boot dir the
+    # browser component already populated; the sealed CI boot is root-owned
+    # and the non-root install cannot write Chromium there.
+    browsers = f"{workspace_root}/.boot-linux/playwright-browsers"
     return (
         f"make install-ci INSTALL_DEFAULTS={shlex.quote(install_defaults)} "
-        f"AUX_DEFAULTS={shlex.quote(aux_defaults)}"
+        f"AUX_DEFAULTS={shlex.quote(aux_defaults)} WORKSPACE_REPOS_STAGED=1 "
+        f"CI_WORKSPACE_ROOT={shlex.quote(workspace_root)} "
+        f"PLAYWRIGHT_BROWSERS_PATH={shlex.quote(browsers)}"
     )
+
+
+# The sealed CI toolchain is deployed here in every guest (both backends).
+DEPLOYED_CI_ROOT = "/opt/workspace-ci"
+
+
+def guest_boot_node_commands(workspace_root: str) -> list[str]:
+    # The `node` component provisions Node into the sealed CI boot dir, but
+    # repos resolve the checkout boot layout (node-env/bin, bin/node). Link the
+    # single CI Node source into the workspace boot - explicit configuration,
+    # one Node, never a system or alternate Node.
+    ws_boot = f"{workspace_root}/.boot-linux"
+    ci_boot = f"{DEPLOYED_CI_ROOT}/.boot-linux"
+    cmds = [
+        f"mkdir -p {shlex.quote(ws_boot + '/bin')}",
+        f"ln -sfn {shlex.quote(ci_boot + '/node-env')} "
+        f"{shlex.quote(ws_boot + '/node-env')}",
+    ]
+    cmds.extend(
+        f"ln -sfn {shlex.quote(ci_boot + '/bin/' + name)} "
+        f"{shlex.quote(ws_boot + '/bin/' + name)}"
+        for name in ("uv", "node", "npm")
+    )
+    return cmds
 
 
 class InstallFiles(BaseModel):

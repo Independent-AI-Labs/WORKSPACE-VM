@@ -222,6 +222,13 @@ llama-setup-embedding-ci: init-check sync-package ## Non-interactive embedding s
 
 INSTALL_DEFAULTS ?= workspace/config/install-defaults.yaml
 
+# VM builds pass WORKSPACE_REPOS_STAGED=1 so repo pulls are skipped everywhere
+# (installer + bootstrap-repos). Export it to all recipe environments.
+export WORKSPACE_REPOS_STAGED
+# VM builds pass CI_WORKSPACE_ROOT explicitly (deployed CI lives outside the
+# guest workspace). Export it so nested repos' ci.sh resolves the right root.
+export CI_WORKSPACE_ROOT
+
 .PHONY: install-ci
 install-ci: require-non-root init-check sync-package ## Non-interactive component install (INSTALL_DEFAULTS=<file>, default install-defaults.yaml)
 	test -f "$(INSTALL_DEFAULTS)" || { echo "ERROR: INSTALL_DEFAULTS file not found: $(INSTALL_DEFAULTS)" >&2; exit 1; }

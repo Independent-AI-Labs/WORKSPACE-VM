@@ -155,6 +155,10 @@ def _build_install_script(profile: str, extra_apt: list[str]) -> str:
         playwright = f"{_GUEST_ROOT}/.boot-linux/playwright-browsers"
         lines.append(f'export PLAYWRIGHT_BROWSERS_PATH="{playwright}"')
         lines.append(f"mkdir -p {_GUEST_ROOT}/.boot-linux/bin")
+        lines.append(
+            f"ln -sfn {_CI_ROOT}/.boot-linux/node-env "
+            f"{_GUEST_ROOT}/.boot-linux/node-env"
+        )
         lines.extend(
             [
                 f"ln -sfn {_CI_ROOT}/.boot-linux/bin/{name} "
@@ -180,7 +184,11 @@ def _build_install_script(profile: str, extra_apt: list[str]) -> str:
             "cargo build --manifest-path projects/WORKSPACE-GUARD/Cargo.toml"
         )
     if profile != "guard":
-        lines.append(install_ci_command(_GUEST_INSTALL_DEFAULTS, _GUEST_AUX_DEFAULTS))
+        lines.append(
+            install_ci_command(
+                _GUEST_INSTALL_DEFAULTS, _GUEST_AUX_DEFAULTS, _GUEST_ROOT
+            )
+        )
     return "\n".join(lines) + "\n"
 
 

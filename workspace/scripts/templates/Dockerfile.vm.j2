@@ -3,7 +3,9 @@ FROM ubuntu:24.04 AS base
 RUN apt-get update && apt-get install -y --no-install-recommends \
         systemd iptables git curl rsync gnupg sudo ca-certificates make unzip openssh-client acl
 # Same uid as the host user: --userns=keep-id and the secret mounts rely on it.
-RUN useradd -m -u {{ container_uid }} -s /bin/bash {{ container_user }} && usermod -aG sudo {{ container_user }}
+# ubuntu:24.04 ships a default `ubuntu` user at UID 1000; remove it so the
+# workspace user can take the host UID.
+RUN userdel -r ubuntu && useradd -m -u {{ container_uid }} -s /bin/bash {{ container_user }} && usermod -aG sudo {{ container_user }}
 # Workspace checkout paths + required repos (with .git) from the host checkout
 # (read-only build volume at /mnt/workspace-src). Paths and excludes come
 # from workspace/cli/vm_provision_spec.py, shared with the QEMU backend.
@@ -35,6 +37,7 @@ USER {{ container_user }}
 # written to a layer. ~/.ssh is created here; runtime keys mount into it.
 RUN {% if build_ssh_agent %}--mount=type=ssh,uid={{ container_uid }} {% endif %}{% for id in build_ssh_key_ids %}--mount=type=secret,id={{ id }},uid={{ container_uid }},mode=0400 {% endfor %}\
     mkdir -p ~/.ssh && chmod 700 ~/.ssh && \
+    {{ guest_boot_node_commands }} && \
     ssh-keyscan github.com >> ~/.ssh/known_hosts && \
     GIT_SSH_COMMAND="ssh{% for id in build_ssh_key_ids %} -i /run/secrets/{{ id }}{% endfor %}" \
     {{ install_ci_command }}

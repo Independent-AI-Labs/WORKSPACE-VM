@@ -19,6 +19,7 @@ from workspace.cli.vm_provision_spec import (
     ProvisionSpec,
     StagedRepo,
     build_provision_spec,
+    guest_boot_node_commands,
     implied_repo_ids,
     install_ci_command,
     missing_host_repos,
@@ -145,9 +146,25 @@ class TestStagingCommands:
 
 
 def test_install_ci_command_passes_both_defaults() -> None:
-    assert install_ci_command("/a.yaml", "/b.yaml") == (
-        "make install-ci INSTALL_DEFAULTS=/a.yaml AUX_DEFAULTS=/b.yaml"
+    assert install_ci_command("/a.yaml", "/b.yaml", "/opt/workspace") == (
+        "make install-ci INSTALL_DEFAULTS=/a.yaml AUX_DEFAULTS=/b.yaml "
+        "WORKSPACE_REPOS_STAGED=1 CI_WORKSPACE_ROOT=/opt/workspace "
+        "PLAYWRIGHT_BROWSERS_PATH=/opt/workspace/.boot-linux/playwright-browsers"
     )
+
+
+def test_guest_boot_node_commands_link_ci_node() -> None:
+    cmds = guest_boot_node_commands("/opt/workspace")
+    assert cmds[0] == "mkdir -p /opt/workspace/.boot-linux/bin"
+    assert (
+        "ln -sfn /opt/workspace-ci/.boot-linux/node-env "
+        "/opt/workspace/.boot-linux/node-env" in cmds
+    )
+    for name in ("uv", "node", "npm"):
+        assert (
+            f"ln -sfn /opt/workspace-ci/.boot-linux/bin/{name} "
+            f"/opt/workspace/.boot-linux/bin/{name}" in cmds
+        )
 
 
 def test_write_install_files(tmp_path: Path) -> None:

@@ -129,6 +129,12 @@ while [[ $# -gt 0 ]]; do
     esac
 done
 
+# Staged repos (VM builds) are copied from the host checkout and the guest has
+# no git credentials: never pull them. Explicit declared mode, no alternate.
+if [[ "${WORKSPACE_REPOS_STAGED:-}" == "1" ]]; then
+    PULL=0
+fi
+
 # --- read workspaceClones via the boot interpreter ---
 # Output one line per entry: id|remote|path|mandatory|minTag
 ENTRIES=$("$PYTHON" - "$CLONES_YAML" <<'PY'

@@ -24,6 +24,7 @@ from workspace.cli.vm_core import (
 from workspace.cli.vm_provision_spec import (
     InstallFiles,
     build_provision_spec,
+    guest_boot_node_commands,
     install_ci_command,
     require_host_repos,
     staging_commands,
@@ -321,7 +322,10 @@ def _build_context(
             spec, _BUILD_SRC_MOUNT, VM_INSTALL_ROOT, sudo=False
         ),
         "install_ci_command": install_ci_command(
-            _GUEST_INSTALL_DEFAULTS, _GUEST_AUX_DEFAULTS
+            _GUEST_INSTALL_DEFAULTS, _GUEST_AUX_DEFAULTS, VM_INSTALL_ROOT
+        ),
+        "guest_boot_node_commands": " && ".join(
+            guest_boot_node_commands(VM_INSTALL_ROOT)
         ),
         "guest_install_defaults": _GUEST_INSTALL_DEFAULTS,
         "guest_aux_defaults": _GUEST_AUX_DEFAULTS,
@@ -398,7 +402,11 @@ def _render_and_build(
         raise _CIRootMissingError(_DEPLOYED_CI_ROOT)
     (vm_dir / "Dockerfile").write_text(_render_template("Dockerfile.vm.j2", context))
     _generate_dockerignore(vm_dir)
-    build_args = ["build", "--format", "docker"]
+    # The staging RUN reads mutable host volumes (/mnt/workspace-src,
+    # /mnt/workspace-ci); buildah caches RUN layers by command string, not
+    # volume content, so a cached layer would serve stale checkout code.
+    # Always build fresh.
+    build_args = ["build", "--format", "docker", "--no-cache"]
     if context["build_ssh_agent"]:
         build_args.extend(["--ssh", "default"])
     build_args.extend(build_secret_args(ssh_files))

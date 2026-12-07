@@ -23,6 +23,8 @@ from workspace.types.results import InstallationResult
 
 _PROJECT_ROOT = Path(os.environ.get("WORKSPACE_ROOT", str(_config_root)))
 _BOOT_NAME = ".boot-macos" if sys.platform == "darwin" else ".boot-linux"
+# Set by VM builds: repos are staged from the host, so pulls are skipped.
+REPOS_STAGED_ENV = "WORKSPACE_REPOS_STAGED"
 
 
 class CategorizedComponents(NamedTuple):
@@ -132,8 +134,7 @@ def install_component(component: Component) -> bool:
         case ComponentType.UV:
             return True
         case ComponentType.WORKSPACE_REPO:
-            _pull_workspace_repo(component)
-            return True
+            return _pull_workspace_repo(component)
 
 
 def _run_script_path(script_rel: str) -> bool:
@@ -162,10 +163,20 @@ def _run_script_path(script_rel: str) -> bool:
     return True
 
 
-def _pull_workspace_repo(component: Component) -> None:
+def _pull_workspace_repo(component: Component) -> bool:
+    """Bring a workspace repo up to date. Returns success.
+
+    VM builds stage repos from the host checkout and set
+    ``WORKSPACE_REPOS_STAGED=1``: pulls are explicitly skipped (the guest has
+    no git credentials and must match the host). On the host a failed pull or
+    clone is a real failure, never a swallowed warning.
+    """
     repo_path = _PROJECT_ROOT / component.detect_path if component.detect_path else None
     if repo_path is None:
-        return
+        return True
+    if os.environ.get(REPOS_STAGED_ENV) == "1":
+        print(f"  {component.name}: staged from host; not pulled")
+        return True
     if (repo_path / ".git").exists():
         try:
             subprocess.run(
@@ -176,10 +187,11 @@ def _pull_workspace_repo(component: Component) -> None:
             )
         except subprocess.CalledProcessError as exc:
             print(
-                f"ERROR: git pull -ff-only failed for {component.name}: {exc}",
+                f"ERROR: git pull --ff-only failed for {component.name}: {exc}",
                 file=sys.stderr,
             )
-        return
+            return False
+        return True
     try:
         subprocess.run(
             [
@@ -199,6 +211,8 @@ def _pull_workspace_repo(component: Component) -> None:
             f"ERROR: bootstrap-repos failed for {component.name}: {exc}",
             file=sys.stderr,
         )
+        return False
+    return True
 
 
 def _categorize_components(components: list[Component]) -> CategorizedComponents:
