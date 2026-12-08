@@ -1184,3 +1184,35 @@ implementations active.
 - Audit records live in `decisions.jsonl`.
 - Replay is `oc --run-mod` or `oc --run-mod-force` in the working OpenCode process.
 - Replay classifies with `LLM.generate`.
+
+## 19. Path Access Moderation
+
+The moderator intercepts `permission.asked` events with
+`permission: "external_directory"`. These are path / directory access requests
+that would otherwise prompt the user / OpenCode UI. The declared `permission.ask`
+plugin hook is not triggered by this OpenCode build, so interception is on the
+event stream and approval uses the SDK reply call
+`postSessionIdPermissionsPermissionId` with `body.response: "once"`.
+
+Classification uses a dedicated `moderator_path` tool returning
+`{decision: SAFE | UNDETERMINED, reason}` and the same ordered selector list as
+the completion classifier. The prompt carries safe examples (`/opt/`, `/tmp/`,
+specific home paths, one individual project directory) and undetermined examples
+(a projects root such as `/WORKSPACE-FM/projects` or any relative path / glob
+resolving there, a whole workspace root, the home root, anything unclear).
+
+A deterministic veto runs before approval: patterns covering a projects root, the
+workspace root, or the home root are never auto-safe even when the model says
+`SAFE`.
+
+Outcomes:
+
+- `SAFE` and not broad: reply `once`, write a transcript trace
+  (`path access classified safe; approved`), show a success toast, append audit.
+- `UNDETERMINED`, broad, or any classifier failure / timeout / missing reply
+  capability: do not reply (the UI asks as usual), write a transcript trace
+  (`moderator could not classify path access as safe; awaiting user decision`),
+  show a warning toast, append audit.
+
+Path moderation is independent of the completion FSM; it does not change
+completion phases or continuation.

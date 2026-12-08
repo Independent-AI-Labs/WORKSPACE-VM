@@ -45,6 +45,7 @@ export interface ModeratorClient {
     promptAsync(input: { path: { id: string }; body: Record<string, unknown> }): Promise<unknown>;
     revert(input: { path: { id: string }; body: { messageID: string } }): Promise<unknown>;
   };
+  postSessionIdPermissionsPermissionId?(input: { path: { id: string; permissionID: string }; body: { response: "once" | "always" | "reject" } }): Promise<unknown>;
   tui: { showToast(input: { body: Record<string, unknown> }): Promise<unknown> };
 }
 

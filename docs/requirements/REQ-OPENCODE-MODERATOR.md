@@ -593,3 +593,26 @@ The moderator is accepted when all of these are true.
      after installation.
 199. Type checking, unit tests, the production bundle, and the transcript
      end-to-end suite SHALL pass.
+
+### 4.12 Path Access Moderation
+
+200. The moderator SHALL intercept `permission.asked` events whose permission is
+     `external_directory`: path and directory access requests destined for the
+     user / OpenCode UI.
+201. It SHALL classify each request as `SAFE` or `UNDETERMINED` in the context of
+     the conversation, using the same ordered model selector list as the
+     completion classifier.
+202. `SAFE` SHALL auto-approve the request with a one-time permission reply and
+     SHALL write a transcript trace and a toast.
+203. `UNDETERMINED` SHALL NOT reply. The request SHALL reach the user / OpenCode
+     UI as usual, and the moderator SHALL write a transcript trace stating it
+     could not classify the access as safe, plus a toast.
+204. Safe examples SHALL include `/opt/`, `/tmp/`, specific paths inside the
+     user's home, and individual project directories.
+205. Broad access SHALL never be auto-approved: a projects root (for example
+     `/WORKSPACE-FM/projects`, or any relative path or glob resolving there), a
+     whole workspace root, or the home root SHALL be `UNDETERMINED` even when the
+     model returns `SAFE`.
+206. Any classifier failure, timeout, or missing reply capability SHALL be
+     treated as `UNDETERMINED` (fail open to the user), never auto-approved.
+207. Each path decision SHALL append an audit record.
