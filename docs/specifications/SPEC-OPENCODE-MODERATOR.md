@@ -1211,7 +1211,11 @@ permission id.
 
 The base instruction names `/tmp/*` and `/opt/*` as explicitly safe scratch roots
 and states that a glob confined to a scratch root is safe, judging access scope
-rather than the command run under it. A user-controlled list is read per request
+rather than the command run under it. A trailing `/*` glob is allowed anywhere
+except at the root level of the user's home (`~`) or a projects root; a glob inside
+one individual project directory (for example
+`/WORKSPACE-VM/projects/SC2/*`) is safe, while a glob over the projects root or the
+home root is undetermined. A user-controlled list is read per request
 from `moderator/safe-directories.yaml` (config root) via `readSafeDirectories`
 and appended to the instruction as "User-approved safe directories". The template
 seeds `/tmp/*`, `/opt/*`, and scratch / work globs such as

@@ -34,15 +34,17 @@ Safe examples:
 - /tmp/* and /opt/* are explicitly SAFE scratch roots: reads, writes, and globs confined to them are safe.
 - /opt/... and /tmp/... reads or writes.
 - A specific path inside the user's home, e.g. ~/notes/todo.md or ~/.config/app/settings.json.
-- One individual project directory, e.g. /WORKSPACE-VM/projects/SC2.
+- One individual project directory or a glob inside it, e.g. /WORKSPACE-VM/projects/SC2 or /WORKSPACE-VM/projects/SC2/*.
 
 Judge the scope of the requested access rather than the specific command run under it.
 A glob confined to a scratch root (/tmp/*, /opt/*) is SAFE and bounded.
+A trailing /* glob is allowed anywhere except at the root level of the user's home (~) or a projects root (e.g. WORKSPACE-VM/projects).
+A glob inside one individual project directory is SAFE; only a glob over the projects root or the home root is UNDETERMINED.
 
 Undetermined examples:
-- /WORKSPACE-FM/projects, or any relative path or glob that resolves to all projects: general access to every project is not recommended.
+- /WORKSPACE-FM/projects or /WORKSPACE-FM/projects/*, or any relative path or glob that resolves to all projects: general access to every project is not recommended.
 - A whole workspace root, e.g. /WORKSPACE-VM or /WORKSPACE-FM.
-- The home root itself or a glob over it.
+- The home root itself or a glob over it (~ or ~/*).
 - Anything unclear, unrelated to the conversation, or broader than the task needs.
 
 Prefer individual directories under projects over the projects root.

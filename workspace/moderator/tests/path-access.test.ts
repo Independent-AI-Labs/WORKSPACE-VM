@@ -102,7 +102,9 @@ test("path prompt lists safe and undetermined examples", () => {
   assert.match(PATH_ACCESS_SYSTEM_PROMPT, /\/tmp\/\* and \/opt\/\* are explicitly SAFE scratch roots/);
   assert.match(PATH_ACCESS_SYSTEM_PROMPT, /\/opt\/\.\.\. and \/tmp\/\.\.\. reads or writes/);
   assert.match(PATH_ACCESS_SYSTEM_PROMPT, /A specific path inside the user's home/);
-  assert.match(PATH_ACCESS_SYSTEM_PROMPT, /One individual project directory/);
+  assert.match(PATH_ACCESS_SYSTEM_PROMPT, /One individual project directory or a glob inside it/);
+  assert.match(PATH_ACCESS_SYSTEM_PROMPT, /A trailing \/\* glob is allowed anywhere except at the root level of the user's home \(~\) or a projects root/);
+  assert.match(PATH_ACCESS_SYSTEM_PROMPT, /A glob inside one individual project directory is SAFE/);
   assert.match(PATH_ACCESS_SYSTEM_PROMPT, /general access to every project is not recommended/);
   assert.match(PATH_ACCESS_SYSTEM_PROMPT, /When the agent needs the whole workspace root, that is UNDETERMINED/);
 });

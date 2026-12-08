@@ -610,7 +610,9 @@ The moderator is accepted when all of these are true.
 204. Safe examples SHALL include the scratch-root globs `/tmp/*` and `/opt/*`,
      `/opt/`, `/tmp/`, specific paths inside the user's home, and individual
      project directories. A glob confined to a scratch root SHALL be treated as
-     safe and bounded.
+     safe and bounded. A trailing `/*` glob SHALL be allowed anywhere except at
+     the root level of the user's home or a projects root; a glob inside one
+     individual project directory SHALL be safe.
 205. Broad access SHALL never be auto-approved: a projects root (for example
      `/WORKSPACE-FM/projects`, or any relative path or glob resolving there), a
      whole workspace root, or the home root SHALL be `UNDETERMINED` even when the
