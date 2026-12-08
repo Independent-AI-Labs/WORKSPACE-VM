@@ -3,7 +3,13 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { readOpenCodeConfig } from "./config.ts";
-import { VERDICT_INPUT_SCHEMA } from "./verdict.ts";
+
+export interface ToolInputSchema {
+  type: "object";
+  properties: Record<string, unknown>;
+  required: readonly string[];
+  additionalProperties: boolean;
+}
 
 export interface GenerateCall {
   providerID: string;
@@ -11,6 +17,7 @@ export interface GenerateCall {
   system: string;
   prompt: string;
   toolName: string;
+  inputSchema: ToolInputSchema;
   sessionID: string;
   signal?: AbortSignal;
 }
@@ -59,7 +66,7 @@ export async function generateWithLLM(call: GenerateCall): Promise<GenerateResul
     tools: [{
       name: call.toolName,
       description: "Return the moderator verdict.",
-      inputSchema: VERDICT_INPUT_SCHEMA,
+      inputSchema: call.inputSchema,
     }],
     toolChoice: "required",
   });

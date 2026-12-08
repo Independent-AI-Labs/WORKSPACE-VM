@@ -616,3 +616,10 @@ The moderator is accepted when all of these are true.
 206. Any classifier failure, timeout, or missing reply capability SHALL be
      treated as `UNDETERMINED` (fail open to the user), never auto-approved.
 207. Each path decision SHALL append an audit record.
+208. The path classifier SHALL advertise the path verdict schema (`SAFE` /
+     `UNDETERMINED`), never the completion verdict schema, so a selector's reply
+     is judged against the path decisions.
+209. Each permission request SHALL be classified and answered at most once.
+     Repeated deliveries of the same permission id SHALL NOT re-run the
+     classifier, re-approve, or emit extra traces / toasts. The audit record
+     SHALL carry the permission id.

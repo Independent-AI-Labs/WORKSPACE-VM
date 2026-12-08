@@ -5,7 +5,7 @@ import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_ATTEMPTS, DEFAULT_RETRY_DELAY_MS } from "./model-select.ts";
 import { CLASSIFIER_SYSTEM_PROMPT } from "./prompt.ts";
 import { generateWithLLM, type GenerateFn } from "./generate.ts";
-import { DECISIONS, REASONS, VALID, VERDICT_TOOL } from "./verdict.ts";
+import { DECISIONS, REASONS, VALID, VERDICT_INPUT_SCHEMA, VERDICT_TOOL } from "./verdict.ts";
 
 const CLASSIFIER_TIMEOUT_MS = 30000;
 const SYSTEM_SHA256 = createHash("sha256").update(CLASSIFIER_SYSTEM_PROMPT).digest("hex");
@@ -65,6 +65,7 @@ export async function classify(
               system: CLASSIFIER_SYSTEM_PROMPT,
               prompt,
               toolName: VERDICT_TOOL,
+              inputSchema: VERDICT_INPUT_SCHEMA,
               sessionID: input.parentSessionID,
               signal,
             }), CLASSIFIER_TIMEOUT_MS);

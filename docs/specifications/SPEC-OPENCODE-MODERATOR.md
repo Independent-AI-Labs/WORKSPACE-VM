@@ -1196,10 +1196,18 @@ event stream and approval uses the SDK reply call
 
 Classification uses a dedicated `moderator_path` tool returning
 `{decision: SAFE | UNDETERMINED, reason}` and the same ordered selector list as
-the completion classifier. The prompt carries safe examples (`/opt/`, `/tmp/`,
+the completion classifier. The generate call carries the path input schema
+(`PATH_INPUT_SCHEMA`); the completion classifier carries `VERDICT_INPUT_SCHEMA`.
+The prompt carries safe examples (`/opt/`, `/tmp/`,
 specific home paths, one individual project directory) and undetermined examples
 (a projects root such as `/WORKSPACE-FM/projects` or any relative path / glob
 resolving there, a whole workspace root, the home root, anything unclear).
+
+Each permission request is handled at most once. `moderatePathAccess` keeps an
+in-flight set and a decided map keyed by `sessionID:permissionID` (decided entries
+expire after ten minutes); a repeated delivery of the same id returns without
+classifying, replying, tracing, or toasting. The audit capture records the
+permission id.
 
 A deterministic veto runs before approval: patterns covering a projects root, the
 workspace root, or the home root are never auto-safe even when the model says

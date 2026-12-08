@@ -63,15 +63,20 @@ function harness(): Harness {
   return { client, replies, traces, toasts };
 }
 
-async function run(value: Harness, generate: GenerateFn, patterns: string[]): Promise<void> {
+let runCounter = 0;
+
+async function run(value: Harness, generate: GenerateFn, patterns: string[]): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "moderator-path-"));
   process.env.XDG_STATE_HOME = join(root, "state");
+  runCounter += 1;
+  const id = `per_run_${runCounter}`;
   await moderatePathAccess({
     client: value.client,
-    request: { id: "per_1", sessionID: "s1", permission: "external_directory", patterns },
+    request: { id, sessionID: "s1", permission: "external_directory", patterns },
     selectors,
     generate,
   });
+  return id;
 }
 
 test("path parser accepts only the two decisions", () => {
@@ -119,10 +124,44 @@ test("path classifier falls back to the next selector on a bad verdict", async (
 
 test("safe tmp path is auto-approved once and traced", async () => {
   const value = harness();
-  await run(value, async () => ({ toolInput: { decision: "SAFE", reason: "tmp" } }), ["/tmp/build/*"]);
-  assert.deepEqual(value.replies, [{ permissionID: "per_1", response: "once" }]);
+  const id = await run(value, async () => ({ toolInput: { decision: "SAFE", reason: "tmp" } }), ["/tmp/build/*"]);
+  assert.deepEqual(value.replies, [{ permissionID: id, response: "once" }]);
   assert.equal(value.traces.length, 1);
   assert.equal(value.traces[0]?.includes("path access classified safe"), true);
+});
+
+test("path classifier advertises the path schema, not the completion schema", async () => {
+  const seen: Array<{ toolName: string; decisions: readonly string[] }> = [];
+  const generate: GenerateFn = async (call) => {
+    const decision = call.inputSchema.properties.decision as { enum?: readonly string[] };
+    seen.push({ toolName: call.toolName, decisions: decision.enum ?? [] });
+    return { toolInput: { decision: "SAFE", reason: "tmp" } };
+  };
+  await classifyPathAccess(selectors, { caseState: "case", patterns: ["/tmp/x/*"], sessionID: "s1" }, generate);
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0]?.toolName, "moderator_path");
+  assert.deepEqual(seen[0]?.decisions, ["SAFE", "UNDETERMINED"]);
+});
+
+test("a repeated permission request is classified and answered exactly once", async () => {
+  const value = harness();
+  const root = await mkdtemp(join(tmpdir(), "moderator-path-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    return { toolInput: { decision: "SAFE", reason: "tmp" } };
+  };
+  const request = { id: "per_dup", sessionID: "s_dup", permission: "external_directory", patterns: ["/tmp/build/*"] };
+  await Promise.all([
+    moderatePathAccess({ client: value.client, request, selectors, generate }),
+    moderatePathAccess({ client: value.client, request, selectors, generate }),
+  ]);
+  await moderatePathAccess({ client: value.client, request, selectors, generate });
+  assert.equal(calls, 1);
+  assert.deepEqual(value.replies, [{ permissionID: "per_dup", response: "once" }]);
+  assert.equal(value.traces.length, 1);
+  assert.equal(value.toasts.length, 1);
 });
 
 test("broad projects access is never auto-approved even when the model says safe", async () => {

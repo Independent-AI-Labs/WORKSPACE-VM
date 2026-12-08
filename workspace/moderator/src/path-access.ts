@@ -107,6 +107,7 @@ export async function classifyPathAccess(
           system: PATH_ACCESS_SYSTEM_PROMPT,
           prompt,
           toolName: PATH_TOOL,
+          inputSchema: PATH_INPUT_SCHEMA,
           sessionID: input.sessionID,
           signal,
         }), PATH_TIMEOUT_MS);
@@ -127,17 +128,51 @@ export async function classifyPathAccess(
   return { selector: lastSelector, error: lastError, failures };
 }
 
+const pathInFlight = new Set<string>();
+const pathDecided = new Map<string, number>();
+const PATH_DEDUP_TTL_MS = 600000;
+
+function pruneDecided(): void {
+  const cutoff = Date.now() - PATH_DEDUP_TTL_MS;
+  for (const [key, at] of pathDecided) {
+    if (at < cutoff) pathDecided.delete(key);
+  }
+}
+
 export async function moderatePathAccess(input: {
   client: ModeratorClient;
   request: PathRequest;
   selectors: readonly ModelSelector[];
   generate?: GenerateFn;
 }): Promise<void> {
-  const { client, request, selectors } = input;
-  const sessionID = request.sessionID;
-  const requestID = request.id;
-  const patterns = request.patterns ?? [];
+  const sessionID = input.request.sessionID;
+  const requestID = input.request.id;
+  const patterns = input.request.patterns ?? [];
   if (typeof sessionID !== "string" || typeof requestID !== "string" || patterns.length === 0) return;
+  const key = `${sessionID}:${requestID}`;
+  pruneDecided();
+  if (pathInFlight.has(key) || pathDecided.has(key)) return;
+  pathInFlight.add(key);
+  try {
+    await runPathModeration(input, sessionID, requestID, patterns);
+  } finally {
+    pathInFlight.delete(key);
+    pathDecided.set(key, Date.now());
+  }
+}
+
+async function runPathModeration(
+  input: {
+    client: ModeratorClient;
+    request: PathRequest;
+    selectors: readonly ModelSelector[];
+    generate?: GenerateFn;
+  },
+  sessionID: string,
+  requestID: string,
+  patterns: readonly string[],
+): Promise<void> {
+  const { client, selectors } = input;
   let decision: PathDecision = "UNDETERMINED";
   let selector = "";
   let reason = "moderator could not classify path access as safe";
@@ -202,7 +237,7 @@ export async function moderatePathAccess(input: {
     nextPhase: "IDLE",
     ignored: false,
     verdict: null,
-    capture: { selector, patterns },
+    capture: { selector, patterns, permissionID: requestID },
     error: decision === "SAFE" ? null : reason,
     effects: [],
     effectResults: [],
