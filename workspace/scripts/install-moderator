@@ -11,9 +11,11 @@ MODERATOR_DIR="${WORKSPACE_ROOT}/workspace/moderator"
 SOURCE_SERVER="${MODERATOR_DIR}/dist/server.js"
 SOURCE_TUI="${MODERATOR_DIR}/dist/tui.js"
 SOURCE_MODELS="${WORKSPACE_ROOT}/workspace/config/opencode/moderator/models.template.json"
+SOURCE_SAFE="${WORKSPACE_ROOT}/workspace/config/opencode/moderator/safe-directories.yaml"
 SOURCE_NOTE="${WORKSPACE_ROOT}/workspace/config/opencode/moderator/user-note.md"
 CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}/opencode"
 MODELS_FILE="${CONFIG_ROOT}/moderator/models.json"
+SAFE_FILE="${CONFIG_ROOT}/moderator/safe-directories.yaml"
 PLUGIN_DIR="${CONFIG_ROOT}/plugins"
 STATE_DIR="${PLUGIN_DIR}/.moderator"
 RELEASES_DIR="${STATE_DIR}/releases"
@@ -59,6 +61,13 @@ seed_models() {
         || fail "moderator model source is invalid: ${MODELS_FILE}"
 }
 
+seed_safe_directories() {
+    mkdir -p "$(dirname "$SAFE_FILE")"
+    if [[ ! -f "$SAFE_FILE" ]]; then
+        cp "$SOURCE_SAFE" "$SAFE_FILE"
+    fi
+}
+
 render_options() {
     local dest="$1"
     jq -n --arg note "$SOURCE_NOTE" '{userNote: $note}' > "$dest" \
@@ -102,8 +111,10 @@ install() {
     assert_no_agentci
     build_bundle
     [[ -f "$SOURCE_MODELS" ]] || fail "moderator model template is missing"
+    [[ -f "$SOURCE_SAFE" ]] || fail "moderator safe-directories template is missing: ${SOURCE_SAFE}"
     [[ -f "$SOURCE_NOTE" ]] || fail "moderator user note is missing: ${SOURCE_NOTE}"
     seed_models
+    seed_safe_directories
     if [[ -L "$CURRENT_LINK" ]]; then
         validate_current
     fi
@@ -154,6 +165,7 @@ verify() {
     verify_entry "$SERVER_LINK" moderator.js
     verify_entry "$TUI_LINK" moderator-tui.js
     verify_release "$release"
+    [[ -f "$SAFE_FILE" ]] || fail "moderator safe-directories config is missing: ${SAFE_FILE}"
     if [[ -f "$SOURCE_SERVER" ]]; then cmp "$SOURCE_SERVER" "${release}/moderator.js"; fi
     if [[ -f "$SOURCE_TUI" ]]; then cmp "$SOURCE_TUI" "${release}/moderator-tui.js"; fi
     if [[ -f "$SOURCE_NOTE" ]]; then

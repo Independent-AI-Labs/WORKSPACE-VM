@@ -1209,6 +1209,16 @@ expire after ten minutes); a repeated delivery of the same id returns without
 classifying, replying, tracing, or toasting. The audit capture records the
 permission id.
 
+The base instruction names `/tmp/*` and `/opt/*` as explicitly safe scratch roots
+and states that a glob confined to a scratch root is safe, judging access scope
+rather than the command run under it. A user-controlled list is read per request
+from `moderator/safe-directories.yaml` (config root) via `readSafeDirectories`
+and appended to the instruction as "User-approved safe directories". The template
+seeds `/tmp/*`, `/opt/*`, and scratch / work globs such as
+`/mnt/ws-fast/*/scratch/*`; `install-moderator` seeds the file if absent. A missing
+file yields an empty list; a malformed file fails the classification. OpenCode's
+own permission rules remain the deterministic allow/ask/deny layer.
+
 A deterministic veto runs before approval: patterns covering a projects root, the
 workspace root, or the home root are never auto-safe even when the model says
 `SAFE`.

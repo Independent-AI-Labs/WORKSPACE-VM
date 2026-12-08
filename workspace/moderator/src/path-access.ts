@@ -6,6 +6,7 @@ import { generateWithLLM, type GenerateFn } from "./generate.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_ATTEMPTS, DEFAULT_RETRY_DELAY_MS } from "./model-select.ts";
 import { rulingText } from "./prompt.ts";
+import { readSafeDirectories } from "./safe-directories.ts";
 
 export const PATH_TOOL = "moderator_path";
 export const PATH_DECISIONS = ["SAFE", "UNDETERMINED"] as const;
@@ -30,9 +31,13 @@ SAFE only when the access is clearly bounded and appropriate for the task.
 UNDETERMINED when you cannot confirm it is safe; the request then goes to the user.
 
 Safe examples:
+- /tmp/* and /opt/* are explicitly SAFE scratch roots: reads, writes, and globs confined to them are safe.
 - /opt/... and /tmp/... reads or writes.
 - A specific path inside the user's home, e.g. ~/notes/todo.md or ~/.config/app/settings.json.
 - One individual project directory, e.g. /WORKSPACE-VM/projects/SC2.
+
+Judge the scope of the requested access rather than the specific command run under it.
+A glob confined to a scratch root (/tmp/*, /opt/*) is SAFE and bounded.
 
 Undetermined examples:
 - /WORKSPACE-FM/projects, or any relative path or glob that resolves to all projects: general access to every project is not recommended.
@@ -82,15 +87,21 @@ export function parsePathVerdict(input: Record<string, unknown> | undefined): { 
   return { decision: decision as PathDecision, reason };
 }
 
+export function pathSystemPrompt(safeDirectories: readonly string[]): string {
+  if (safeDirectories.length === 0) return PATH_ACCESS_SYSTEM_PROMPT;
+  return `${PATH_ACCESS_SYSTEM_PROMPT}\n\nUser-approved safe directories (access confined to these is SAFE):\n${safeDirectories.map((directory) => `- ${directory}`).join("\n")}`;
+}
+
 export async function classifyPathAccess(
   selectors: readonly ModelSelector[],
-  input: { caseState: string; patterns: readonly string[]; sessionID: string },
+  input: { caseState: string; patterns: readonly string[]; sessionID: string; safeDirectories?: readonly string[] },
   generate: GenerateFn = generateWithLLM,
   signal?: AbortSignal,
 ): Promise<PathOutcome> {
   const failures: string[] = [];
   let lastError = "moderator path classifier did not run";
   let lastSelector = "";
+  const system = pathSystemPrompt(input.safeDirectories ?? []);
   const prompt = `${input.caseState}\n\nRequested path access:\n${input.patterns.map((pattern) => `- ${pattern}`).join("\n")}`;
   for (const selector of selectors) {
     const name = `${selector.providerID}/${selector.modelID}`;
@@ -100,11 +111,11 @@ export async function classifyPathAccess(
     for (let attempt = 0; attempt < limit; attempt += 1) {
       if (signal?.aborted) return { selector: name, error: "moderator path classification was cancelled", failures };
       try {
-        assertFitsModeratorContext(`${PATH_ACCESS_SYSTEM_PROMPT}\n${prompt}`);
+        assertFitsModeratorContext(`${system}\n${prompt}`);
         const response = await withTimeout(generate({
           providerID: selector.providerID,
           modelID: selector.modelID,
-          system: PATH_ACCESS_SYSTEM_PROMPT,
+          system,
           prompt,
           toolName: PATH_TOOL,
           inputSchema: PATH_INPUT_SCHEMA,
@@ -192,7 +203,8 @@ async function runPathModeration(
       toolActivity: selected.toolActivity,
       agentMode: assistant !== undefined && isAnswer(assistant) ? "answer" : "build",
     });
-    const outcome = await classifyPathAccess(selectors, { caseState, patterns, sessionID }, input.generate ?? generateWithLLM);
+    const safeDirectories = await readSafeDirectories();
+    const outcome = await classifyPathAccess(selectors, { caseState, patterns, sessionID, safeDirectories }, input.generate ?? generateWithLLM);
     selector = outcome.selector;
     if (outcome.decision === "SAFE" && !patterns.some(isBroadAccess)) {
       decision = "SAFE";

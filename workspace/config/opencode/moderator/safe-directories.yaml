@@ -1,0 +1,9 @@
+# User-controlled safe directories for the moderator path-access classifier.
+# Access confined to these patterns is presented to the classifier as SAFE.
+# OpenCode's own permission rules remain the deterministic allow/ask/deny layer.
+safe_directories:
+  - /tmp/*
+  - /opt/*
+  - /mnt/ws-fast/*/scratch/*
+  - /mnt/ws-fast/*/work/*
+  - /mnt/ws-fast/*work/scratch/*

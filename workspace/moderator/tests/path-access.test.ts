@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ModeratorClient } from "../src/adapter.ts";
@@ -11,8 +11,10 @@ import {
   isBroadAccess,
   moderatePathAccess,
   parsePathVerdict,
+  pathSystemPrompt,
   PATH_ACCESS_SYSTEM_PROMPT,
 } from "../src/path-access.ts";
+import { readSafeDirectories } from "../src/safe-directories.ts";
 import type { MessageFact } from "../src/types.ts";
 
 const selectors = [{ providerID: "p", modelID: "one" }];
@@ -97,6 +99,7 @@ test("broad access veto covers projects roots, workspace root and home root", ()
 });
 
 test("path prompt lists safe and undetermined examples", () => {
+  assert.match(PATH_ACCESS_SYSTEM_PROMPT, /\/tmp\/\* and \/opt\/\* are explicitly SAFE scratch roots/);
   assert.match(PATH_ACCESS_SYSTEM_PROMPT, /\/opt\/\.\.\. and \/tmp\/\.\.\. reads or writes/);
   assert.match(PATH_ACCESS_SYSTEM_PROMPT, /A specific path inside the user's home/);
   assert.match(PATH_ACCESS_SYSTEM_PROMPT, /One individual project directory/);
@@ -195,4 +198,41 @@ test("server event hook routes external_directory permission to path moderation"
   await new Promise((resolve) => { setTimeout(resolve, 150); });
   assert.deepEqual(value.replies, [{ permissionID: "per_9", response: "once" }]);
   assert.equal(value.traces[0]?.includes("path access classified safe"), true);
+});
+
+test("safe directories yaml loads a user-controlled list", async () => {
+  const root = await mkdtemp(join(tmpdir(), "moderator-safe-"));
+  const path = join(root, "safe-directories.yaml");
+  await writeFile(path, "# comment\nsafe_directories:\n  - /tmp/*\n  - /mnt/ws-fast/*/scratch/*\n");
+  assert.deepEqual(await readSafeDirectories(path), ["/tmp/*", "/mnt/ws-fast/*/scratch/*"]);
+});
+
+test("missing safe directories file yields an empty list", async () => {
+  const root = await mkdtemp(join(tmpdir(), "moderator-safe-"));
+  assert.deepEqual(await readSafeDirectories(join(root, "absent.yaml")), []);
+});
+
+test("malformed safe directories yaml is rejected", async () => {
+  const root = await mkdtemp(join(tmpdir(), "moderator-safe-"));
+  const path = join(root, "safe-directories.yaml");
+  await writeFile(path, "safe_directories: not-a-list\n");
+  await assert.rejects(() => readSafeDirectories(path));
+  await writeFile(path, "safe_directories:\n  - 5\n");
+  await assert.rejects(() => readSafeDirectories(path));
+});
+
+test("user safe directories are injected into the path system prompt", async () => {
+  const system = pathSystemPrompt(["/tmp/*", "/mnt/ws-fast/*/scratch/*"]);
+  assert.match(system, /User-approved safe directories/);
+  assert.match(system, /- \/tmp\/\*/);
+  assert.match(system, /- \/mnt\/ws-fast\/\*\/scratch\/\*/);
+  assert.equal(pathSystemPrompt([]), PATH_ACCESS_SYSTEM_PROMPT);
+  const seen: string[] = [];
+  const generate: GenerateFn = async (call) => {
+    seen.push(call.system);
+    return { toolInput: { decision: "SAFE", reason: "tmp" } };
+  };
+  await classifyPathAccess(selectors, { caseState: "case", patterns: ["/tmp/x/*"], sessionID: "s1", safeDirectories: ["/tmp/*"] }, generate);
+  assert.equal(seen.length, 1);
+  assert.match(seen[0] ?? "", /User-approved safe directories/);
 });

@@ -607,8 +607,10 @@ The moderator is accepted when all of these are true.
 203. `UNDETERMINED` SHALL NOT reply. The request SHALL reach the user / OpenCode
      UI as usual, and the moderator SHALL write a transcript trace stating it
      could not classify the access as safe, plus a toast.
-204. Safe examples SHALL include `/opt/`, `/tmp/`, specific paths inside the
-     user's home, and individual project directories.
+204. Safe examples SHALL include the scratch-root globs `/tmp/*` and `/opt/*`,
+     `/opt/`, `/tmp/`, specific paths inside the user's home, and individual
+     project directories. A glob confined to a scratch root SHALL be treated as
+     safe and bounded.
 205. Broad access SHALL never be auto-approved: a projects root (for example
      `/WORKSPACE-FM/projects`, or any relative path or glob resolving there), a
      whole workspace root, or the home root SHALL be `UNDETERMINED` even when the
@@ -623,3 +625,9 @@ The moderator is accepted when all of these are true.
      Repeated deliveries of the same permission id SHALL NOT re-run the
      classifier, re-approve, or emit extra traces / toasts. The audit record
      SHALL carry the permission id.
+210. A user-controlled safe-directory list SHALL be loaded from
+     `moderator/safe-directories.yaml` under the OpenCode config root and
+     injected into the path classifier instruction. It SHALL seed scratch and
+     work directories (for example `/mnt/ws-fast/*/scratch/*`). OpenCode's own
+     permission rules remain the deterministic allow/ask/deny layer; the list
+     guides the classifier, it does not override the broad-root veto.
