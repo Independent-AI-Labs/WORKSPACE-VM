@@ -1223,6 +1223,28 @@ seeds `/tmp/*`, `/opt/*`, and scratch / work globs such as
 file yields an empty list; a malformed file fails the classification. OpenCode's
 own permission rules remain the deterministic allow/ask/deny layer.
 
+Aggregation: `queuePathAccess` buffers `permission.asked` requests per session
+over `PATH_BATCH_WINDOW_MS` (400 ms). On flush, `moderatePathAccessBatch` issues
+one ruling over the union of buffered patterns, replies the verdict to every
+buffered permission id, and writes one trace, toast, and audit record carrying
+`permissionIDs`, `cachedIDs`, and `approvedIDs`. A broad pattern anywhere in the
+batch makes the whole batch undetermined. Requests arriving after the flush form
+the next batch.
+
+Approval cache: a `SAFE` ruling records each approved pattern in a per-session
+cache (`path-cache.json` in the session state directory) with an expiry of
+`max(5 min, extend_minutes)`. The classifier may set `extend_minutes` (integer >=
+0) in its verdict; the five-minute floor is never reduced. A later request whose
+patterns all match live cache entries auto-approves without the classifier and is
+excluded from the classified batch. Entries are scoped to the earning
+`sessionID` and pruned on load/save.
+
+Locked location and root moderation: the safe-directory list and the approval
+cache must live in a locked, root-owned location the agent cannot write, and all
+moderation must run in a root process. The present in-agent plugin and its
+agent-owned `$XDG_STATE_HOME/moderator/sessions` tree are interim; migrating them
+to a root-owned moderation service is a pending requirement (REQ 213).
+
 A deterministic veto runs before approval: patterns covering a projects root, the
 workspace root, or the home root are never auto-safe even when the model says
 `SAFE`.

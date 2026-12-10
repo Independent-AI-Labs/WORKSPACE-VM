@@ -4,7 +4,8 @@ import { fileURLToPath } from "node:url";
 import { createModeratorAdapter, type ModeratorClient } from "./adapter.ts";
 import type { GenerateFn } from "./generate.ts";
 import { readModels, type ModelSelector } from "./model-select.ts";
-import { moderatePathAccess, type PathRequest } from "./path-access.ts";
+import type { PathRequest } from "./path-access.ts";
+import { queuePathAccess } from "./path-batch.ts";
 import { injectUserNote, readUserNote, type MessagesTransformOutput } from "./user-note.ts";
 
 export interface ModeratorInput {
@@ -63,9 +64,7 @@ function hooksFromAdapter(adapter: ReturnType<typeof createModeratorAdapter>, no
       if (event.type === "permission.asked") {
         const request = (event.properties ?? {}) as PathRequest;
         if (request.permission === "external_directory") {
-          moderatePathAccess({ client: input.client, request, selectors: models, generate: input.generate }).catch((error: unknown) => {
-            console.error(`moderator path access error: ${String(error)}`);
-          });
+          queuePathAccess({ client: input.client, request, selectors: models, generate: input.generate });
         }
       }
       adapter.event({ type: event.type, properties: event.properties as { sessionID?: string; status?: { type?: string } } });

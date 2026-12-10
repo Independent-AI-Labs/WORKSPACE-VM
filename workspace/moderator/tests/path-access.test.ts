@@ -15,6 +15,9 @@ import {
   PATH_ACCESS_SYSTEM_PROMPT,
 } from "../src/path-access.ts";
 import { readSafeDirectories } from "../src/safe-directories.ts";
+import { cachedMatch, cacheExpiry, loadPathCache, PATH_CACHE_FLOOR_MS, recordApproval } from "../src/path-cache.ts";
+import { moderatePathAccessBatch } from "../src/path-access.ts";
+import { PATH_BATCH_WINDOW_MS, queuePathAccess } from "../src/path-batch.ts";
 import type { MessageFact } from "../src/types.ts";
 
 const selectors = [{ providerID: "p", modelID: "one" }];
@@ -197,7 +200,7 @@ test("server event hook routes external_directory permission to path moderation"
   process.env.XDG_STATE_HOME = join(root, "state");
   const hooks = buildHooks({ client: value.client, generate: async () => ({ toolInput: { decision: "SAFE", reason: "tmp" } }) }, undefined, selectors);
   hooks.event({ type: "permission.asked", properties: { id: "per_9", sessionID: "s9", permission: "external_directory", patterns: ["/tmp/x/*"] } });
-  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  await new Promise((resolve) => { setTimeout(resolve, 600); });
   assert.deepEqual(value.replies, [{ permissionID: "per_9", response: "once" }]);
   assert.equal(value.traces[0]?.includes("path access classified safe"), true);
 });
@@ -237,4 +240,105 @@ test("user safe directories are injected into the path system prompt", async () 
   await classifyPathAccess(selectors, { caseState: "case", patterns: ["/tmp/x/*"], sessionID: "s1", safeDirectories: ["/tmp/*"] }, generate);
   assert.equal(seen.length, 1);
   assert.match(seen[0] ?? "", /User-approved safe directories/);
+});
+
+test("a burst of permission requests is aggregated into one ruling", async () => {
+  const value = harness();
+  const root = await mkdtemp(join(tmpdir(), "moderator-batch-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    return { toolInput: { decision: "SAFE", reason: "tmp" } };
+  };
+  queuePathAccess({ client: value.client, request: { id: "b1", sessionID: "sb", permission: "external_directory", patterns: ["/tmp/a/*"] }, selectors, generate });
+  queuePathAccess({ client: value.client, request: { id: "b2", sessionID: "sb", permission: "external_directory", patterns: ["/tmp/b/*"] }, selectors, generate });
+  await new Promise((resolve) => { setTimeout(resolve, PATH_BATCH_WINDOW_MS + 200); });
+  assert.equal(calls, 1);
+  assert.deepEqual(value.replies.map((r) => r.permissionID), ["b1", "b2"]);
+  assert.equal(value.traces.length, 1);
+  assert.equal(value.toasts.length, 1);
+});
+
+test("a request arriving after the window forms a second batch", async () => {
+  const value = harness();
+  const root = await mkdtemp(join(tmpdir(), "moderator-batch-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    return { toolInput: { decision: "SAFE", reason: "tmp" } };
+  };
+  queuePathAccess({ client: value.client, request: { id: "c1", sessionID: "sc", permission: "external_directory", patterns: ["/tmp/a/*"] }, selectors, generate });
+  await new Promise((resolve) => { setTimeout(resolve, PATH_BATCH_WINDOW_MS + 200); });
+  queuePathAccess({ client: value.client, request: { id: "c2", sessionID: "sc", permission: "external_directory", patterns: ["/tmp/b/*"] }, selectors, generate });
+  await new Promise((resolve) => { setTimeout(resolve, PATH_BATCH_WINDOW_MS + 200); });
+  assert.equal(calls, 2);
+  assert.equal(value.traces.length, 2);
+});
+
+test("a broad pattern in a batch makes the whole batch undetermined", async () => {
+  const value = harness();
+  const root = await mkdtemp(join(tmpdir(), "moderator-batch-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  await moderatePathAccessBatch({
+    client: value.client,
+    requests: [
+      { id: "d1", sessionID: "sd", permission: "external_directory", patterns: ["/tmp/a/*"] },
+      { id: "d2", sessionID: "sd", permission: "external_directory", patterns: ["/WORKSPACE-FM/projects/*"] },
+    ],
+    selectors,
+    generate: async () => ({ toolInput: { decision: "SAFE", reason: "tmp" } }),
+  });
+  assert.deepEqual(value.replies, []);
+  assert.equal(value.traces.length, 1);
+  assert.equal(value.traces[0]?.includes("could not classify path access as safe"), true);
+});
+
+test("a cached approval auto-approves without re-running the classifier", async () => {
+  const value = harness();
+  const root = await mkdtemp(join(tmpdir(), "moderator-cache-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    return { toolInput: { decision: "SAFE", reason: "tmp" } };
+  };
+  await moderatePathAccessBatch({ client: value.client, requests: [{ id: "e1", sessionID: "se", permission: "external_directory", patterns: ["/tmp/a/*"] }], selectors, generate });
+  await moderatePathAccessBatch({ client: value.client, requests: [{ id: "e2", sessionID: "se", permission: "external_directory", patterns: ["/tmp/a/sub/*"] }], selectors, generate });
+  assert.equal(calls, 1);
+  assert.deepEqual(value.replies.map((r) => r.permissionID), ["e1", "e2"]);
+  const cache = await loadPathCache("se");
+  assert.equal(cachedMatch(cache, "/tmp/a/*"), true);
+});
+
+test("cache approvals are scoped to one conversation", async () => {
+  const value = harness();
+  const root = await mkdtemp(join(tmpdir(), "moderator-cache-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  let calls = 0;
+  const generate: GenerateFn = async () => {
+    calls += 1;
+    return { toolInput: { decision: "SAFE", reason: "tmp" } };
+  };
+  await moderatePathAccessBatch({ client: value.client, requests: [{ id: "f1", sessionID: "sf1", permission: "external_directory", patterns: ["/tmp/a/*"] }], selectors, generate });
+  await moderatePathAccessBatch({ client: value.client, requests: [{ id: "f2", sessionID: "sf2", permission: "external_directory", patterns: ["/tmp/a/*"] }], selectors, generate });
+  assert.equal(calls, 2);
+});
+
+test("approval cache honors a five minute floor and classifier extension", () => {
+  const now = 1000000;
+  assert.equal(cacheExpiry(undefined, now), now + PATH_CACHE_FLOOR_MS);
+  assert.equal(cacheExpiry(1, now), now + PATH_CACHE_FLOOR_MS);
+  assert.equal(cacheExpiry(10, now), now + 600000);
+  const entries = new Map<string, number>();
+  recordApproval(entries, ["/tmp/a/*"], 10, now);
+  assert.equal(entries.get("/tmp/a/*"), now + 600000);
+  assert.equal(cachedMatch(entries, "/tmp/a/*", now + 600001), false);
+});
+
+test("path verdict parser accepts an optional extend_minutes", () => {
+  assert.equal(parsePathVerdict({ decision: "SAFE", reason: "x", extend_minutes: 10 })?.extendMinutes, 10);
+  assert.equal(parsePathVerdict({ decision: "SAFE", reason: "x", extend_minutes: -1 }), undefined);
+  assert.equal(parsePathVerdict({ decision: "SAFE", reason: "x", extend_minutes: 1.5 }), undefined);
 });

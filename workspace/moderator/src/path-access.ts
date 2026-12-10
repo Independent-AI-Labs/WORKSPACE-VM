@@ -5,6 +5,7 @@ import { assertFitsModeratorContext, buildCaseState, isAnswer, newestModeratedAs
 import { generateWithLLM, type GenerateFn } from "./generate.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_ATTEMPTS, DEFAULT_RETRY_DELAY_MS } from "./model-select.ts";
+import { cachedMatch, loadPathCache, recordApproval, savePathCache } from "./path-cache.ts";
 import { rulingText } from "./prompt.ts";
 import { readSafeDirectories } from "./safe-directories.ts";
 
@@ -17,6 +18,7 @@ export const PATH_INPUT_SCHEMA = {
   properties: {
     decision: { type: "string", enum: PATH_DECISIONS },
     reason: { type: "string" },
+    extend_minutes: { type: "integer", minimum: 0 },
   },
   required: ["decision", "reason"],
   additionalProperties: false,
@@ -63,6 +65,7 @@ export interface PathRequest {
 export interface PathOutcome {
   decision?: PathDecision;
   reason?: string;
+  extendMinutes?: number;
   selector: string;
   error?: string;
   failures: string[];
@@ -78,14 +81,21 @@ export function isBroadAccess(pattern: string): boolean {
   return false;
 }
 
-export function parsePathVerdict(input: Record<string, unknown> | undefined): { decision: PathDecision; reason: string } | undefined {
+export function parsePathVerdict(input: Record<string, unknown> | undefined): { decision: PathDecision; reason: string; extendMinutes?: number } | undefined {
   if (input === undefined) return undefined;
   const keys = Object.keys(input).sort();
-  if (keys.length !== 2 || keys[0] !== "decision" || keys[1] !== "reason") return undefined;
+  const two = keys.length === 2 && keys[0] === "decision" && keys[1] === "reason";
+  const three = keys.length === 3 && keys[0] === "decision" && keys[1] === "extend_minutes" && keys[2] === "reason";
+  if (!two && !three) return undefined;
   const decision = input.decision;
   const reason = input.reason;
   if (typeof decision !== "string" || typeof reason !== "string") return undefined;
   if (!(PATH_DECISIONS as readonly string[]).includes(decision)) return undefined;
+  if (three) {
+    const extend = input.extend_minutes;
+    if (typeof extend !== "number" || !Number.isInteger(extend) || extend < 0) return undefined;
+    return { decision: decision as PathDecision, reason, extendMinutes: extend };
+  }
   return { decision: decision as PathDecision, reason };
 }
 
@@ -130,7 +140,7 @@ export async function classifyPathAccess(
           failures.push(lastError);
           break;
         }
-        return { decision: parsed.decision, reason: parsed.reason, selector: name, failures };
+        return { decision: parsed.decision, reason: parsed.reason, extendMinutes: parsed.extendMinutes, selector: name, failures };
       } catch (error) {
         lastError = error instanceof Error ? error.message : String(error);
         failures.push(`${name}: ${lastError}`);
@@ -158,85 +168,127 @@ export async function moderatePathAccess(input: {
   selectors: readonly ModelSelector[];
   generate?: GenerateFn;
 }): Promise<void> {
-  const sessionID = input.request.sessionID;
-  const requestID = input.request.id;
-  const patterns = input.request.patterns ?? [];
-  if (typeof sessionID !== "string" || typeof requestID !== "string" || patterns.length === 0) return;
-  const key = `${sessionID}:${requestID}`;
+  await moderatePathAccessBatch({ client: input.client, requests: [input.request], selectors: input.selectors, generate: input.generate });
+}
+
+export async function moderatePathAccessBatch(input: {
+  client: ModeratorClient;
+  requests: readonly PathRequest[];
+  selectors: readonly ModelSelector[];
+  generate?: GenerateFn;
+}): Promise<void> {
   pruneDecided();
-  if (pathInFlight.has(key) || pathDecided.has(key)) return;
-  pathInFlight.add(key);
+  const accepted: Array<{ id: string; patterns: readonly string[] }> = [];
+  let sessionID = "";
+  for (const request of input.requests) {
+    const sid = request.sessionID;
+    const id = request.id;
+    const patterns = request.patterns ?? [];
+    if (typeof sid !== "string" || typeof id !== "string" || patterns.length === 0) continue;
+    if (sessionID === "") sessionID = sid;
+    if (sid !== sessionID) continue;
+    const key = `${sid}:${id}`;
+    if (pathInFlight.has(key) || pathDecided.has(key)) continue;
+    pathInFlight.add(key);
+    accepted.push({ id, patterns });
+  }
+  if (accepted.length === 0) return;
   try {
-    await runPathModeration(input, sessionID, requestID, patterns);
+    await runPathBatch(input, sessionID, accepted);
   } finally {
-    pathInFlight.delete(key);
-    pathDecided.set(key, Date.now());
+    for (const entry of accepted) {
+      const key = `${sessionID}:${entry.id}`;
+      pathInFlight.delete(key);
+      pathDecided.set(key, Date.now());
+    }
   }
 }
 
-async function runPathModeration(
+async function runPathBatch(
   input: {
     client: ModeratorClient;
-    request: PathRequest;
     selectors: readonly ModelSelector[];
     generate?: GenerateFn;
   },
   sessionID: string,
-  requestID: string,
-  patterns: readonly string[],
+  accepted: Array<{ id: string; patterns: readonly string[] }>,
 ): Promise<void> {
   const { client, selectors } = input;
+  const reply = client.postSessionIdPermissionsPermissionId;
+  const cache = await loadPathCache(sessionID);
+  const cached: Array<{ id: string; patterns: readonly string[] }> = [];
+  const pending: Array<{ id: string; patterns: readonly string[] }> = [];
+  for (const entry of accepted) {
+    if (reply !== undefined && entry.patterns.every((pattern) => cachedMatch(cache, pattern))) cached.push(entry);
+    else pending.push(entry);
+  }
   let decision: PathDecision = "UNDETERMINED";
   let selector = "";
   let reason = "moderator could not classify path access as safe";
-  try {
-    const [messages, todoResult] = await Promise.all([
-      client.session.messages({ path: { id: sessionID } }),
-      client.session.todo({ path: { id: sessionID } }),
-    ]);
-    const todos = requireData(todoResult, "moderator session.todo");
-    const list = requireData(messages, "moderator session.messages");
-    const assistant = newestModeratedAssistant(list);
-    const selected = selectWindow(assistant, list);
-    const caseState = buildCaseState({
-      todos,
-      previousResponse: selected.response,
-      userMessages: selected.prompts,
-      toolActivity: selected.toolActivity,
-      agentMode: assistant !== undefined && isAnswer(assistant) ? "answer" : "build",
-    });
-    const safeDirectories = await readSafeDirectories();
-    const outcome = await classifyPathAccess(selectors, { caseState, patterns, sessionID, safeDirectories }, input.generate ?? generateWithLLM);
-    selector = outcome.selector;
-    if (outcome.decision === "SAFE" && !patterns.some(isBroadAccess)) {
-      decision = "SAFE";
-      reason = outcome.reason ?? "safe";
-    } else {
-      reason = outcome.error ?? outcome.reason ?? reason;
+  let extendMinutes: number | undefined;
+  const union = pending.flatMap((entry) => entry.patterns);
+  if (pending.length === 0) {
+    decision = "SAFE";
+    reason = "cached approval";
+  } else {
+    try {
+      const [messages, todoResult] = await Promise.all([
+        client.session.messages({ path: { id: sessionID } }),
+        client.session.todo({ path: { id: sessionID } }),
+      ]);
+      const todos = requireData(todoResult, "moderator session.todo");
+      const list = requireData(messages, "moderator session.messages");
+      const assistant = newestModeratedAssistant(list);
+      const selected = selectWindow(assistant, list);
+      const caseState = buildCaseState({
+        todos,
+        previousResponse: selected.response,
+        userMessages: selected.prompts,
+        toolActivity: selected.toolActivity,
+        agentMode: assistant !== undefined && isAnswer(assistant) ? "answer" : "build",
+      });
+      const safeDirectories = await readSafeDirectories();
+      const outcome = await classifyPathAccess(selectors, { caseState, patterns: union, sessionID, safeDirectories }, input.generate ?? generateWithLLM);
+      selector = outcome.selector;
+      extendMinutes = outcome.extendMinutes;
+      if (outcome.decision === "SAFE" && !union.some(isBroadAccess)) {
+        decision = "SAFE";
+        reason = outcome.reason ?? "safe";
+      } else {
+        reason = outcome.error ?? outcome.reason ?? reason;
+      }
+    } catch (error) {
+      reason = error instanceof Error ? error.message : String(error);
     }
-  } catch (error) {
-    reason = error instanceof Error ? error.message : String(error);
   }
-  const reply = client.postSessionIdPermissionsPermissionId;
   if (decision === "SAFE" && reply === undefined) {
     decision = "UNDETERMINED";
     reason = "moderator client cannot reply to permission requests";
   }
+  const approved: string[] = [];
   if (decision === "SAFE" && reply !== undefined) {
-    try {
-      await reply.call(client, { path: { id: sessionID, permissionID: requestID }, body: { response: "once" } });
-    } catch (error) {
-      decision = "UNDETERMINED";
-      reason = error instanceof Error ? error.message : String(error);
+    for (const entry of [...cached, ...pending]) {
+      try {
+        await reply.call(client, { path: { id: sessionID, permissionID: entry.id }, body: { response: "once" } });
+        approved.push(entry.id);
+      } catch (error) {
+        decision = "UNDETERMINED";
+        reason = error instanceof Error ? error.message : String(error);
+      }
+    }
+    if (pending.length > 0 && decision === "SAFE") {
+      recordApproval(cache, union, extendMinutes);
+      await savePathCache(sessionID, cache);
     }
   }
+  const total = accepted.length;
   const line = decision === "SAFE"
-    ? "✅ Automated Moderation: path access classified safe; approved."
+    ? `✅ Automated Moderation: path access classified safe; approved ${total} request(s) (${cached.length} cached).`
     : "⚠️ Automated Moderation: moderator could not classify path access as safe; awaiting user decision.";
   await client.session.prompt({ path: { id: sessionID }, body: { noReply: true, parts: [{ type: "text", text: rulingText(line, selector) }] } });
   await client.tui.showToast({
     body: decision === "SAFE"
-      ? { title: "Moderator: path access", message: "Path access classified safe; approved.", variant: "success", duration: 4000 }
+      ? { title: "Moderator: path access", message: `Path access safe; approved ${total} request(s).`, variant: "success", duration: 4000 }
       : { title: "Moderator: path access", message: "Could not classify path access as safe; awaiting user.", variant: "warning", duration: 8000 },
   });
   await appendDecision(sessionDirectory(sessionID), {
@@ -251,7 +303,7 @@ async function runPathModeration(
     nextPhase: "IDLE",
     ignored: false,
     verdict: null,
-    capture: { selector, patterns, permissionID: requestID },
+    capture: { selector, patterns: union, permissionIDs: accepted.map((entry) => entry.id), cachedIDs: cached.map((entry) => entry.id), approvedIDs: approved, extendMinutes: extendMinutes ?? null },
     error: decision === "SAFE" ? null : reason,
     effects: [],
     effectResults: [],

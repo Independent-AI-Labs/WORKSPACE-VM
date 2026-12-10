@@ -30,6 +30,11 @@ oc_wrapper_prepare() {
 
     oc_dir="$(oc_wrapper_config_dir)"
     mkdir -p "$oc_dir"
+    if [[ -f "${workspace_root}/.env" ]]; then
+        set -a
+        source "${workspace_root}/.env" || exit 1
+        set +a
+    fi
     printf '%b\n' "$welcome" > "${oc_dir}/workspace-environment.md"
     if [[ ! -f "${oc_dir}/opencode.jsonc" ]]; then
         cp "${oc_src}/opencode.jsonc" "${oc_dir}/opencode.jsonc"

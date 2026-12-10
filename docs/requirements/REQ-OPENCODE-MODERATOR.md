@@ -633,3 +633,20 @@ The moderator is accepted when all of these are true.
      work directories (for example `/mnt/ws-fast/*/scratch/*`). OpenCode's own
      permission rules remain the deterministic allow/ask/deny layer; the list
      guides the classifier, it does not override the broad-root veto.
+211. Consecutive `external_directory` permission requests arriving within a
+     short window SHALL be aggregated into one ruling covering all buffered
+     patterns. The verdict SHALL be replied to every buffered permission id and
+     SHALL produce a single trace, toast, and audit record listing the ids. A
+     broad pattern anywhere in the batch SHALL make the whole batch
+     `UNDETERMINED`. Requests arriving after the window SHALL form a new batch.
+212. A `SAFE` approval SHALL be cached per conversation (`sessionID`) for a
+     minimum of five minutes. Subsequent requests whose patterns match a live
+     cache entry SHALL auto-approve without re-running the classifier. The
+     classifier MAY extend the period through `extend_minutes`; the five-minute
+     floor SHALL never be reduced. Cache entries SHALL be valid only for the
+     conversation that earned them.
+213. The safe-directory list and the approval cache SHALL be kept in a locked,
+     root-owned location that the agent cannot write. All moderation SHALL be
+     carried out by a root process rather than the agent. The current in-agent plugin
+     and its agent-owned state directory are an interim implementation until
+     that root-owned moderation service exists.

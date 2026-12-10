@@ -6,4 +6,7 @@ safe_directories:
   - /opt/*
   - /mnt/ws-fast/*/scratch/*
   - /mnt/ws-fast/*/work/*
+  - /mnt/ws-fast/*work/*
   - /mnt/ws-fast/*work/scratch/*
+  - /mnt/ws-fast/sc2res/*
+  - /mnt/ws-fast/battlenet-prefix/pfx/drive_c/users/steamuser/*
