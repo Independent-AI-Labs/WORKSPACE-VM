@@ -10,9 +10,10 @@ import type {
   TurnFact,
   Verdict,
 } from "./types.ts";
+import { ESCALATION_LIMIT } from "./types.ts";
+import { ESCALATION_LINE } from "./prompt.ts";
 
 const PHASES: readonly Phase[] = ["IDLE", "OBSERVING", "CLASSIFYING", "CONTINUING", "ERROR"];
-const ESCALATION_LIMIT = 3;
 const BLOCKER_SOURCES = ["operator-handoff", "agent-blocked"] as const;
 type EventType = ModerationEvent["type"];
 
@@ -176,11 +177,11 @@ function onVerdict(state: ModerationState, verdict: Verdict, agentMode: AgentMod
     return result(terminal, [decision("moderation-user-stop"), trace(verdict, agentMode), toast("user-stop")]);
   }
   if (state.phase === "CLASSIFYING" && state.consecutiveNoProgressCount >= ESCALATION_LIMIT) {
-    return result({ ...terminal, phase: "IDLE" }, [decision("moderation-escalated"), toast("escalated")]);
+    return result({ ...terminal, phase: "IDLE" }, [decision("moderation-escalated"), traceLine(ESCALATION_LINE), toast("escalated")]);
   }
   const count = verdict.decision === "AGENT_STALLED" ? state.consecutiveNoProgressCount + 1 : state.consecutiveNoProgressCount;
   if (count >= ESCALATION_LIMIT) {
-    return result({ ...state, phase: "IDLE", consecutiveNoProgressCount: count, inflightAssistantID: null }, [decision("moderation-escalated"), toast("escalated")]);
+    return result({ ...state, phase: "IDLE", consecutiveNoProgressCount: count, inflightAssistantID: null }, [decision("moderation-escalated"), traceLine(ESCALATION_LINE), toast("escalated")]);
   }
   return result({ ...state, phase: "CONTINUING", consecutiveNoProgressCount: count }, [decision("moderation-continue"), trace(verdict, agentMode), toast("continuing"), sendContinuation(verdict, agentMode)]);
 }
@@ -247,6 +248,10 @@ function decision(decisionType: DecisionType, reason?: string): Effect {
 
 function trace(verdict?: Verdict, agentMode?: AgentMode): Effect {
   return agentMode === undefined ? { type: "WRITE_TRACE", verdict } : { type: "WRITE_TRACE", verdict, agentMode };
+}
+
+function traceLine(line: string): Effect {
+  return { type: "WRITE_TRACE", line };
 }
 
 function toast(kind: ToastKind): Effect {

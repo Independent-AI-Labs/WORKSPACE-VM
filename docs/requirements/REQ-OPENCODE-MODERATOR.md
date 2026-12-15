@@ -282,8 +282,10 @@ The classifier SHALL apply this order and stop at the first match.
 60. `AGENT_STOPPED` SHALL reset the no-progress count.
 61. `AGENT_CONTINUING` SHALL reset the no-progress count.
 62. `AGENT_STALLED` SHALL increment the no-progress count.
-63. Three consecutive `AGENT_STALLED` verdicts in one cycle SHALL stop automatic
-    continuation and record `moderation-escalated`.
+63. When the no-progress count reaches the configured escalation limit
+    (`ESCALATION_LIMIT`), the moderator SHALL stop automatic continuation,
+    record `moderation-escalated`, and write one passive status line to the
+    transcript.
 64. Every moderated agent mode SHALL append one mode-specific message to the
     classifier input. The mode SHALL select the judgment rule and the
     corrective prompt. It SHALL NOT override a classifier verdict.

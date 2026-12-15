@@ -793,7 +793,7 @@ fails, the recorded selector is the last attempted selector.
 | `AGENT_STOPPED` | one status line | none | user-stop | idle |
 | `root-handoff` | one status line | none | operator handoff | idle with blocker |
 | `blocker-discussion` | none | none | none | idle with blocker |
-| `moderation-escalated` | none | none | escalated | idle |
+| `moderation-escalated` | one status line | none | escalated | idle |
 | `moderation-error` | none | none | error | error |
 
 The mode corrective prompt is the build work prompt in `build` mode and the
@@ -838,8 +838,10 @@ The operator-handoff line comes from `operator.txt`.
 
 `AGENT_STALLED` increments the no-progress count.
 
-At a count of three in one cycle, the moderator stops automatic continuation and
-records `moderation-escalated`.
+At the configured escalation limit (`ESCALATION_LIMIT`) in one cycle, the
+moderator stops automatic continuation, records `moderation-escalated`, and
+writes the status line (`ESCALATION_LINE`) to the transcript with the classifier
+footer.
 
 A new real user message resets the count.
 

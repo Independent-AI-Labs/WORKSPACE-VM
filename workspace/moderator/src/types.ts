@@ -8,6 +8,8 @@ export type VerdictDecision = "AGENT_COMPLETE" | "AGENT_CONTINUING" | "AGENT_STA
 
 export type ReasonCode = "WORK_COMPLETE" | "WORK_REMAINS" | "NO_PROGRESS" | "AWAITING_USER" | "AWAITING_OPERATOR" | "USER_STOP";
 
+export const ESCALATION_LIMIT = 9;
+
 export interface Blocker {
   source: BlockerSource;
   originUserID: string | null;
@@ -122,7 +124,7 @@ export type ToastKind = "checking" | "complete" | "agent-blocked" | "user-stop" 
 export type Effect =
   | { type: "LOAD_CONTEXT" }
   | { type: "CLASSIFY" }
-  | { type: "WRITE_TRACE"; verdict?: Verdict; agentMode?: AgentMode }
+  | { type: "WRITE_TRACE"; verdict?: Verdict; agentMode?: AgentMode; line?: string }
   | { type: "SEND_CONTINUATION"; verdict: Verdict; agentMode: AgentMode }
   | { type: "VERIFY_PROMPT"; agentMode: AgentMode }
   | { type: "SHOW_TOAST"; kind: ToastKind }

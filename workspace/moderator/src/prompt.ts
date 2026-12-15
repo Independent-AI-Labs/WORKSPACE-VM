@@ -1,4 +1,4 @@
-import type { AgentMode, ReasonCode, VerdictDecision } from "./types.ts";
+import { ESCALATION_LIMIT, type AgentMode, type ReasonCode, type VerdictDecision } from "./types.ts";
 
 export const CLASSIFIER_SYSTEM_PROMPT = `You are the response moderator.
 
@@ -86,6 +86,8 @@ export const STATUS_COMPLETE = "✅ Automated Moderation: work completion verifi
 export const STATUS_USER_STOP = "⏹️ Automated Moderation: halt acknowledged; automation stood down.";
 
 export const STATUS_AWAITING_USER = "❔ Automated Moderation: awaiting user input.";
+
+export const ESCALATION_LINE = `⏹️ Automated Moderation: ${ESCALATION_LIMIT} stalled decisions stopped continuation.`;
 
 export function modeMessage(mode: AgentMode): string {
   if (mode === "answer") return "The agent is answering a user question. Judge only whether the question was answered; earlier build todos do not require work.";

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createInitialState, isValidState, normalizeRestoredState, transition } from "../src/fsm.ts";
-import type { ModerationState, TurnFact, Verdict } from "../src/types.ts";
+import { ESCALATION_LIMIT, type ModerationState, type TurnFact, type Verdict } from "../src/types.ts";
 
 const turn: TurnFact = {
   assistantID: "a1",
@@ -59,16 +59,20 @@ test("answer mode does not override a blocker", () => {
   assert.ok(result.effects.some((effect) => effect.type === "WRITE_TRACE"));
 });
 
-test("three stalled verdicts escalate", () => {
+test("escalation limit stalled verdicts escalate with a transcript trail", () => {
   let state = observing();
   state = transition(state, { type: "CONTEXT_LOADED", turn, originUserID: "u1", todos: [] }).state;
-  state = transition(state, verdictEvent("AGENT_STALLED", "NO_PROGRESS")).state;
-  state = { ...state, phase: "CLASSIFYING", inflightAssistantID: "a2" };
-  state = transition(state, verdictEvent("AGENT_STALLED", "NO_PROGRESS")).state;
-  state = { ...state, phase: "CLASSIFYING", inflightAssistantID: "a3" };
+  for (let i = 0; i < ESCALATION_LIMIT - 1; i += 1) {
+    state = transition(state, verdictEvent("AGENT_STALLED", "NO_PROGRESS")).state;
+    state = { ...state, phase: "CLASSIFYING", inflightAssistantID: `a${i + 2}` };
+  }
   const result = transition(state, verdictEvent("AGENT_STALLED", "NO_PROGRESS"));
   assert.equal(result.state.phase, "IDLE");
   assert.ok(result.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "escalated"));
+  const trail = result.effects.find((effect) => effect.type === "WRITE_TRACE");
+  assert.equal(trail?.type, "WRITE_TRACE");
+  if (trail?.type !== "WRITE_TRACE") throw new Error("missing escalation trace");
+  assert.match(trail.line ?? "", new RegExp(`^⏹️ Automated Moderation: ${ESCALATION_LIMIT} stalled decisions stopped continuation\\.$`));
 });
 
 test("compaction toggles durable flag", () => {

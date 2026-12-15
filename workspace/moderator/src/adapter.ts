@@ -19,6 +19,7 @@ import {
 } from "./context.ts";
 import { createInitialState, isValidState, normalizeRestoredState, transition } from "./fsm.ts";
 import { continuationLine, continuationNote, OPERATOR_LINE, rulingText, statusLine } from "./prompt.ts";
+import { ESCALATION_LIMIT } from "./types.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { createToastQueue, type ToastBody } from "./toast-queue.ts";
 import type {
@@ -166,7 +167,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     if (effect.type === "LOAD_CONTEXT") return loadContext(sessionID, session);
     if (effect.type === "CLASSIFY") return classifyContext(sessionID, session);
     if (effect.type === "WRITE_TRACE") {
-      await writeTrace(sessionID, session, effect.verdict, undefined, effect.agentMode);
+      await writeTrace(sessionID, session, effect.verdict, undefined, effect.agentMode, effect.line);
       return { type: "TRACE_PERSISTED" };
     }
     if (effect.type === "SEND_CONTINUATION") {
@@ -233,11 +234,13 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     }
   };
 
-  const writeTrace = async (sessionID: string, session: Session, verdict: Verdict | undefined, errorText?: string, agentMode: AgentMode = "build"): Promise<void> => {
-    const line = errorText !== undefined
-      ? `⚠️ Automated Moderation: ${errorText}`
-      : verdict === undefined ? OPERATOR_LINE : statusLine(verdict, agentMode);
-    const text = rulingText(line, verdict === undefined ? "" : session.lastSelector);
+  const writeTrace = async (sessionID: string, session: Session, verdict: Verdict | undefined, errorText?: string, agentMode: AgentMode = "build", lineOverride?: string): Promise<void> => {
+    const line = lineOverride !== undefined
+      ? lineOverride
+      : errorText !== undefined
+        ? `⚠️ Automated Moderation: ${errorText}`
+        : verdict === undefined ? OPERATOR_LINE : statusLine(verdict, agentMode);
+    const text = rulingText(line, lineOverride !== undefined || verdict !== undefined ? session.lastSelector : "");
     const response = await input.client.session.prompt({ path: { id: sessionID }, body: { noReply: true, parts: [{ type: "text", text }] } });
     const id = response.data?.info?.id;
     if (typeof id === "string") session.moderatorMessageIDs.add(id);
@@ -485,7 +488,7 @@ function toast(kind: ToastKind, errorText: string | null): ToastBody {
     "user-stop": { title: "Moderator: stop", message: "Automation stood down.", variant: "info", duration: 8000 },
     "operator-handoff": { title: "Moderator: operator handoff", message: "A privileged command requires operator action.", variant: "warning", duration: 8000 },
     continuing: { title: "Moderator: continuing", message: "Prompting the agent to continue.", variant: "warning", duration: 8000 },
-    escalated: { title: "Moderator: escalation", message: "Three stalled decisions stopped continuation.", variant: "error", duration: 12000 },
+    escalated: { title: "Moderator: escalation", message: `${ESCALATION_LIMIT} stalled decisions stopped continuation.`, variant: "error", duration: 12000 },
     error: { title: "Moderator failed", message: errorText ?? "Moderation failed.", variant: "error", duration: 12000 },
   };
   return table[kind];
