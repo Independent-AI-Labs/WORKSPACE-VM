@@ -985,7 +985,7 @@ The replay flow:
 1. Restore the session state before building context.
 2. Select the newest terminal assistant from the visible client message list.
 3. `--run-mod` reverts the first moderator message after that assistant, which hides it and every message after it, including the last moderation message. `--run-mod-force` does not.
-4. Re-read the visible message list after the revert and build context from it. Enqueue `REPLAY` from `IDLE` or `ERROR`. Do not synthesize `STATUS_BUSY`. Call `LLM.generate` in-process.
+4. Re-read the visible message list after the revert, scope it through the selected terminal assistant, and build context from it. Enqueue `REPLAY` from `IDLE` or `ERROR`. Do not synthesize `STATUS_BUSY`. Call `LLM.generate` in-process.
 5. Apply section 8.5 or 8.6. Continuation is one `promptAsync` with two parts, both carrying `metadata.moderation`.
 6. Append a `REPLAY` audit record.
 

@@ -373,7 +373,8 @@ The classifier SHALL apply this order and stop at the first match.
     assistant, hiding it and every message after it including the last
     moderation message, then re-read the visible list and apply section 4.6.
     `--run-mod-force` SHALL apply section 4.6 without revert. Both explicit
-    commands SHALL reclassify the stored verdict.
+    commands SHALL reclassify the stored verdict. Messages after the selected
+    terminal assistant SHALL NOT enter the replay context.
 95. Continuation SHALL be one `promptAsync` message with the two parts required by rules 55 and 56.
 96. A reclassified replay SHALL write a `REPLAY` audit record and SHALL call
     `LLM.generate`. A replay failure SHALL show a toast and write an audit

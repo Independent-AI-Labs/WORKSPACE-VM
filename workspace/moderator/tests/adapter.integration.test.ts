@@ -252,6 +252,21 @@ test("replay ignores reverted messages and re-judges the visible assistant", asy
   assert.equal(value.continuations, 0);
 });
 
+test("replay judges the newest terminal assistant when a newer response is unfinished", async () => {
+  const value = memory("done", "AGENT_COMPLETE", "WORK_COMPLETE");
+  const store = value.client.session.messages as () => Promise<{ data: MessageFact[] }>;
+  const list = (await store()).data;
+  list.push({ info: { id: "zz", role: "assistant", parentID: "a1", time: { created: 3 } }, parts: [{ type: "text", text: "" }] });
+  const root = await mkdtemp(join(tmpdir(), "moderator-test-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  const adapter = createModeratorAdapter({ client: value.client, generate: value.generate }, [{ providerID: "p", modelID: "m" }]);
+  await adapter.replay("s4", false);
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  assert.equal(value.traces.length, 1);
+  assert.equal(value.traces[0]?.includes("Classifier Decision (m)"), true);
+  assert.equal(value.toasts.some((text) => text.includes("no finished assistant")), false);
+});
+
 test("replay hides every moderation message after the judged assistant", async () => {
   const value = memory("more work remains", "AGENT_CONTINUING", "WORK_REMAINS");
   const store = value.client.session.messages as () => Promise<{ data: MessageFact[] }>;

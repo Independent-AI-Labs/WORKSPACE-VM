@@ -15,6 +15,8 @@ import {
   isPlan,
   isTerminal,
   newestModeratedAssistant,
+  newestTerminalAssistant,
+  messagesThroughAssistant,
   realUserAncestor,
 } from "./context.ts";
 import { createInitialState, isValidState, normalizeRestoredState, transition } from "./fsm.ts";
@@ -200,14 +202,12 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     const abort = new AbortController();
     session.abort = abort;
     try {
-      const [messages, todoResult] = await Promise.all([
-        loadMessages(input.client, sessionID),
-        input.client.session.todo({ path: { id: sessionID } }),
-      ]);
-      const todos = requireData(todoResult, "moderator session.todo");
-      const newest = newestModeratedAssistant(messages);
+      const messages = await loadMessages(input.client, sessionID);
+      const todos = requireData(await input.client.session.todo({ path: { id: sessionID } }), "moderator session.todo");
+      const visible = session.replayInFlight ? messagesThroughAssistant(messages, context.turn.assistantID ?? undefined) : messages;
+      const newest = newestModeratedAssistant(visible);
       if (newest?.info.id !== context.turn.assistantID) throw new Error("moderator classification target is no longer newest");
-      const loaded = buildContext(messages, todos, session);
+      const loaded = buildContext(visible, todos, session);
       if (!loaded.turn.terminal) throw new Error("moderator classification target is not terminal");
       if (loaded.turn.assistantError) throw new Error("moderator classification target has an error");
       if (loaded.turn.userNewer) throw new Error("moderator classification target is superseded by a newer user message");
@@ -338,9 +338,8 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
       session.abort?.abort();
       session.abort = null;
       const messages = await loadMessages(input.client, sessionID);
-      const assistant = newestModeratedAssistant(messages);
+      const assistant = newestTerminalAssistant(messages);
       if (assistant?.info.id === undefined) throw new Error("moderator replay found no completed assistant response");
-      if (!isTerminal(assistant)) throw new Error(`moderator replay found no finished assistant: finish=${String(assistant.info.finish)}`);
       if (!force) {
         const assistantIndex = messages.findIndex((message) => message.info.id === assistant.info.id);
         const trace = messages.slice(assistantIndex + 1).find((message) => isInjectedUser(message));
@@ -349,7 +348,8 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
         }
       }
       const todos = requireData(await input.client.session.todo({ path: { id: sessionID } }), "moderator session.todo");
-      const loaded = buildContext(await loadMessages(input.client, sessionID), todos, session, true);
+      const visible = messagesThroughAssistant(await loadMessages(input.client, sessionID), assistant.info.id);
+      const loaded = buildContext(visible, todos, session, true);
       session.context = loaded;
       enqueue(sessionID, { type: "REPLAY", turn: loaded.turn });
     } catch (error) {
