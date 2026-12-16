@@ -435,9 +435,11 @@ An effect failure produces `EFFECT_ERROR`.
 
 ### 8.5 Continuation
 
-1. `SEND_CONTINUATION` sends one message with two parts:
+1. `SEND_CONTINUATION` sends one message with two base parts and, when the
+   current todo list is non-empty, a third part:
    - synthetic directive
    - visible note
+   - visible todo list (`formatTodoList`)
 2. In `build` mode the directive tells the agent to continue the unfinished
    work and report a blocker when progress needs the user or an operator.
 3. In `answer` mode the directive tells the agent to answer the user's
@@ -451,7 +453,9 @@ An effect failure produces `EFFECT_ERROR`.
 
 ### 8.6 Trace
 
-1. `WRITE_TRACE` sends one passive status line with `noReply`.
+1. `WRITE_TRACE` sends one passive status line with `noReply`. Work-remains
+   traces (`AGENT_CONTINUING`, `AGENT_STALLED`, escalation) append the current
+   todo list before the classifier footer when it is non-empty.
 2. The adapter records the created message identity.
 3. Moderator message identities are excluded from real user context.
 4. Enqueue `TRACE_PERSISTED`.
@@ -563,6 +567,9 @@ The part has `synthetic: true` and no persisted form.
 The hook runs on every provider turn. It keeps no state across turns.
 
 The note is bounded to 16384 bytes. An oversized note fails startup.
+
+The configured note tells the agent to track current work with the `todowrite`
+tool.
 
 ## 10. Classifier
 
@@ -840,8 +847,8 @@ The operator-handoff line comes from `operator.txt`.
 
 At the configured escalation limit (`ESCALATION_LIMIT`) in one cycle, the
 moderator stops automatic continuation, records `moderation-escalated`, and
-writes the status line (`ESCALATION_LINE`) to the transcript with the classifier
-footer.
+writes the status line (`ESCALATION_LINE`), the current todo list when
+non-empty, and the classifier footer to the transcript.
 
 A new real user message resets the count.
 

@@ -1,4 +1,4 @@
-import { ESCALATION_LIMIT, type AgentMode, type ReasonCode, type VerdictDecision } from "./types.ts";
+import { ESCALATION_LIMIT, type AgentMode, type ReasonCode, type TodoFact, type VerdictDecision } from "./types.ts";
 
 export const CLASSIFIER_SYSTEM_PROMPT = `You are the response moderator.
 
@@ -112,6 +112,20 @@ export function statusLine(verdict: { decision: VerdictDecision; reasonCode: Rea
   }
   if (verdict.decision === "AGENT_CONTINUING" || verdict.decision === "AGENT_STALLED") return continuationLine(mode);
   throw new Error(`moderator status line received invalid decision '${String(verdict.decision)}'`);
+}
+
+export function formatTodoList(todos: readonly TodoFact[]): string {
+  if (todos.length === 0) return "";
+  const lines = todos.map((todo) => {
+    const mark = todo.status === "completed" ? "x" : todo.status === "in_progress" ? "~" : " ";
+    return `- [${mark}] ${todo.content ?? "(untitled)"}`;
+  });
+  return ["Current todo list:", ...lines].join("\n");
+}
+
+export function withTodoBlock(line: string, todos: readonly TodoFact[], enabled: boolean): string {
+  const block = enabled ? formatTodoList(todos) : "";
+  return block.length > 0 ? `${line}\n\n${block}` : line;
 }
 
 export function rulingText(line: string, selector: string): string {

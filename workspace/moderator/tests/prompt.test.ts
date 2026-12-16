@@ -6,6 +6,7 @@ import {
   CLASSIFIER_SYSTEM_PROMPT,
   CONTINUATION_LINE,
   CONTINUATION_NOTE,
+  formatTodoList,
   modeMessage,
   OPERATOR_LINE,
   rulingText,
@@ -68,4 +69,17 @@ test("delivered work with caveats is complete and a verification source is not a
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /A delivered result with caveats or unverified details is still complete; caveats are not remaining work/);
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /Work remains means open todos or an explicit not-done item for the current request, not caveats about delivered work/);
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /Naming the file or check that would verify the answer is not a question to the user/);
+});
+
+test("todo list renders with status markers and omits when empty", () => {
+  assert.equal(formatTodoList([]), "");
+  assert.equal(
+    formatTodoList([
+      { content: "Strip tags", status: "in_progress" },
+      { content: "Commit", status: "pending" },
+      { content: "Audit greps", status: "completed" },
+      { content: "Untitled" },
+    ]),
+    "Current todo list:\n- [~] Strip tags\n- [ ] Commit\n- [x] Audit greps\n- [ ] Untitled",
+  );
 });

@@ -73,6 +73,19 @@ test("escalation limit stalled verdicts escalate with a transcript trail", () =>
   assert.equal(trail?.type, "WRITE_TRACE");
   if (trail?.type !== "WRITE_TRACE") throw new Error("missing escalation trace");
   assert.match(trail.line ?? "", new RegExp(`^⏹️ Automated Moderation: ${ESCALATION_LIMIT} stalled decisions stopped continuation\\.$`));
+  assert.equal(trail.withTodos, true);
+});
+
+test("work-remains rulings request todos and complete does not", () => {
+  const classifying = transition(observing(), { type: "CONTEXT_LOADED", turn, originUserID: "u1", todos: [] }).state;
+  const continuing = transition(classifying, verdictEvent("AGENT_CONTINUING", "WORK_REMAINS"));
+  const contTrace = continuing.effects.find((effect) => effect.type === "WRITE_TRACE");
+  if (contTrace?.type !== "WRITE_TRACE") throw new Error("missing continuing trace");
+  assert.equal(contTrace.withTodos, true);
+  const complete = transition(classifying, verdictEvent("AGENT_COMPLETE", "WORK_COMPLETE"));
+  const completeTrace = complete.effects.find((effect) => effect.type === "WRITE_TRACE");
+  if (completeTrace?.type !== "WRITE_TRACE") throw new Error("missing complete trace");
+  assert.equal(completeTrace.withTodos, undefined);
 });
 
 test("compaction toggles durable flag", () => {

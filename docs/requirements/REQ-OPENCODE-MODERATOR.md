@@ -286,6 +286,11 @@ The classifier SHALL apply this order and stop at the first match.
     (`ESCALATION_LIMIT`), the moderator SHALL stop automatic continuation,
     record `moderation-escalated`, and write one passive status line to the
     transcript.
+63a. `AGENT_CONTINUING`, `AGENT_STALLED`, and escalation SHALL append the
+     current todo list, when non-empty, to the transcript status line before
+     the classifier footer and to the continuation prompt as a moderation part.
+     The list SHALL use `Current todo list:` with one `- [ ]`, `- [~]`, or
+     `- [x]` line per todo by status.
 64. Every moderated agent mode SHALL append one mode-specific message to the
     classifier input. The mode SHALL select the judgment rule and the
     corrective prompt. It SHALL NOT override a classifier verdict.
@@ -568,6 +573,8 @@ The moderator is accepted when all of these are true.
 187. The plugin SHALL append `Moderator (user-note): <file contents>` as a
      synthetic text part to every user message in the in-memory request
      projection for every provider turn.
+187a. The configured user note SHALL instruct the agent to track current work
+      with the `todowrite` tool.
 188. The injected part SHALL NOT be written to session storage or the persisted
      transcript.
 189. The note SHALL be bounded to 16384 bytes. An oversized note SHALL be a

@@ -18,7 +18,7 @@ import {
   realUserAncestor,
 } from "./context.ts";
 import { createInitialState, isValidState, normalizeRestoredState, transition } from "./fsm.ts";
-import { continuationLine, continuationNote, OPERATOR_LINE, rulingText, statusLine } from "./prompt.ts";
+import { continuationLine, continuationNote, formatTodoList, OPERATOR_LINE, rulingText, statusLine, withTodoBlock } from "./prompt.ts";
 import { ESCALATION_LIMIT } from "./types.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { createToastQueue, type ToastBody } from "./toast-queue.ts";
@@ -167,7 +167,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     if (effect.type === "LOAD_CONTEXT") return loadContext(sessionID, session);
     if (effect.type === "CLASSIFY") return classifyContext(sessionID, session);
     if (effect.type === "WRITE_TRACE") {
-      await writeTrace(sessionID, session, effect.verdict, undefined, effect.agentMode, effect.line);
+      await writeTrace(sessionID, session, effect.verdict, undefined, effect.agentMode, effect.line, effect.withTodos === true);
       return { type: "TRACE_PERSISTED" };
     }
     if (effect.type === "SEND_CONTINUATION") {
@@ -234,12 +234,13 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     }
   };
 
-  const writeTrace = async (sessionID: string, session: Session, verdict: Verdict | undefined, errorText?: string, agentMode: AgentMode = "build", lineOverride?: string): Promise<void> => {
-    const line = lineOverride !== undefined
+  const writeTrace = async (sessionID: string, session: Session, verdict: Verdict | undefined, errorText?: string, agentMode: AgentMode = "build", lineOverride?: string, withTodos = false): Promise<void> => {
+    const rawLine = lineOverride !== undefined
       ? lineOverride
       : errorText !== undefined
         ? `⚠️ Automated Moderation: ${errorText}`
         : verdict === undefined ? OPERATOR_LINE : statusLine(verdict, agentMode);
+    const line = withTodoBlock(rawLine, session.context?.todos ?? [], withTodos);
     const text = rulingText(line, lineOverride !== undefined || verdict !== undefined ? session.lastSelector : "");
     const response = await input.client.session.prompt({ path: { id: sessionID }, body: { noReply: true, parts: [{ type: "text", text }] } });
     const id = response.data?.info?.id;
@@ -255,15 +256,13 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
       throw new Error("moderator continuation was not sent because a moderator continuation already follows the assistant");
     }
     const text = rulingText(continuationLine(agentMode), session.lastSelector);
-    const response = await input.client.session.promptAsync({
-      path: { id: sessionID },
-      body: {
-        parts: [
-          { type: "text", text, synthetic: true, metadata: { moderation: true } },
-          { type: "text", text: continuationNote(agentMode), metadata: { moderation: true } },
-        ],
-      },
-    });
+    const todosText = formatTodoList(session.context?.todos ?? []);
+    const parts = [
+      { type: "text", text, synthetic: true, metadata: { moderation: true } },
+      { type: "text", text: continuationNote(agentMode), metadata: { moderation: true } },
+      ...(todosText.length > 0 ? [{ type: "text", text: todosText, metadata: { moderation: true } }] : []),
+    ];
+    const response = await input.client.session.promptAsync({ path: { id: sessionID }, body: { parts } });
     const id = messageID(response);
     if (id !== null) session.moderatorMessageIDs.add(id);
   };

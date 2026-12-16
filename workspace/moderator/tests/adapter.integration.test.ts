@@ -23,7 +23,13 @@ interface Memory {
   toasts: string[];
 }
 
-function memory(response: string, decision: string, reason: string, agent = "build"): Memory & { generate: (call: unknown) => Promise<{ toolInput: Record<string, string> }> } {
+function memory(
+  response: string,
+  decision: string,
+  reason: string,
+  agent = "build",
+  todos: Array<{ status?: string; content?: string }> = [],
+): Memory & { generate: (call: unknown) => Promise<{ toolInput: Record<string, string> }> } {
   const traces: string[] = [];
   const toasts: string[] = [];
   const continuationParts: string[] = [];
@@ -45,7 +51,7 @@ function memory(response: string, decision: string, reason: string, agent = "bui
       },
       async messages() { return { data: messages }; },
       async get() { return { data: revertMessageID === undefined ? {} : { revert: { messageID: revertMessageID } } }; },
-      async todo() { return { data: [] }; },
+      async todo() { return { data: todos }; },
       async revert(input: { body: { messageID: string } }) {
         revertMessageID = input.body.messageID;
         return {};
@@ -115,6 +121,29 @@ test("unfinished response continues", async () => {
   await run(value);
   assert.equal(value.continuations, 1);
   assert.equal(value.traces.length, 1);
+});
+
+test("work-remains continuation and trace include the current todo list", async () => {
+  const todos = [
+    { status: "in_progress", content: "Step one" },
+    { status: "pending", content: "Step two" },
+  ];
+  const value = memory("more work remains", "AGENT_CONTINUING", "WORK_REMAINS", "build", todos);
+  await run(value);
+  assert.equal(value.continuations, 1);
+  assert.equal(value.traces[0]?.includes("Current todo list:"), true);
+  assert.equal(value.traces[0]?.includes("- [~] Step one"), true);
+  assert.equal(value.continuationParts.includes("Current todo list:\n- [~] Step one\n- [ ] Step two"), true);
+});
+
+test("complete and empty-todo rulings omit the todo list", async () => {
+  const complete = memory("done", "AGENT_COMPLETE", "WORK_COMPLETE", "build", [{ status: "pending", content: "Step one" }]);
+  await run(complete);
+  assert.equal(complete.traces[0]?.includes("Current todo list:"), false);
+  const continuing = memory("more work remains", "AGENT_CONTINUING", "WORK_REMAINS");
+  await run(continuing);
+  assert.equal(continuing.traces[0]?.includes("Current todo list:"), false);
+  assert.equal(continuing.continuationParts.some((text) => text.includes("Current todo list:")), false);
 });
 
 test("answer mode continuation uses the answer directive", async () => {

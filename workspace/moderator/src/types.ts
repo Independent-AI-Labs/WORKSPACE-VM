@@ -124,7 +124,7 @@ export type ToastKind = "checking" | "complete" | "agent-blocked" | "user-stop" 
 export type Effect =
   | { type: "LOAD_CONTEXT" }
   | { type: "CLASSIFY" }
-  | { type: "WRITE_TRACE"; verdict?: Verdict; agentMode?: AgentMode; line?: string }
+  | { type: "WRITE_TRACE"; verdict?: Verdict; agentMode?: AgentMode; line?: string; withTodos?: boolean }
   | { type: "SEND_CONTINUATION"; verdict: Verdict; agentMode: AgentMode }
   | { type: "VERIFY_PROMPT"; agentMode: AgentMode }
   | { type: "SHOW_TOAST"; kind: ToastKind }
