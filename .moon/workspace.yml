@@ -46,6 +46,9 @@ vcs:
   client: 'git'
   defaultBranch: 'main'
 
+experiments:
+  nativeFileHashing: true
+
 pipeline:
   cacheLifetime: '7 days'
 
