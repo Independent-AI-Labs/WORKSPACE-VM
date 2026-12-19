@@ -1,0 +1,90 @@
+import { appendDecision, auditRecord, sessionDirectory } from "./audit.ts";
+import type { ContextRetryStatus } from "./classifier.ts";
+import type { ToastBody } from "./toast-queue.ts";
+import type { ModerationEvent, ModerationState, ToastKind, TransitionResult } from "./types.ts";
+
+export function record(event: ModerationEvent, previous: ModerationState, result: TransitionResult, effectResults: unknown[]): Record<string, unknown> {
+  const verdict = event.type === "VERDICT" ? event.verdict : null;
+  const capture = event.type === "VERDICT" ? event.capture : null;
+  const error = event.type === "EFFECT_ERROR" ? event.error : null;
+  return auditRecord({
+    sessionID: event.sessionID ?? "",
+    assistantID: previous.inflightAssistantID,
+    event: event.type,
+    decision: decisionOf(result),
+    reason: verdict?.reasonCode ?? decisionReason(result),
+    previousPhase: result.transition.previousPhase,
+    nextPhase: result.transition.nextPhase,
+    ignored: result.ignored,
+    verdict,
+    capture,
+    error,
+    effects: result.effects,
+    effectResults,
+    previousState: previous,
+    stateSnapshot: result.state,
+  });
+}
+
+function decisionOf(result: TransitionResult): string {
+  const effect = result.effects.find((entry) => entry.type === "WRITE_DECISION");
+  return effect?.type === "WRITE_DECISION" ? effect.decisionType : "ignored-outside-phase";
+}
+
+function decisionReason(result: TransitionResult): string | null {
+  const effect = result.effects.find((entry) => entry.type === "WRITE_DECISION");
+  return effect?.type === "WRITE_DECISION" ? effect.reason ?? null : null;
+}
+
+export function messageID(response: unknown): string | null {
+  if (typeof response !== "object" || response === null) return null;
+  const data = (response as { data?: { info?: { id?: unknown } } }).data;
+  return typeof data?.info?.id === "string" ? data.info.id : null;
+}
+
+export async function failClosed(sessionID: string, error: unknown): Promise<void> {
+  const message = error instanceof Error ? error.message : String(error);
+  await appendDecision(sessionDirectory(sessionID), {
+    timestamp: new Date().toISOString(),
+    schemaVersion: 1,
+    sessionID,
+    assistantID: null,
+    event: "EFFECT_ERROR",
+    decision: "moderation-error",
+    reason: null,
+    previousPhase: "ERROR",
+    nextPhase: "ERROR",
+    ignored: false,
+    verdict: null,
+    capture: null,
+    error: message,
+    effects: [],
+    effectResults: [],
+    previousState: null,
+    stateSnapshot: null,
+  });
+}
+
+export function contextRetryToast(status: ContextRetryStatus, maxAttempts: number): ToastBody {
+  return {
+    title: "Moderator: retrying",
+    message: `Context limit exceeded; retrying with ${status.limit} tokens (attempt ${status.attempt}/${maxAttempts}).`,
+    variant: "warning",
+    duration: 4000,
+  };
+}
+
+export function toast(kind: ToastKind, errorText: string | null): ToastBody {
+  const table: Record<ToastKind, ToastBody> = {
+    checking: { title: "Moderator", message: "Checking the completed response.", variant: "info", duration: 2000 },
+    complete: { title: "Moderator: complete", message: "Work completion verified.", variant: "success", duration: 8000 },
+    "agent-blocked": { title: "Moderator: blocked", message: "The agent is waiting for user or operator input.", variant: "warning", duration: 8000 },
+    "user-stop": { title: "Moderator: stop", message: "Automation stood down.", variant: "info", duration: 8000 },
+    "operator-handoff": { title: "Moderator: operator handoff", message: "A privileged command requires operator action.", variant: "warning", duration: 8000 },
+    continuing: { title: "Moderator: continuing", message: "Prompting the agent to continue.", variant: "warning", duration: 8000 },
+    aligning: { title: "Moderator: task alignment", message: "The no-progress limit was reached; checking task alignment.", variant: "warning", duration: 8000 },
+    aligned: { title: "Moderator: task aligned", message: "Task Alignment guidance is ready.", variant: "info", duration: 8000 },
+    error: { title: "Moderator failed", message: errorText ?? "Moderation failed.", variant: "error", duration: 12000 },
+  };
+  return table[kind];
+}

@@ -1,0 +1,56 @@
+{
+  "models": [
+    {
+      "providerID": "workspace-gw-alibaba-token-plan-passthrough",
+      "modelID": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "providerID": "workspace-gw-opencode-go-api-key",
+      "modelID": "deepseek-v4.1-flash-1214"
+    },
+    {
+      "providerID": "workspace-gw-opencode-go-api-key",
+      "modelID": "gpt-5.6-luna"
+    }
+  ],
+  "modelDefaults": {
+    "attempts": 3,
+    "retryDelayMs": 1000
+  },
+  "reasoningEffort": "low",
+  "timeouts": {
+    "classifierMs": 90000,
+    "pathAccessMs": 90000,
+    "alignmentStepMs": 90000
+  },
+  "retries": {
+    "classifierTimeoutCycles": 3,
+    "contextLimitAttempts": 3,
+    "continuationVerifyAttempts": 20,
+    "continuationVerifyIntervalMs": 100
+  },
+  "limits": {
+    "contextTokens": 32768,
+    "toolOutputChars": 1024,
+    "alignmentSteps": 256,
+    "escalationLimit": 32,
+    "goalBytes": 16384,
+    "userNoteBytes": 16384
+  },
+  "alignmentTools": {
+    "maxOutputChars": 24000,
+    "maxGlobResults": 200,
+    "maxGrepMatches": 100,
+    "maxGrepFileBytes": 1000000,
+    "webFetchTimeoutMs": 15000,
+    "webSearchTimeoutMs": 25000
+  },
+  "pathAccess": {
+    "batchWindowMs": 400,
+    "cacheFloorMs": 300000,
+    "dedupTtlMs": 600000
+  },
+  "toasts": {
+    "maxPending": 16
+  }
+}

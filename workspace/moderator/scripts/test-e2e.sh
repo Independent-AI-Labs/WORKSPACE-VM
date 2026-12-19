@@ -12,9 +12,11 @@ if [[ ! -f package.json ]] || ! grep -q '"name": "moderator"' package.json; then
     exit 1
 fi
 
-if [[ ! -f tests/e2e/transcripts.test.ts ]]; then
-    echo "moderator e2e: tests/e2e/transcripts.test.ts is missing" >&2
+shopt -s nullglob
+files=(tests/e2e/*.test.ts)
+if [[ ${#files[@]} -eq 0 ]]; then
+    echo "moderator e2e: no e2e test files found in $(pwd)/tests/e2e" >&2
     exit 1
 fi
 
-exec node --experimental-strip-types --experimental-transform-types --import ./tests/register-ts.mjs --test --test-concurrency=1 tests/e2e/transcripts.test.ts
+exec node --experimental-strip-types --experimental-transform-types --import ./tests/register-ts.mjs --test --test-concurrency=1 "${files[@]}"

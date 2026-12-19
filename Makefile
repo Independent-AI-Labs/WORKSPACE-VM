@@ -668,6 +668,14 @@ update: ## Update workspace via moon - walks every project topologically (^:upda
 update-oc: require-non-root ## Update opencode in the checkout-owned platform boot directory
 	$(SCRIPT_BASH) workspace/scripts/bootstrap/bootstrap_opencode.sh
 
+SHARD_BACKUP_DIR ?= /mnt/ws-backup
+
+.PHONY: rotate-shard
+rotate-shard: ## Back up this repo's OpenCode DB shard to ws-backup and create a fresh shard
+	$(SCRIPT_BASH) workspace/scripts/rotate-opencode-shard.sh \
+		--repo-root "$(patsubst %/,%,$(MAKEFILE_DIR))" \
+		--backup-dir "$(SHARD_BACKUP_DIR)"
+
 .PHONY: ocb build-ocb
 ocb: build-ocb ## Optional source build alias; leaves npm-installed 'oc' untouched
 build-ocb: ## Build opencode from source with the package version and latest channel

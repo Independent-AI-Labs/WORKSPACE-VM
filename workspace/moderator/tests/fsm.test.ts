@@ -59,7 +59,21 @@ test("answer mode does not override a blocker", () => {
   assert.ok(result.effects.some((effect) => effect.type === "WRITE_TRACE"));
 });
 
-test("escalation limit stalled verdicts escalate with a transcript trail", () => {
+test("escalation limit is 32 stalled verdicts", () => {
+  assert.equal(ESCALATION_LIMIT, 32);
+});
+
+function aligning(): ModerationState {
+  let state = observing();
+  state = transition(state, { type: "CONTEXT_LOADED", turn, originUserID: "u1", todos: [] }).state;
+  for (let i = 0; i < ESCALATION_LIMIT - 1; i += 1) {
+    state = transition(state, verdictEvent("AGENT_STALLED", "NO_PROGRESS")).state;
+    state = { ...state, phase: "CLASSIFYING", inflightAssistantID: `a${i + 2}` };
+  }
+  return transition(state, verdictEvent("AGENT_STALLED", "NO_PROGRESS")).state;
+}
+
+test("escalation limit stalled verdict starts Task Alignment", () => {
   let state = observing();
   state = transition(state, { type: "CONTEXT_LOADED", turn, originUserID: "u1", todos: [] }).state;
   for (let i = 0; i < ESCALATION_LIMIT - 1; i += 1) {
@@ -67,21 +81,53 @@ test("escalation limit stalled verdicts escalate with a transcript trail", () =>
     state = { ...state, phase: "CLASSIFYING", inflightAssistantID: `a${i + 2}` };
   }
   const result = transition(state, verdictEvent("AGENT_STALLED", "NO_PROGRESS"));
-  assert.equal(result.state.phase, "IDLE");
-  assert.ok(result.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "escalated"));
-  const trail = result.effects.find((effect) => effect.type === "WRITE_TRACE");
-  assert.equal(trail?.type, "WRITE_TRACE");
-  if (trail?.type !== "WRITE_TRACE") throw new Error("missing escalation trace");
-  assert.match(trail.line ?? "", new RegExp(`^⏹️ Automated Moderation: ${ESCALATION_LIMIT} stalled decisions stopped continuation\\.$`));
-  assert.equal(trail.withTodos, true);
+  assert.equal(result.state.phase, "ALIGNING");
+  assert.equal(result.state.consecutiveNoProgressCount, ESCALATION_LIMIT);
+  assert.ok(result.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "aligning"));
+  assert.ok(result.effects.some((effect) => effect.type === "ALIGN_TASKS"));
+  assert.equal(result.effects.some((effect) => effect.type === "WRITE_TRACE"), false);
+  assert.equal(result.effects.some((effect) => effect.type === "SEND_CONTINUATION"), false);
+  assert.ok(result.effects.some((effect) => effect.type === "WRITE_DECISION" && effect.decisionType === "moderation-aligning"));
 });
 
-test("work-remains rulings request todos and complete does not", () => {
+test("Task Alignment prompt_agent sends guidance and resets the count", () => {
+  const result = transition(aligning(), {
+    type: "ALIGNMENT_RESULT",
+    action: "prompt_agent",
+    feedback: "Fix the parser and rerun the failing test.",
+    selector: "p/m",
+    agentMode: "build",
+  });
+  assert.equal(result.state.phase, "CONTINUING");
+  assert.equal(result.state.consecutiveNoProgressCount, 0);
+  const send = result.effects.find((effect) => effect.type === "SEND_ALIGNMENT");
+  assert.equal(send?.type === "SEND_ALIGNMENT" ? send.feedback : "", "Fix the parser and rerun the failing test.");
+  assert.equal(send?.type === "SEND_ALIGNMENT" ? send.action : "", "prompt_agent");
+  const persisted = transition(result.state, { type: "ALIGNMENT_PERSISTED", agentMode: "build" });
+  const verify = persisted.effects.find((effect) => effect.type === "VERIFY_PROMPT");
+  assert.equal(verify?.type === "VERIFY_PROMPT" ? verify.expected : "", "Task Alignment:");
+});
+
+test("Task Alignment show_user writes a passive trace and becomes idle", () => {
+  const result = transition(aligning(), {
+    type: "ALIGNMENT_RESULT",
+    action: "show_user",
+    feedback: "The operator must provide the missing API key.",
+    selector: "p/m",
+    agentMode: "build",
+  });
+  assert.equal(result.state.phase, "IDLE");
+  assert.equal(result.state.consecutiveNoProgressCount, 0);
+  assert.equal(result.effects.some((effect) => effect.type === "SEND_ALIGNMENT"), false);
+  const trace = result.effects.find((effect) => effect.type === "WRITE_ALIGNMENT_TRACE");
+  assert.equal(trace?.type === "WRITE_ALIGNMENT_TRACE" ? trace.feedback : "", "The operator must provide the missing API key.");
+});
+
+test("work-remains rulings send one continuation and complete writes one trace", () => {
   const classifying = transition(observing(), { type: "CONTEXT_LOADED", turn, originUserID: "u1", todos: [] }).state;
   const continuing = transition(classifying, verdictEvent("AGENT_CONTINUING", "WORK_REMAINS"));
-  const contTrace = continuing.effects.find((effect) => effect.type === "WRITE_TRACE");
-  if (contTrace?.type !== "WRITE_TRACE") throw new Error("missing continuing trace");
-  assert.equal(contTrace.withTodos, true);
+  assert.equal(continuing.effects.some((effect) => effect.type === "WRITE_TRACE"), false);
+  assert.equal(continuing.effects.some((effect) => effect.type === "SEND_CONTINUATION"), true);
   const complete = transition(classifying, verdictEvent("AGENT_COMPLETE", "WORK_COMPLETE"));
   const completeTrace = complete.effects.find((effect) => effect.type === "WRITE_TRACE");
   if (completeTrace?.type !== "WRITE_TRACE") throw new Error("missing complete trace");
@@ -126,11 +172,24 @@ test("eligibility writes one named decision", () => {
   }
 });
 
-test("cancelled writes cancelled", () => {
+test("cancelled resets every phase without follow-up effects", () => {
   const classifying = transition(observing(), { type: "CONTEXT_LOADED", turn, originUserID: "u1", todos: [] }).state;
-  const result = transition(classifying, { type: "CANCELLED", reason: "user" });
-  assert.equal(result.ignored, false);
-  assert.deepEqual(result.effects, [{ type: "WRITE_DECISION", decisionType: "cancelled", reason: "cancelled" }]);
+  const states = [
+    createInitialState(),
+    observing(),
+    classifying,
+    { ...classifying, phase: "ALIGNING" as const },
+    { ...classifying, phase: "CONTINUING" as const },
+    { ...classifying, phase: "ERROR" as const },
+  ];
+  for (const state of states) {
+    const result = transition(state, { type: "CANCELLED", reason: "user" });
+    assert.equal(result.ignored, false);
+    assert.equal(result.state.phase, "IDLE");
+    assert.equal(result.state.inflightAssistantID, null);
+    assert.equal(result.state.pendingContext, null);
+    assert.deepEqual(result.effects, [{ type: "WRITE_DECISION", decisionType: "cancelled", reason: "cancelled" }]);
+  }
 });
 
 function loaded(extra: Partial<TurnFact> = {}): ModerationState {
@@ -179,9 +238,8 @@ test("answer mode continuing carries the answer mode into the corrective effects
   const classifying = transition(observing(), { type: "CONTEXT_LOADED", turn: { ...turn, agentMode: "answer" }, originUserID: "u1", todos: [] }).state;
   const result = transition(classifying, verdictEvent("AGENT_CONTINUING", "WORK_REMAINS", "answer"));
   const send = result.effects.find((effect) => effect.type === "SEND_CONTINUATION");
-  const trace = result.effects.find((effect) => effect.type === "WRITE_TRACE");
   assert.equal(send?.type === "SEND_CONTINUATION" ? send.agentMode : "", "answer");
-  assert.equal(trace?.type === "WRITE_TRACE" ? trace.agentMode : "", "answer");
+  assert.equal(result.effects.some((effect) => effect.type === "WRITE_TRACE"), false);
   const persisted = transition({ ...result.state, phase: "CONTINUING" }, { type: "CONTINUATION_PERSISTED", agentMode: "answer" });
   const verify = persisted.effects.find((effect) => effect.type === "VERIFY_PROMPT");
   assert.equal(verify?.type === "VERIFY_PROMPT" ? verify.agentMode : "", "answer");
@@ -190,9 +248,8 @@ test("answer mode continuing carries the answer mode into the corrective effects
 test("build mode continuing carries the build mode into the corrective effects", () => {
   const result = transition(loaded(), verdictEvent("AGENT_CONTINUING", "WORK_REMAINS"));
   const send = result.effects.find((effect) => effect.type === "SEND_CONTINUATION");
-  const trace = result.effects.find((effect) => effect.type === "WRITE_TRACE");
   assert.equal(send?.type === "SEND_CONTINUATION" ? send.agentMode : "", "build");
-  assert.equal(trace?.type === "WRITE_TRACE" ? trace.agentMode : "", "build");
+  assert.equal(result.effects.some((effect) => effect.type === "WRITE_TRACE"), false);
 });
 
 test("new user cycle clears a blocker unless the branch matches", () => {

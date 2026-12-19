@@ -1,12 +1,17 @@
 #!/bin/bash
 set -euo pipefail
 SCRIPT_SOURCE="${SHG_SCRIPT_PATH:-${BASH_SOURCE[0]}}"
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$SCRIPT_SOURCE")")" && pwd)"
+ENTRYPOINT_PATH="$(readlink -f "$SCRIPT_SOURCE")"
+SCRIPT_DIR="$(cd "$(dirname "$ENTRYPOINT_PATH")" && pwd)"
 WORKSPACE_ROOT="$SCRIPT_DIR"
 while [[ "$WORKSPACE_ROOT" != "/" && ! -f "$WORKSPACE_ROOT/pyproject.toml" ]]; do
     WORKSPACE_ROOT="$(dirname "$WORKSPACE_ROOT")"
 done
 ORIG_PWD="$(pwd -P)"
+if [[ -z "${OC_BACKGROUND_JOB_ID:-}" && "${1:-}" == "bg" ]]; then
+    shift
+    exec "$SCRIPT_DIR/oc-bg" --entrypoint "$ENTRYPOINT_PATH" "$@"
+fi
 export WORKSPACE_ROOT && cd "$WORKSPACE_ROOT"
 BOOT_DIR="${BOOT_LINUX_DIR:-${WORKSPACE_ROOT}/.boot-linux}"
 NPX="${BOOT_DIR}/bin/npx"
@@ -24,6 +29,9 @@ _oc_help() {
     echo "  Default: one sqlite shard per git root; --mono forces the monolith DB"
     echo "  Use -- before an upstream command to bypass task conversion"
     echo ""
+    echo "  bg <command>"
+    echo "      Manage supervised background jobs: start, list, status, logs, wait,"
+    echo "      cancel, rm. Example: oc bg start --agent answer -- 'run tests'"
     echo "  --agent <name>"
     echo "      Use a primary agent, for example: --agent answer"
     echo "  --set-ctx <provider>/<model> <size>"

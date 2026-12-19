@@ -1,16 +1,23 @@
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createModeratorAdapter, type ModeratorClient } from "./adapter.ts";
-import type { GenerateFn } from "./generate.ts";
-import { readModels, type ModelSelector } from "./model-select.ts";
+import { createModeratorAdapter, type ModeratorClient, type OpenCodeEvent } from "./adapter.ts";
+import { guardTodoWrite } from "./alignment-hook.ts";
+import { requireData } from "./client-read.ts";
+import type { GenerateFn, GenerateToolsFn } from "./generate.ts";
+import { DEFAULT_GOALS_ROOT, formatGoals, loadGoalChain } from "./goals.ts";
+import { DEFAULT_MODERATOR_CONFIG, readModeratorConfig, type ModeratorConfig } from "./moderator-config.ts";
+import type { ModelSelector } from "./model-select.ts";
 import type { PathRequest } from "./path-access.ts";
 import { queuePathAccess } from "./path-batch.ts";
-import { injectUserNote, readUserNote, type MessagesTransformOutput } from "./user-note.ts";
+import { injectUserNote, readUserNote, type MessagesTransformOutput, type TransformMessage } from "./user-note.ts";
 
 export interface ModeratorInput {
   client: ModeratorClient;
   generate?: GenerateFn;
+  generateTools?: GenerateToolsFn;
+  goalsRoot?: string;
+  fetchImpl?: typeof fetch;
 }
 
 interface ModeratorOptions {
@@ -50,13 +57,15 @@ export interface ModeratorHooks {
   "experimental.chat.messages.transform": (incoming: Record<string, never>, output: MessagesTransformOutput) => Promise<void>;
   "experimental.session.compacting": (input: { sessionID?: string }) => Promise<void>;
   "experimental.compaction.autocontinue": (input: { sessionID?: string }) => Promise<void>;
+  "tool.execute.before": (input: { tool: string; sessionID: string; callID: string }, output: { args: Record<string, unknown> }) => Promise<void>;
 }
 
-export function buildHooks(input: ModeratorInput, note: string | undefined, models: readonly ModelSelector[]): ModeratorHooks {
-  return hooksFromAdapter(createModeratorAdapter(input, models), note, input, models);
+export function buildHooks(input: ModeratorInput, note: string | undefined, models: readonly ModelSelector[], config: ModeratorConfig = DEFAULT_MODERATOR_CONFIG): ModeratorHooks {
+  const effective = { ...config, models: [...models] };
+  return hooksFromAdapter(createModeratorAdapter(input, models, effective), note, input, effective);
 }
 
-function hooksFromAdapter(adapter: ReturnType<typeof createModeratorAdapter>, note: string | undefined, input: ModeratorInput, models: readonly ModelSelector[]): ModeratorHooks {
+function hooksFromAdapter(adapter: ReturnType<typeof createModeratorAdapter>, note: string | undefined, input: ModeratorInput, config: ModeratorConfig): ModeratorHooks {
   return {
     event: (incoming) => {
       const event = incoming.event ?? incoming;
@@ -64,33 +73,90 @@ function hooksFromAdapter(adapter: ReturnType<typeof createModeratorAdapter>, no
       if (event.type === "permission.asked") {
         const request = (event.properties ?? {}) as PathRequest;
         if (request.permission === "external_directory") {
-          queuePathAccess({ client: input.client, request, selectors: models, generate: input.generate });
+          queuePathAccess({ client: input.client, request, selectors: config.models, generate: input.generate, goalsRoot: input.goalsRoot ?? DEFAULT_GOALS_ROOT, config });
         }
       }
-      adapter.event({ type: event.type, properties: event.properties as { sessionID?: string; status?: { type?: string } } });
+      adapter.event({ type: event.type, properties: event.properties as OpenCodeEvent["properties"] });
     },
     "experimental.chat.messages.transform": async (_incoming, output) => {
       if (note !== undefined) injectUserNote(note, output.messages);
+      await injectGoalReminders(input.client, input.goalsRoot ?? DEFAULT_GOALS_ROOT, output.messages, config.limits.goalBytes);
     },
     "experimental.session.compacting": adapter["experimental.session.compacting"],
     "experimental.compaction.autocontinue": adapter["experimental.compaction.autocontinue"],
+    "tool.execute.before": async (hookInput, output) => {
+      if (hookInput.tool !== "todowrite") return;
+      await guardTodoWrite({
+        client: input.client,
+        sessionID: hookInput.sessionID,
+        args: output.args,
+        selectors: config.models,
+        generateTools: input.generateTools,
+        goalsRoot: input.goalsRoot ?? DEFAULT_GOALS_ROOT,
+        fetchImpl: input.fetchImpl,
+        config,
+      });
+    },
   };
+}
+
+async function injectGoalReminders(client: ModeratorClient, root: string, messages: readonly TransformMessage[], maxGoalBytes: number): Promise<void> {
+  const cache = new Map<string, string>();
+  for (const message of messages) {
+    if (message.info.role !== "user") continue;
+    const sessionID = message.info.sessionID;
+    if (typeof sessionID !== "string" || sessionID.length === 0) {
+      throw new Error("moderator reminder message has no session id");
+    }
+    let goalsText = cache.get(sessionID);
+    if (goalsText === undefined) {
+      const session = requireData(await client.session.get({ path: { id: sessionID } }), "moderator session.get");
+      const directory = session.directory;
+      if (typeof directory !== "string" || directory.length === 0) {
+        throw new Error(`moderator session '${sessionID}' has no working directory`);
+      }
+      goalsText = formatGoals(await loadGoalChain(root, sessionID, directory, maxGoalBytes));
+      cache.set(sessionID, goalsText);
+    }
+    if (goalsText.length > 0) {
+      message.parts.push({ type: "text", text: `Moderator (goals): ${goalsText}`, synthetic: true });
+    }
+  }
+}
+
+export interface ReplayRequest {
+  sessionID: string;
+  force: boolean;
+}
+
+export function consumeReplayRequest(env: NodeJS.ProcessEnv): ReplayRequest | null {
+  const enabled = env.AGENTCI_RUN_MOD === "1";
+  const sessionID = env.AGENTCI_RUN_MOD_SESSION;
+  const force = env.AGENTCI_RUN_MOD_FORCE === "1";
+  delete env.AGENTCI_RUN_MOD;
+  delete env.AGENTCI_RUN_MOD_SESSION;
+  delete env.AGENTCI_RUN_MOD_FORCE;
+  if (!enabled) return null;
+  if (typeof sessionID !== "string" || sessionID.length === 0) {
+    throw new Error("AGENTCI_RUN_MOD_SESSION must name a session when AGENTCI_RUN_MOD=1");
+  }
+  return { sessionID, force };
 }
 
 export default {
   id: "moderator-server",
   server: async (input: ModeratorInput, options: ModeratorOptions = {}) => {
+    const replayRequest = consumeReplayRequest(process.env);
     const fileOptions = await readOptionsFile();
     const configuredNote = options.userNote ?? fileOptions.userNote;
-    const note = configuredNote === undefined ? undefined : await readUserNote(userNotePath({ userNote: configuredNote }));
-    const models = await readModels();
-    const adapter = createModeratorAdapter(input, models);
-    const replayID = process.env.AGENTCI_RUN_MOD === "1" ? process.env.AGENTCI_RUN_MOD_SESSION : undefined;
-    if (replayID !== undefined && replayID.length > 0) {
-      adapter.replay(replayID, process.env.AGENTCI_RUN_MOD_FORCE === "1").catch((error: unknown) => {
+    const config = await readModeratorConfig();
+    const note = configuredNote === undefined ? undefined : await readUserNote(userNotePath({ userNote: configuredNote }), config.limits.userNoteBytes);
+    const adapter = createModeratorAdapter(input, config.models, config);
+    if (replayRequest !== null) {
+      adapter.replay(replayRequest.sessionID, replayRequest.force).catch((error: unknown) => {
         throw error instanceof Error ? error : new Error(String(error));
       });
     }
-    return hooksFromAdapter(adapter, note, input, models);
+    return hooksFromAdapter(adapter, note, input, config);
   },
 };

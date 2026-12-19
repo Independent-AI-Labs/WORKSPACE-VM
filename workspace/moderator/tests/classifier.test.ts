@@ -4,6 +4,11 @@ import { classify, parseToolInput, type ContextRetryStatus } from "../src/classi
 import { buildCaseState, isContextLimitError } from "../src/context.ts";
 import { CLASSIFIER_SYSTEM_PROMPT } from "../src/prompt.ts";
 import type { GenerateFn } from "../src/generate.ts";
+import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "../src/moderator-config.ts";
+
+function configWithContext(contextTokens: number): ModeratorConfig {
+  return { ...DEFAULT_MODERATOR_CONFIG, limits: { ...DEFAULT_MODERATOR_CONFIG.limits, contextTokens } };
+}
 
 const input = {
   parentSessionID: "parent",
@@ -54,31 +59,31 @@ test("capture records the judged prompt and the system prompt hash", async () =>
 });
 
 test("timeout cycles through the selector list", async () => {
-  process.env.MODERATOR_TIMEOUT_CYCLES = "2";
   const calls: string[] = [];
   const generate: GenerateFn = async (call) => {
     calls.push(`${call.modelID}`);
     if (calls.length < 4) throw new Error("moderator classifier timed out");
     return { toolInput: { decision: "AGENT_CONTINUING", reason: "WORK_REMAINS" } };
   };
+  const config: ModeratorConfig = {
+    ...DEFAULT_MODERATOR_CONFIG,
+    retries: { ...DEFAULT_MODERATOR_CONFIG.retries, classifierTimeoutCycles: 2 },
+  };
   const result = await classify([
     { providerID: "p", modelID: "one" },
     { providerID: "p", modelID: "two" },
-  ], input, generate);
-  delete process.env.MODERATOR_TIMEOUT_CYCLES;
+  ], input, generate, undefined, undefined, config);
   assert.equal(result.verdict?.decision, "AGENT_CONTINUING");
   assert.deepEqual(calls, ["one", "two", "one", "two"]);
 });
 
 test("format failure does not start another cycle", async () => {
-  process.env.MODERATOR_TIMEOUT_CYCLES = "3";
   let calls = 0;
   const generate: GenerateFn = async () => {
     calls += 1;
     return { text: "no verdict" };
   };
   const result = await classify([{ providerID: "p", modelID: "one" }], input, generate);
-  delete process.env.MODERATOR_TIMEOUT_CYCLES;
   assert.equal(result.verdict, undefined);
   assert.equal(calls, 1);
 });
@@ -156,7 +161,7 @@ test("context limit retries at doubled budget and succeeds", async () => {
     calls += 1;
     return { toolInput: { decision: "AGENT_CONTINUING", reason: "WORK_REMAINS" } };
   };
-  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate, undefined, (status) => statuses.push(status), base);
+  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate, undefined, (status) => statuses.push(status), configWithContext(base));
   assert.equal(result.verdict?.decision, "AGENT_CONTINUING");
   assert.equal(calls, 1);
   assert.equal(result.capture.attempts, 2);
@@ -172,7 +177,7 @@ test("context escalation reaches the third attempt", async () => {
     calls += 1;
     return { toolInput: { decision: "AGENT_CONTINUING", reason: "WORK_REMAINS" } };
   };
-  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate, undefined, (status) => statuses.push(status), base);
+  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate, undefined, (status) => statuses.push(status), configWithContext(base));
   assert.equal(result.verdict?.decision, "AGENT_CONTINUING");
   assert.equal(calls, 1);
   assert.equal(result.capture.attempts, 3);
@@ -186,7 +191,7 @@ test("context limit exhausts three attempts and fails closed", async () => {
     calls += 1;
     return { toolInput: { decision: "AGENT_COMPLETE", reason: "WORK_COMPLETE" } };
   };
-  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate, undefined, (status) => statuses.push(status), 1);
+  const result = await classify([{ providerID: "p", modelID: "one" }], input, generate, undefined, (status) => statuses.push(status), configWithContext(1));
   assert.equal(result.verdict, undefined);
   assert.equal(calls, 0);
   assert.equal(result.capture.attempts, 3);
@@ -204,7 +209,7 @@ test("context limit fails fast without trying the next selector", async () => {
   const result = await classify([
     { providerID: "p", modelID: "one" },
     { providerID: "p", modelID: "two" },
-  ], input, generate, undefined, undefined, 1);
+  ], input, generate, undefined, undefined, configWithContext(1));
   assert.equal(calls, 0);
   assert.equal(result.capture.selector, "p/one");
   assert.equal(result.capture.attempts, 3);
@@ -215,7 +220,7 @@ test("transport failure does not escalate the context budget", async () => {
   const generate: GenerateFn = async () => {
     throw new Error("RequestExecutor.execute: HTTP transport failed");
   };
-  const result = await classify([{ providerID: "p", modelID: "one", attempts: 2, retryDelayMs: 0 }], input, generate, undefined, (status) => statuses.push(status), 1_000_000);
+  const result = await classify([{ providerID: "p", modelID: "one", attempts: 2, retryDelayMs: 0 }], input, generate, undefined, (status) => statuses.push(status), configWithContext(1_000_000));
   assert.equal(result.verdict, undefined);
   assert.deepEqual(statuses, []);
 });

@@ -12,6 +12,7 @@ oc_wrapper_set_mod() {
 
 oc_wrapper_run_mod() {
     local sid="$1" force="$2" opencode="$3"
+    unset AGENTCI_RUN_MOD AGENTCI_RUN_MOD_SESSION AGENTCI_RUN_MOD_FORCE
     export AGENTCI_RUN_MOD=1
     export AGENTCI_RUN_MOD_SESSION="$sid"
     if [[ "$force" == 1 ]]; then

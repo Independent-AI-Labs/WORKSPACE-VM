@@ -2,13 +2,14 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sessionDirectory } from "./audit.ts";
 import { atomicWrite } from "./fs-atomic.ts";
+import { DEFAULT_MODERATOR_CONFIG } from "./moderator-config.ts";
 
 export const PATH_CACHE_FILE = "path-cache.json";
-export const PATH_CACHE_FLOOR_MS = 300000;
+export const PATH_CACHE_FLOOR_MS = DEFAULT_MODERATOR_CONFIG.pathAccess.cacheFloorMs;
 
-export function cacheExpiry(extendMinutes: number | undefined, now: number = Date.now()): number {
+export function cacheExpiry(extendMinutes: number | undefined, now: number = Date.now(), floorMs: number = PATH_CACHE_FLOOR_MS): number {
   const requested = extendMinutes === undefined ? 0 : extendMinutes * 60000;
-  return now + Math.max(PATH_CACHE_FLOOR_MS, requested);
+  return now + Math.max(floorMs, requested);
 }
 
 function base(pattern: string): string {
@@ -25,8 +26,8 @@ export function cachedMatch(entries: Map<string, number>, pattern: string, now: 
   return false;
 }
 
-export function recordApproval(entries: Map<string, number>, patterns: readonly string[], extendMinutes: number | undefined, now: number = Date.now()): void {
-  const expiry = cacheExpiry(extendMinutes, now);
+export function recordApproval(entries: Map<string, number>, patterns: readonly string[], extendMinutes: number | undefined, now: number = Date.now(), floorMs: number = PATH_CACHE_FLOOR_MS): void {
+  const expiry = cacheExpiry(extendMinutes, now, floorMs);
   for (const pattern of patterns) {
     const previous = entries.get(pattern);
     if (previous === undefined || previous < expiry) entries.set(pattern, expiry);

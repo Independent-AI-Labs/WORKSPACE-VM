@@ -12,7 +12,7 @@
   ],
   "scripts": {
     "build": "tsc --project tsconfig.build.json && npm run bundle",
-    "bundle": "esbuild src/server.ts src/tui.ts --bundle --platform=node --format=esm --target=node22 --outdir=dist --out-extension:.js=.js",
+    "bundle": "esbuild src/server.ts src/tui.ts --bundle --platform=node --format=esm --target=node22 --outdir=dist --out-extension:.js=.js --jsx=automatic --jsx-import-source=@opentui/solid --external:@opentui/solid --external:@opentui/solid/* --external:solid-js --external:solid-js/*",
     "typecheck": "tsc --noEmit",
     "test": "bash scripts/test.sh",
     "test:e2e": "bash scripts/test-e2e.sh",
@@ -26,6 +26,7 @@
     "zod": "4.1.8"
   },
   "devDependencies": {
+    "@opentui/solid": "^0.4.5",
     "@types/node": "^22.0.0",
     "esbuild": "^0.28.2",
     "typescript": "^5.7.0"

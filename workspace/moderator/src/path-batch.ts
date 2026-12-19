@@ -1,9 +1,10 @@
 import type { ModeratorClient } from "./adapter.ts";
 import type { GenerateFn } from "./generate.ts";
 import type { ModelSelector } from "./model-select.ts";
+import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
 import { moderatePathAccessBatch, type PathRequest } from "./path-access.ts";
 
-export const PATH_BATCH_WINDOW_MS = 400;
+export const PATH_BATCH_WINDOW_MS = DEFAULT_MODERATOR_CONFIG.pathAccess.batchWindowMs;
 
 interface Bucket {
   requests: PathRequest[];
@@ -17,12 +18,15 @@ export interface PathQueueInput {
   request: PathRequest;
   selectors: readonly ModelSelector[];
   generate?: GenerateFn;
+  goalsRoot?: string;
+  config?: ModeratorConfig;
 }
 
 export function queuePathAccess(input: PathQueueInput): void {
+  const config = input.config ?? DEFAULT_MODERATOR_CONFIG;
   const sessionID = input.request.sessionID;
   if (typeof sessionID !== "string") {
-    moderatePathAccessBatch({ client: input.client, requests: [input.request], selectors: input.selectors, generate: input.generate }).catch((error: unknown) => {
+    moderatePathAccessBatch({ client: input.client, requests: [input.request], selectors: input.selectors, generate: input.generate, goalsRoot: input.goalsRoot, config }).catch((error: unknown) => {
       console.error(`moderator path access error: ${String(error)}`);
     });
     return;
@@ -34,14 +38,14 @@ export function queuePathAccess(input: PathQueueInput): void {
   }
   bucket.requests.push(input.request);
   if (bucket.timer !== undefined) clearTimeout(bucket.timer);
-  bucket.timer = setTimeout(() => { flush(sessionID, input); }, PATH_BATCH_WINDOW_MS);
+  bucket.timer = setTimeout(() => { flush(sessionID, input); }, config.pathAccess.batchWindowMs);
 }
 
 function flush(sessionID: string, input: PathQueueInput): void {
   const bucket = buckets.get(sessionID);
   if (bucket === undefined) return;
   buckets.delete(sessionID);
-  moderatePathAccessBatch({ client: input.client, requests: bucket.requests, selectors: input.selectors, generate: input.generate }).catch((error: unknown) => {
+  moderatePathAccessBatch({ client: input.client, requests: bucket.requests, selectors: input.selectors, generate: input.generate, goalsRoot: input.goalsRoot, config: input.config }).catch((error: unknown) => {
     console.error(`moderator path access error: ${String(error)}`);
   });
 }

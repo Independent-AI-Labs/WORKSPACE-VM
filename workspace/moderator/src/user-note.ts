@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
+import { DEFAULT_MODERATOR_CONFIG } from "./moderator-config.ts";
 
 const LABEL = "Moderator (user-note):";
-const MAX_NOTE_BYTES = 16384;
+const MAX_NOTE_BYTES = DEFAULT_MODERATOR_CONFIG.limits.userNoteBytes;
 
 export interface TransformMessage {
-  info: { role: unknown };
+  info: { role: unknown; sessionID?: unknown };
   parts: unknown[];
 }
 
@@ -12,10 +13,10 @@ export interface MessagesTransformOutput {
   messages: TransformMessage[];
 }
 
-export async function readUserNote(path: string): Promise<string> {
+export async function readUserNote(path: string, maxBytes: number = MAX_NOTE_BYTES): Promise<string> {
   const content = await readFile(path, "utf8");
-  if (Buffer.byteLength(content, "utf8") > MAX_NOTE_BYTES) {
-    throw new Error(`moderator user note exceeds ${MAX_NOTE_BYTES} bytes: ${path}`);
+  if (Buffer.byteLength(content, "utf8") > maxBytes) {
+    throw new Error(`moderator user note exceeds ${maxBytes} bytes: ${path}`);
   }
   return content;
 }

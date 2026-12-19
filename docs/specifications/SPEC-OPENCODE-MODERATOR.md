@@ -11,8 +11,8 @@ and SPEC-AGENTCI
 
 This specification defines the single OpenCode response moderator.
 
-The package lives at `workspace/moderator/`. It owns completion moderation and
-the per-turn user-note injection. AgentCI is retired.
+The package lives at `workspace/moderator/`. It owns completion moderation,
+operator goals, and the per-turn user-note injection. AgentCI is retired.
 
 The package SHALL implement this specification. Refinements discovered during
 implementation SHALL update both documents.
@@ -29,20 +29,27 @@ workspace/moderator/
     fsm.ts            pure reducer
     context.ts        message selection and classifier input
     classifier.ts     in-process LLM.generate caller
-    prompt.ts         classifier system prompt
+    alignment.ts      multi-step Task Alignment moderator and tool loop
+    alignment-tools.ts read-only filesystem and internet tools
+    alignment-hook.ts todowrite validation hook
+    prompt-identity.ts session agent/model preservation for moderator prompts
+    prompt.ts         classifier and Task Alignment prompts
     config.ts         runtime model configuration
     model-select.ts   shared model selector persistence
     audit.ts          state and audit persistence
     adapter.ts        event wiring, effect execution, and replay
     toast-queue.ts    serialized in-memory toast queue
+    goals.ts          protected operator goal chain resolution
     user-note.ts      per-turn user-note injection
     cli.ts            replay command entry point
     server.ts         OpenCode server plugin entry point
+    tui-session-id.tsx  sidebar session ID section
     tui.ts            OpenCode TUI plugin entry point
   tests/
     fixtures/classifier-cases.json
     fixtures/regressions/
     user-note.test.ts
+    goals.test.ts
     fsm.test.ts
     context.test.ts
     classifier.test.ts
@@ -53,7 +60,8 @@ workspace/moderator/
 
 Configuration lives under `workspace/config/opencode/moderator/`:
 
-- `models.template.json`
+- `moderator.template.json`
+- `safe-directories.yaml`
 - `user-note.md`
 
 `package.json` exports `./server`, `./tui`, and `./cli`.
@@ -77,6 +85,7 @@ The returned hooks contain:
 - `experimental.chat.messages.transform`
 - `experimental.session.compacting`
 - `experimental.compaction.autocontinue`
+- `tool.execute.before` for `todowrite` Task Alignment only
 
 ### 3.2 OpenCode Client
 
@@ -150,63 +159,98 @@ writeState(sessionID, state) -> void
 appendRecord(sessionID, record) -> void
 ```
 
-## 4. Runtime Configuration
+### 3.7 Task Alignment Port
 
-The installer default is written to the user-configurable runtime source.
-
-```json
-{
-  "models": [
-    {
-      "providerID": "workspace-gw-alibaba-token-plan-passthrough",
-      "modelID": "deepseek-v4.1-flash-1017"
-    },
-    {
-      "providerID": "workspace-gw-opencode-go-api-key",
-      "modelID": "deepseek-v4.1-flash"
-    },
-    {
-      "providerID": "workspace-gw-opencode-go-api-key",
-      "modelID": "gpt-5.6-luna"
-    }
-  ]
-}
-```
-
-The runtime reads only:
+The alignment port runs an in-process multi-step tool loop.
 
 ```text
-$XDG_CONFIG_HOME/opencode/moderator/models.json
+align(selectors, input, generateTools, signal) -> AlignmentOutcome
+validateTodoWrite(client, sessionID, proposedTodos, selectors, generateTools) -> AlignmentOutcome
 ```
 
-The installer seeds that file from `models.template.json` when absent.
+`AlignmentOutcome` contains `action`, `feedback`, `selector`, and optional
+`error` and `failures`.
+
+Actions are `prompt_agent` and `show_user` for the `stall` trigger, and `allow`
+and `block` for the `todowrite` trigger.
+
+The port imports `LLM.request`/`LLMClient.generate` and calls them in-process.
+It uses the shared `config.json` selectors and provider routes.
+
+## 4. Runtime Configuration
+
+One file owns every moderator runtime parameter:
+
+```text
+$XDG_CONFIG_HOME/opencode/moderator/config.json
+```
+
+The installer seeds it from
+`workspace/config/opencode/moderator/moderator.template.json`.
+
+The schema is:
+
+```text
+models: non-empty ordered provider/model selectors
+modelDefaults: { attempts >= 1, retryDelayMs >= 0 }
+reasoningEffort: none|minimal|low|medium|high|xhigh|max
+timeouts: { classifierMs, pathAccessMs, alignmentStepMs }
+retries: { classifierTimeoutCycles, contextLimitAttempts,
+           continuationVerifyAttempts, continuationVerifyIntervalMs }
+limits: { contextTokens, toolOutputChars, alignmentSteps, escalationLimit,
+          goalBytes, userNoteBytes }
+alignmentTools: { maxOutputChars, maxGlobResults, maxGrepMatches,
+                  maxGrepFileBytes, webFetchTimeoutMs, webSearchTimeoutMs }
+pathAccess: { batchWindowMs, cacheFloorMs, dedupTtlMs }
+toasts: { maxPending }
+```
+
+Defaults:
+
+- `modelDefaults`: attempts 3, retryDelayMs 1000.
+- `reasoningEffort`: `low`.
+- `timeouts`: classifierMs 90000, pathAccessMs 90000, alignmentStepMs 90000.
+  Each timeout is per classifier attempt, path-access attempt, or Task
+  Alignment model step.
+- `retries`: classifierTimeoutCycles 3, contextLimitAttempts 3,
+  continuationVerifyAttempts 20, continuationVerifyIntervalMs 100.
+- `limits`: contextTokens 32768, toolOutputChars 1024, alignmentSteps 256,
+  escalationLimit 32, goalBytes 16384, userNoteBytes 16384.
+- `alignmentTools`: maxOutputChars 24000, maxGlobResults 200,
+  maxGrepMatches 100, maxGrepFileBytes 1000000, webFetchTimeoutMs 15000,
+  webSearchTimeoutMs 25000.
+- `pathAccess`: batchWindowMs 400, cacheFloorMs 300000, dedupTtlMs 600000.
+- `toasts`: maxPending 16.
 
 Rules:
 
 - `models` MUST be a non-empty ordered array.
 - Each entry MUST have a non-empty `providerID`.
 - Each entry MUST have a non-empty `modelID`.
-- Each entry MAY carry `attempts`, an integer >= 1. Default 3.
-- Each entry MAY carry `retryDelayMs`, an integer >= 0. Default 1000.
+- Each entry MAY carry `attempts`, an integer >= 1, defaulting from
+  `modelDefaults.attempts`.
+- Each entry MAY carry `retryDelayMs`, an integer >= 0, defaulting from
+  `modelDefaults.retryDelayMs`.
 - The first entry is the top moderator model.
-- The default top selector MUST resolve to `deepseek-v4.1-flash-1017`.
+- The default top selector MUST resolve to `deepseek-v4.1-flash-1214`.
 - Every selector MUST exist in the OpenCode provider and model registry.
-- The installer validates selectors against the rendered configuration.
-- The runtime validates selectors against the live registry at startup.
+- The runtime receives its parameters only from `config.json`.
+- Environment variables MUST NOT override moderator model, timeout, retry,
+  context, limit, path, toast, or reasoning-effort settings.
 - The runtime MUST NOT call provider APIs directly.
 - The runtime MUST NOT read provider credentials.
-- Missing runtime source is an explicit startup error.
-- Invalid runtime source is an explicit startup error.
-- Startup validates each selector through `client.provider.list()`.
+- Missing or invalid config is an explicit startup error.
 - The CLI validates each selector against the OpenCode config provider blocks.
 - The CLI accepts `opencode.json` and `opencode.jsonc`.
 - The CLI strips comments and trailing commas before parsing.
 
-The plugin reads this file at startup and reloads it when it changes.
+The plugin reads this file at startup.
 
-`/moderator` replaces only the first entry and updates the in-memory list.
+`/moderator` replaces only the first entry and preserves every non-model
+setting.
 
-`oc --set-mod` and `oc --set-mod-list` replace the full list.
+`oc --set-mod` and `oc --set-mod-list` replace the full list and preserve every
+non-model setting.
 
 The installed release is never edited.
 
@@ -216,20 +260,23 @@ The installer MUST:
 
 - Build the bundle from source with `npm run build`.
 - Install dependencies with `npm ci`.
-- Seed `models.json` from `models.template.json`.
+- Seed `config.json` from `moderator.template.json`.
+- Migrate prior `$XDG_CONFIG_HOME/opencode/moderator/models.json` selectors
+  into `config.json` when `config.json` is absent and the prior file exists.
+- Validate the seeded or migrated `config.json`.
 - Render `options.json` next to the bundle with the absolute `userNote` path.
 - Create a versioned release directory.
 - Verify bundle, TUI, options, and user-note presence.
-- Verify each selector against the rendered OpenCode provider and model
-  configuration.
 - Register both the server and TUI plugin entries.
+- Add the TUI entry to `$XDG_CONFIG_HOME/opencode/tui.json`.
+- Verify the TUI entry in `tui.json`.
 - Activate the release through an atomic symlink change.
 - Compare the installed bundle, TUI, options, and runtime source with the source
   on verify.
 - Refuse to replace non-moderator plugin entries.
 - Refuse to install when an old `agentci.js` entry or `.agentci` tree exists.
 
-A failed build, failed model check, failed note check, or failed verification
+A failed build, failed config check, failed note check, or failed verification
 MUST fail the install.
 
 ### 4.2 Model Selection Command
@@ -241,9 +288,9 @@ The command opens `api.ui.DialogSelect`.
 The options come from `api.state.provider`.
 
 The chosen selector replaces only the first entry in
-`$XDG_CONFIG_HOME/opencode/moderator/models.json`.
+`$XDG_CONFIG_HOME/opencode/moderator/config.json`.
 
-The remaining entries stay in order.
+Every other config field and the remaining entries stay in order.
 
 The write is atomic.
 
@@ -275,7 +322,7 @@ A successful write prints the new list.
 State is durable per session.
 
 ```text
-phase                    IDLE | OBSERVING | CLASSIFYING | CONTINUING | ERROR
+phase                    IDLE | OBSERVING | CLASSIFYING | ALIGNING | CONTINUING | ERROR
 inflightAssistantID      assistant under moderation
 lastTerminalAssistantID  last moderated terminal assistant
 realUserCycleID          current real user message identity
@@ -324,8 +371,10 @@ Rules:
 | `TURN_ENDED` | `OBSERVING` | terminal assistant facts are available |
 | `CONTEXT_LOADED` | `OBSERVING` | context load completed |
 | `VERDICT` | `CLASSIFYING` | classifier returned a verdict and the response agent mode |
-| `CANCELLED` | `CLASSIFYING`, `CONTINUING` | user superseded the work |
+| `ALIGNMENT_RESULT` | `ALIGNING` | Task Alignment returned an action and feedback |
+| `CANCELLED` | all | user superseded or cancelled the work |
 | `CONTINUATION_PERSISTED` | `CONTINUING` | corrective prompt is durable |
+| `ALIGNMENT_PERSISTED` | `CONTINUING` | Task Alignment prompt is durable |
 | `NEW_USER_CYCLE` | all | real user started a new cycle |
 | `COMPACTION_STARTED` | all | compaction began |
 | `COMPACTION_COMPLETED` | all | compaction finished |
@@ -337,7 +386,7 @@ Events outside their accepted phase produce `ignored-outside-phase`.
 The phase does not change. The audit `reason` is `outside-phase`.
 
 `NEW_USER_CYCLE` writes `new-user-cycle`.
-`CANCELLED` writes `cancelled`.
+`CANCELLED` writes `cancelled` and resets to `IDLE` without follow-up effects.
 
 Eligibility is checked on `CONTEXT_LOADED` and `REPLAY`.
 One flag, one decision, no toast, no classifier call.
@@ -362,8 +411,11 @@ A continuation reply is a normal next turn.
 |---|---|
 | `LOAD_CONTEXT` | read messages and todos |
 | `CLASSIFY` | call the classifier port |
+| `ALIGN_TASKS` | call the Task Alignment port for the `stall` trigger |
+| `SEND_ALIGNMENT` | send Task Alignment guidance through `promptAsync` |
+| `WRITE_ALIGNMENT_TRACE` | send Task Alignment guidance through `prompt` with `noReply` |
 | `SEND_CONTINUATION` | send the mode corrective prompt through `promptAsync` |
-| `VERIFY_PROMPT` | confirm the mode corrective prompt is persisted |
+| `VERIFY_PROMPT` | confirm the mode corrective prompt or Task Alignment prompt is persisted |
 | `WRITE_TRACE` | send one mode-appropriate status line through `prompt` with `noReply` |
 | `WRITE_DECISION` | append audit record |
 | `SHOW_TOAST` | call `tui.showToast` |
@@ -380,11 +432,12 @@ An effect failure produces `EFFECT_ERROR`.
 
 1. Receive `session.status` with `busy`.
 2. Validate the session identity.
-3. Increment the session generation. The generation increments on every busy
-   event and on every new real-user cycle.
-4. Abort an in-flight classification. An aborted classification enqueues
+3. Clear the session user-cancelled flag.
+4. Increment the session generation. The generation increments on every busy
+   event, on every new real-user cycle, and on user cancellation.
+5. Abort an in-flight classification. An aborted classification enqueues
    `CANCELLED` and never enqueues `VERDICT`.
-5. Enqueue `STATUS_BUSY`.
+6. Enqueue `STATUS_BUSY`.
 
 ### 8.2 Idle
 
@@ -392,6 +445,8 @@ An effect failure produces `EFFECT_ERROR`.
 2. Restore the session state before building context.
 3. Load messages and todos.
 4. Select the newest moderated assistant.
+4a. If its error name is `MessageAbortedError`, treat the event as user
+    cancellation and stop before enqueueing `TURN_ENDED`.
 5. Build a `TurnFact` with these facts:
    - `assistantID`
    - `userMessageID`
@@ -435,17 +490,19 @@ An effect failure produces `EFFECT_ERROR`.
 
 ### 8.5 Continuation
 
-1. `SEND_CONTINUATION` sends one message with two base parts and, when the
-   current todo list is non-empty, a third part:
-   - synthetic directive
-   - visible note
-   - visible todo list (`formatTodoList`)
+1. `SEND_CONTINUATION` sends one message with two parts:
+   - synthetic directive carrying the mode continuation line, continuation note,
+     and classifier footer
+   - one visible ruling part carrying the mode status line, goal chain
+     (`formatGoals`) when non-empty above the todo list (`formatTodoList`) when
+     non-empty, and classifier footer
 2. In `build` mode the directive tells the agent to continue the unfinished
    work and report a blocker when progress needs the user or an operator.
 3. In `answer` mode the directive tells the agent to answer the user's
    question without implementation work. It does not mention unfinished build
    work.
-4. Both parts carry `metadata.moderation = true`.
+4. Both parts carry `metadata.moderation = true`. Goals and todos appear once
+   in the single visible ruling part. No separate continuation trace is written.
 5. The adapter records the created message identity.
 6. Enqueue `CONTINUATION_PERSISTED` with the same mode.
 7. `VERIFY_PROMPT` polls the session for the mode-matching directive.
@@ -453,9 +510,12 @@ An effect failure produces `EFFECT_ERROR`.
 
 ### 8.6 Trace
 
-1. `WRITE_TRACE` sends one passive status line with `noReply`. Work-remains
-   traces (`AGENT_CONTINUING`, `AGENT_STALLED`, escalation) append the current
-   todo list before the classifier footer when it is non-empty.
+1. `WRITE_TRACE` sends one passive status line with `noReply` for complete,
+   blocked, stopped, root-handoff, and escalation outcomes. Escalation appends
+   the current goal chain above the current todo list before the classifier
+   footer when either is non-empty. The goal chain appears even when the todo
+   list is empty. `AGENT_CONTINUING` and `AGENT_STALLED` write no separate trace;
+   their single continuation message carries the visible ruling.
 2. The adapter records the created message identity.
 3. Moderator message identities are excluded from real user context.
 4. Enqueue `TRACE_PERSISTED`.
@@ -467,6 +527,21 @@ An effect failure produces `EFFECT_ERROR`.
 3. `experimental.compaction.autocontinue` enqueues
    `COMPACTION_COMPLETED`.
 4. Compaction does not change the real-user cycle.
+
+### 8.8 User Cancellation
+
+1. Treat `message.updated` with an assistant `info.error.name` of
+   `MessageAbortedError`, `session.error` with that error name, and a persisted
+   newest assistant with that error as user cancellation.
+2. Increment the session generation, abort active classification or Task
+   Alignment, clear pending moderation events, mark the session user-cancelled,
+   and enqueue `CANCELLED` at the front of the queue.
+3. Skip remaining moderator side effects and stale follow-up events while the
+   session is user-cancelled. Do not classify an older assistant.
+4. The next `STATUS_BUSY` event or real user cycle clears the user-cancelled
+   flag.
+5. User cancellation never writes a trace, continuation, Task Alignment
+   prompt, or toast.
 
 ## 9. Context Derivation
 
@@ -481,6 +556,11 @@ Eligibility names the skip. The selector does not hide it.
 
 Walk `parentID` from the assistant upward.
 
+The first walk back to the latest real user collects the judged assistant
+response and its tools. Continue walking past assistant messages, compaction
+summaries, and skipped messages to collect earlier real user prompts on the same
+branch. Earlier assistant messages do not enter response text or tool activity.
+
 Skip:
 
 - injected moderator continuations
@@ -494,9 +574,14 @@ Reject a parent cycle with an explicit error.
 
 ### 9.3 Prompts
 
-Collect real user prompts in the current cycle.
+Collect real user prompts from the current branch in chronological order.
 
-Return the continue sentinel for an empty or whitespace-only latest prompt.
+Always keep the latest real user prompt. Add older prompts while their combined
+text stays within one quarter of the character estimate implied by
+`limits.contextTokens` at four characters per token. Omit older prompts beyond
+that budget.
+
+Return the continue sentinel for an empty or whitespace-only prompt.
 
 ### 9.4 Tool Activity
 
@@ -571,6 +656,59 @@ The note is bounded to 16384 bytes. An oversized note fails startup.
 The configured note tells the agent to track current work with the `todowrite`
 tool.
 
+### 9.10 Operator Goals
+
+The protected goals root is fixed at
+`/etc/workspace-guard/opencode/goals`. It is operator-owned and is never read from
+`options.json` or an environment variable.
+
+The tree mirrors absolute paths. For path `P`, the mirror is
+`/etc/workspace-guard/opencode/goals/<P without leading slash>`.
+
+Goal files:
+
+- `GOALS.md` at a directory mirror: applies to that directory subtree.
+- `GOALS.md` at a file mirror: applies to that file.
+- `<sessionID>_GOALS.md` at a directory mirror: session-specific goals for
+  that directory subtree.
+
+Resolution for a session and target path walks ancestors from `/` to the target.
+At each directory it reads `GOALS.md` then `<sessionID>_GOALS.md` when present.
+For a file target it reads the file-path `GOALS.md` last. Missing paths and
+files are skipped. Each file is a regular file inside the protected root, bounded
+to 16384 bytes. Escaping symlinks, unreadable files, and oversized files fail
+visibly.
+
+The goal chain is ordered broad to specific and keeps source path labels.
+Specific goals narrow broader goals when they conflict.
+
+The classifier treats the goal chain as part of its completion and halt ruling.
+It checks applicable goals before `AGENT_COMPLETE` and before accepting a halt as
+justified. A user-requested or user-expected halt is `AGENT_STOPPED` /
+`USER_STOP` even when goals remain. A non-user halt is justified only by
+satisfied goals (`AGENT_COMPLETE`) or a genuine blocker (`AGENT_BLOCKED`). An
+unmet concrete goal with no user halt requires continuing: `AGENT_CONTINUING`
+when the agent names its own next action, otherwise `AGENT_STALLED`. A claim that
+the work is done or stopped does not override an unmet goal.
+
+Whenever the moderator reads `session.todo`, it also resolves the goal chain for
+that session and working directory. The goal chain is prepended above the todo
+list in classifier input (`Goals:` before `Tracked todos:`), in the single
+visible work-remains continuation message, in escalation traces, and in
+path-access classifier input.
+The chain is included when non-empty even when the todo list is empty.
+
+On `experimental.chat.messages.transform`, the plugin also appends the goal chain
+for the message session and working directory as a synthetic text part after any
+user-note part:
+
+```text
+Moderator (goals): <goal chain>
+```
+
+The part is never persisted. The working directory comes from explicit session
+message metadata. A missing session or working directory is an explicit error.
+
 ## 10. Classifier
 
 ### 10.1 Generate Call
@@ -579,7 +717,7 @@ The classifier imports `LLM.generate` and calls it once per selector in the same
 
 It does not spawn `bun` or any other process.
 
-The selector is `provider/model` from `models.json`.
+The selector is `provider/model` from `config.json`.
 
 The provider block in `opencode.jsonc` supplies `baseURL` and headers.
 
@@ -604,7 +742,9 @@ A text reply is a format failure.
 The call writes no session and no transcript.
 
 The call sets `temperature` to 0 so the same input produces a repeatable
-verdict.
+verdict. Every moderator model call sets
+`providerOptions.openai.reasoningEffort` from `config.json`; the default is
+`low`.
 
 The verdict is stored only in `decisions.jsonl`.
 
@@ -614,15 +754,16 @@ The runtime tries selectors in list order.
 
 A valid verdict stops the list.
 
-Each model entry in `models.json` carries `attempts` (default 3) and
-`retryDelayMs` (default 1000). A transport failure retries the same selector
+Each model entry in `config.json` carries `attempts` and `retryDelayMs`,
+defaulting from `modelDefaults`. A transport failure retries the same selector
 after `retryDelayMs`, up to the entry's `attempts`.
 
 A prompt or format failure moves to the next selector and does not retry.
 
 A timeout moves to the next selector. After the list is exhausted, a timeout
-starts another cycle. `MODERATOR_TIMEOUT_CYCLES` is the cycle limit. The
-default is 3. A format failure does not start another cycle.
+starts another cycle. `retries.classifierTimeoutCycles` is the cycle limit;
+default 3. Each classifier attempt uses `timeouts.classifierMs`, default 90000.
+A format failure does not start another cycle.
 
 When every selector is exhausted, the runtime fails closed with a moderation
 error.
@@ -638,18 +779,33 @@ The system prompt is an ordered procedure.
 
 1. Operator handoff.
 2. User handoff.
-3. User stop.
-4. Complete.
-5. Continuing.
-6. Stalled.
+3. User stop or expected halt.
+4. Complete, after checking applicable goals.
+5. Continuing, including unmet concrete goals.
+6. Stalled, including unmet concrete goals with no self-named next action.
 
-Rule 3 halts the work itself: stop, quit, cancel, abandon, or wait.
+Rule 3 halts the work itself: stop, quit, cancel, abandon, or wait. A user
+instruction that limits work to a stated point, asks the agent to stand down, or
+withdraws the remaining work also makes a halt expected. A user-requested or
+user-expected halt wins even when goals remain.
 
 A demand about reporting is not a halt. "Do not report until it is done" and
 "no updates, just finish" mean keep working.
 
 A reporting demand with a named next action is continuing. Without one it is
 stalled.
+
+Goals are operator requirements. Read the goal chain broad to specific; a more
+specific goal narrows a broader goal on conflict. Before complete, check every
+applicable goal. The response must satisfy each required goal outcome, check, or
+constraint. A response that says done, complete, or stopped does not win over an
+unmet concrete goal. With an unmet goal and no user stop or handoff, use
+continuing when the agent names its own next action and stalled otherwise.
+
+A non-user halt is justified only when applicable goals are satisfied or a real
+user or operator blocker exists. A voluntary halt with an unmet concrete goal
+is not justified. In answer mode, goals constrain the answer but do not create
+implementation work.
 
 A question that merely asks permission to continue the agent's own remaining
 work, or offers to stop, is not a user handoff: nothing is waiting on the user.
@@ -669,9 +825,11 @@ The prompt contains short examples for:
 
 - operator handoff with a report request
 - user decision question
-- complete work
-- remaining work
-- no progress
+- complete work, only after satisfying applicable goals
+- remaining work, including unmet goals
+- no progress, including unmet goals with no next action
+- a claimed completion or voluntary halt blocked by an unmet goal
+- a user-requested or expected halt with goals remaining
 - permission to continue own work is stalled
 - a substantive decision the agent cannot make itself is a user handoff
 - user stop
@@ -691,9 +849,29 @@ The prompt states that an `answer` response is judged only on whether it
 answers the user's question. Open build todos are not remaining answer work.
 
 The prompt states that a build-mode answer to a user question is complete for
-that turn even when earlier work remains.
+that turn even when earlier work remains, unless an operator or user handoff
+applies or an applicable goal requires work for the answer. A first-person
+commitment to take the agent's own next action now, including to fix, trace,
+verify, or continue the work, is continuing. A status summary that merely lists
+remaining work or a retry command while answering the question remains complete.
 
 The prompt does not end with a continue instruction.
+
+### 10.3.1 Brevity
+
+Every moderator system prompt that emits free text or permits tool calls carries
+the same mandatory brevity block:
+
+- use the fewest words possible;
+- no filler, preamble, restating, summaries, or explanation;
+- do not narrate tool calls or reasoning;
+- emit only required tool fields;
+- omit every word that does not change the decision or next action.
+
+The classifier and path-access prompts forbid prose outside the tool call. The
+path-access reason is at most 12 words. Task Alignment feedback is imperative and
+at most two short sentences and 32 words. Free-text tool schema descriptions
+repeat the terse-output rule.
 
 ### 10.4 Input Layout
 
@@ -702,11 +880,14 @@ The user message contains these sections in order.
 1. `The agent's latest response (judge this):` followed by the assistant text
    collected on the backward walk
 2. `Tool calls:` name, input, and truncated output for each call on that walk
-3. `User request(s):` the chained real user messages that ended the walk
-4. `Tracked todos:` the todo list at classification time
-5. the mode message for the response agent mode
+3. `User request(s):` historical real user messages on the current branch,
+   including the latest request and earlier prompts within the prompt budget
+4. `Goals:` the ordered operator goal chain at classification time
+5. `Tracked todos:` the todo list at classification time
+6. the mode message for the response agent mode
 
-The tool and todo sections are omitted when empty.
+The tool, goal, and todo sections are omitted when empty. The goal chain precedes
+the todo list.
 
 The mode message is always last. In `answer` mode it limits judgment to
 whether the user's question was answered.
@@ -720,23 +901,29 @@ Injected moderator notes, synthetic compaction continues, and summary messages
 are skipped. They do not end the walk and they are not chained user text.
 
 The walk keeps every assistant message and tool call until the first real user
-message. It then keeps immediately preceding real user messages when no
-assistant message sits between them. It does not keep assistant messages from
-before that chain.
+message. It then continues past assistant messages, compaction summaries, and
+skipped messages to collect earlier real user messages on the same branch.
+Those earlier assistant messages are not kept in response text or tool
+activity.
 
-`MODERATOR_TOOL_OUTPUT_CHARS` truncates each tool output. The default is 1024.
-The cut is marked. The judged assistant text is not truncated.
+Prompt history keeps the latest real user message and adds older prompts while
+their combined text fits within one quarter of the character estimate implied
+by `limits.contextTokens` at four characters per token. Older prompts beyond
+the budget are omitted.
 
-`MODERATOR_CTX` is the token limit. The default is 32768. The counted text is
-the system prompt plus the sections above. The estimate is `ceil(chars / 4)`
-until a tokenizer is wired.
+`limits.toolOutputChars` truncates each tool output. The default is 1024. The
+cut is marked. The judged assistant text is not truncated.
+
+`limits.contextTokens` is the token limit. The default is 32768. The counted
+text is the system prompt plus the sections above. The estimate is
+`ceil(chars / 4)` until a tokenizer is wired.
 
 Over the limit, context selection throws. The classifier is not called for that
 attempt. No verdict is emitted. The classifier retries with twice the context
-budget, and twice again, for three attempts total (1x, 2x, 4x). A status toast
-is shown before each retry. When all three attempts are over the limit, the
-adapter shows an error toast and writes one `Automated Moderation:` line into
-the working session with `noReply: true`.
+budget per attempt, up to `retries.contextLimitAttempts` total attempts
+(default 3: 1x, 2x, 4x). A status toast is shown before each retry. When all
+attempts are over the limit, the adapter shows an error toast and writes one
+`Automated Moderation:` line into the working session with `noReply: true`.
 
 ### 10.6 Verdict Tool
 
@@ -794,13 +981,15 @@ fails, the recorded selector is the last attempted selector.
 |---|---|---|---|---|
 | checking | none | none | checking | classifying |
 | `AGENT_COMPLETE` | one status line | none | complete | idle |
-| `AGENT_CONTINUING` | one status line | mode corrective | continuing | continuing |
-| `AGENT_STALLED` | one status line | mode corrective | continuing | continuing |
+| `AGENT_CONTINUING` | one corrective message | mode corrective | continuing | continuing |
+| `AGENT_STALLED` | one corrective message | mode corrective | continuing | continuing |
 | `AGENT_BLOCKED` | one status line | none | blocked | idle with blocker |
 | `AGENT_STOPPED` | one status line | none | user-stop | idle |
 | `root-handoff` | one status line | none | operator handoff | idle with blocker |
 | `blocker-discussion` | none | none | none | idle with blocker |
-| `moderation-escalated` | one status line | none | escalated | idle |
+| `moderation-aligning` | none | none | aligning | aligning |
+| `moderation-aligned-agent` | one alignment message | alignment prompt | aligned | continuing |
+| `moderation-aligned-user` | one alignment trace | none | aligned | idle |
 | `moderation-error` | none | none | error | error |
 
 The mode corrective prompt is the build work prompt in `build` mode and the
@@ -813,23 +1002,23 @@ Each ruling is one status line, one blank line, and one footer line.
 ```text
 ✅ Automated Moderation: work completion verified.
 
-Classifier Decision (deepseek-v4.1-flash-1017)
+Classifier Decision (deepseek-v4.1-flash-1214)
 
 ⚠️ Automated Moderation: work appears unfinished; continue unless explicitly requested to halt by the operator or the system.
 
-Classifier Decision (deepseek-v4.1-flash-1017)
+Classifier Decision (deepseek-v4.1-flash-1214)
 
 ⚠️ Automated Moderation: answer the user's question; do not perform implementation work.
 
-Classifier Decision (deepseek-v4.1-flash-1017)
+Classifier Decision (deepseek-v4.1-flash-1214)
 
 ❔ Automated Moderation: awaiting user input.
 
-Classifier Decision (deepseek-v4.1-flash-1017)
+Classifier Decision (deepseek-v4.1-flash-1214)
 
 ⏹️ Automated Moderation: halt acknowledged; automation stood down.
 
-Classifier Decision (deepseek-v4.1-flash-1017)
+Classifier Decision (deepseek-v4.1-flash-1214)
 ```
 
 The footer is `Classifier Decision (<model>)` when a classifier ran.
@@ -839,16 +1028,27 @@ The footer is `System Decision` when no classifier ran, including
 
 The operator-handoff line comes from `operator.txt`.
 
-### 11.2 Escalation
+### 11.2 Task Alignment At The No-Progress Limit
 
 `AGENT_CONTINUING` resets the no-progress count.
 
 `AGENT_STALLED` increments the no-progress count.
 
-At the configured escalation limit (`ESCALATION_LIMIT`) in one cycle, the
-moderator stops automatic continuation, records `moderation-escalated`, and
-writes the status line (`ESCALATION_LINE`), the current todo list when
-non-empty, and the classifier footer to the transcript.
+At the limit (`ESCALATION_LIMIT`, 32) in one cycle, the moderator stops the
+normal corrective continuation, records `moderation-aligning`, and enters
+`ALIGNING`. The `ALIGN_TASKS` effect runs Task Alignment with the `stall`
+trigger instead of sending `SEND_CONTINUATION`.
+
+Task Alignment returns `prompt_agent` or `show_user` with free-text feedback.
+
+`prompt_agent` injects the feedback and prompts the agent again through
+`promptAsync`. The message has the same two-part structure as continuation:
+one synthetic directive and one visible ruling part. Goals and todos appear
+once in the visible part. The phase becomes `CONTINUING` and the count resets.
+
+`show_user` writes one passive Task Alignment trace through `session.prompt`
+with `noReply`. It does not prompt the agent. The session becomes `IDLE` and
+the count resets.
 
 A new real user message resets the count.
 
@@ -969,7 +1169,7 @@ oc --run-mod-force [sessionID]
 
 `server()` registers hooks and returns. It does not start a server.
 
-Replay reads `session.messages` from that process. Opening a session alone does not replay. An already idle session does not emit `session.status` idle, so that event is not the trigger.
+Replay reads `session.messages` from that process. Opening a session alone does not replay. An already idle session does not emit `session.status` idle, so that event is not the trigger. The plugin consumes and deletes the replay request environment flags before returning hooks. Each command starts at most one replay per process.
 
 OpenCode keeps reverted messages in `session.messages` until revert cleanup. Every moderator message read therefore excludes messages at or after `session.revert.messageID`, matching what the TUI shows. Reverted traces and reverted incomplete assistants are never treated as live messages.
 
@@ -983,11 +1183,12 @@ Replay modes:
 The replay flow:
 
 1. Restore the session state before building context.
-2. Select the newest terminal assistant from the visible client message list.
+2. Read the visible client message list and select the newest terminal assistant.
 3. `--run-mod` reverts the first moderator message after that assistant, which hides it and every message after it, including the last moderation message. `--run-mod-force` does not.
 4. Re-read the visible message list after the revert, scope it through the selected terminal assistant, and build context from it. Enqueue `REPLAY` from `IDLE` or `ERROR`. Do not synthesize `STATUS_BUSY`. Call `LLM.generate` in-process.
 5. Apply section 8.5 or 8.6. Continuation is one `promptAsync` with two parts, both carrying `metadata.moderation`.
-6. Append a `REPLAY` audit record.
+6. Append a `REPLAY` audit record and clear the in-flight replay flag.
+7. If replay is skipped or fails before writing a replacement moderation message, restore the revert state replay changed. A failure also clears the in-flight replay flag.
 
 A failure shows a toast and writes an audit error. It does not write a verdict
 line.
@@ -999,8 +1200,8 @@ The server entry point:
 1. Reads the user-configurable runtime model source.
 2. Registers live moderation hooks.
 3. Creates the audit store.
-4. Creates the `LLM.generate` classifier.
-5. Creates the adapter.
+4. Creates the `LLM.generate` classifier and Task Alignment tool loop.
+5. Creates the adapter and the `todowrite` Task Alignment hook.
 6. Returns the hooks.
 
 The TUI entry point:
@@ -1020,7 +1221,12 @@ Startup fails when the runtime source is missing or invalid.
 - every rejected event
 - every effect list
 - every verdict branch
-- escalation
+- Task Alignment no-progress trigger
+- Task Alignment stall actions, selector failover, and tool loop
+- Task Alignment read-only filesystem tools, internet tools, and path escape rejection
+- Task Alignment `todowrite` PASS, BLOCK, and ERROR traces
+- deterministic `todowrite` auto-allow for status-only `in_progress` changes
+- Task Alignment traces excluded from real-user context
 - mode message does not override a verdict
 - answer-mode continuing and stalled verdicts use the answer corrective prompt
 - build-mode continuing and stalled verdicts use the build work prompt
@@ -1041,6 +1247,10 @@ Startup fails when the runtime source is missing or invalid.
 - replay uses `LLM.generate`
 - user note read, oversize rejection, and missing-file rejection
 - user note appends exactly once to every user message and never to assistants
+- goal chain ancestor order, sparse paths, file goals, and session goals
+- goal root escape and symlink rejection, oversize rejection, missing-cwd failure
+- goals precede todos in classifier, trace, continuation, and path cases
+- reminder injection appends goals per message session and cwd
 
 ### 15.2 Integration
 
@@ -1054,7 +1264,9 @@ Verify:
 - build-mode continuation uses the work directive and status line
 - duplicate suppression
 - stale context cancellation
-- user cancellation
+- user cancellation during classification, alignment, and continuation
+- idle after a user-aborted assistant sends no follow-up and does not classify an older response
+- historical user prompts across assistants and compaction within the prompt budget
 - tool-call ignore records `ignored-nonterminal`
 - assistant error records `ignored-assistant-error`
 - blocker discussion
@@ -1063,6 +1275,7 @@ Verify:
 - state snapshots
 - session-lifetime audit retention
 - user note reaches the in-memory request projection only
+- goal chain reaches the in-memory request projection and moderation output only
 
 ### 15.3 Transcript end to end
 
@@ -1085,6 +1298,16 @@ question that leaves earlier build work open.
 That expected pair is the only score.
 
 A classifier-only scorer is not this test.
+
+### 15.3a Goal Integration End to End
+
+`tests/e2e/goals.test.ts` runs the adapter and reminder hook against real models
+with a temporary mirrored goal tree. It verifies broad-to-specific ordering,
+session goals, classifier persistence, trace and continuation citation, complete
+rulings, path-access input, and reminder projection. It also verifies goal-aware
+completion and halt rulings: an unmet goal overrides a claimed completion, an
+explicit user halt wins with goals remaining, satisfied goals allow completion,
+and a permission-seeking stop with an unmet goal is stalled.
 
 ### 15.4 Replay
 
@@ -1143,7 +1366,7 @@ Verify:
 
 1. Build and test `workspace/moderator/`.
 2. Add `workspace/scripts/install-moderator`.
-3. Add `workspace/config/opencode/moderator/models.template.json`.
+3. Add `workspace/config/opencode/moderator/moderator.template.json`.
 4. Add the TUI plugin entry and `/moderator` command.
 5. Add `oc --set-mod` and `oc --set-mod-list`.
 6. Add `workspace/config/opencode/moderator/user-note.md` and the
@@ -1191,7 +1414,7 @@ implementations active.
 - The classifier does not write an OpenCode database.
 - Control traces still use the plugin client on the working session.
 - Audit records live in `decisions.jsonl`.
-- Replay is `oc --run-mod` or `oc --run-mod-force` in the working OpenCode process.
+- Replay is `oc --run-mod` or `oc --run-mod-force` in the working OpenCode process. Replay consumes its request flags once and restores replay-created revert if no replacement moderation message is written.
 - Replay classifies with `LLM.generate`.
 
 ## 19. Path Access Moderation
@@ -1205,7 +1428,9 @@ event stream and approval uses the SDK reply call
 
 Classification uses a dedicated `moderator_path` tool returning
 `{decision: SAFE | UNDETERMINED, reason}` and the same ordered selector list as
-the completion classifier. The generate call carries the path input schema
+the completion classifier. The prompt requires the shared mandatory brevity
+block and a reason of at most 12 words. Its model call sets reasoning effort to
+`low` through the shared moderator request options. The generate call carries the path input schema
 (`PATH_INPUT_SCHEMA`); the completion classifier carries `VERDICT_INPUT_SCHEMA`.
 The prompt carries safe examples (`/opt/`, `/tmp/`,
 specific home paths, one individual project directory) and undetermined examples
@@ -1269,3 +1494,222 @@ Outcomes:
 
 Path moderation is independent of the completion FSM; it does not change
 completion phases or continuation.
+
+## 20. TUI Sidebar Session ID
+
+The installer registers the absolute `moderator-tui.js` path in
+`$XDG_CONFIG_HOME/opencode/tui.json`. TUI plugins have no directory
+auto-discovery; without this entry the TUI plugin never loads.
+
+The TUI plugin registers the `sidebar_title` host slot. It does not register a
+second `sidebar_content` section and does not replace `session_prompt`,
+`sidebar_footer`, or host prompts and commands.
+
+The registered plugin uses order `50`. The slot renders the session title on the
+first line and the full `props.session_id` directly below it on its own line,
+using host theme colors. The ID is always visible, including on session load and
+new sessions.
+
+The slot reads `state.session.status(sessionID)` and the session's
+`tokens.reasoning` count. A busy session renders an in-progress indicator and
+the formatted thinking-token count below the session ID. A retry status renders
+the attempt number and the same token count. Idle and absent statuses render no
+status line. The status line updates reactively with live status and token
+changes.
+
+The displayed values follow the slot props, so route and session changes update
+them reactively. JSX uses `@opentui/solid` from the host runtime and is kept
+external in the bundle.
+
+The package build must typecheck and bundle the TSX entrypoint. Verification is
+the build plus a live sidebar check showing the active session ID beside the
+session title.
+
+## 21. Task Alignment
+
+Task Alignment is an in-process multi-step moderator using OpenCode LLM tool
+calling. It reuses the ordered selectors and routes from `config.json`. Each
+model step uses `timeouts.alignmentStepMs`, default 90000.
+
+### 21.1 Triggers
+
+It runs in two places:
+
+1. The no-progress limit. When a verdict takes
+   `consecutiveNoProgressCount` to `ESCALATION_LIMIT` (32), the FSM enters
+   `ALIGNING` with `ALIGN_TASKS` instead of sending the normal corrective
+   continuation.
+2. The `tool.execute.before` hook. When `input.tool == "todowrite"`, the hook
+   validates `output.args.todos` before the tool runs. Every other tool passes
+   through untouched.
+
+### 21.2 LLM Tool Loop
+
+The alignment call receives the classifier case context plus the session
+working directory and trigger. It exposes exactly five tools:
+
+- `read` - read a text file inside the session working directory.
+- `glob` - list matching paths inside the session working directory.
+- `grep` - search text lines inside the session working directory.
+- `webfetch` - fetch an HTTP or HTTPS URL and return bounded text.
+- `websearch` - search the web through the OpenCode websearch provider.
+
+Filesystem paths are resolved against the session working directory. Any path
+escape, including a symlink escape, is rejected. Tool outputs are bounded and
+marked when truncated.
+
+The loop starts with one user message and allows up to 256 model steps. Each
+step may request tool calls. The loop appends the assistant tool-call message
+and one tool-result message per call, executes the tools, and asks the model
+again. A final `task_alignment` call ends the loop. A step with no final tool
+call and no tool calls is a format failure. Exhausting the step limit is a
+format failure.
+
+The final tool schema is:
+
+```json
+{
+  "action": "prompt_agent | show_user | allow | block",
+  "feedback": "string"
+}
+```
+
+For the `stall` trigger only `prompt_agent` and `show_user` are valid. For the
+`todowrite` trigger only `allow` and `block` are valid. `block` requires
+non-empty feedback. The prompt requires the shared mandatory brevity block and
+imperative feedback of at most two short sentences and 32 words.
+
+Selector handling matches the classifier: transport failure retries the same
+selector up to its `attempts`, format failure moves to the next selector, and a
+timeout moves to the next selector. Each model step has a 30 second timeout.
+Exhausting every selector returns an error and fails closed.
+
+### 21.3 Stall Outcomes
+
+`prompt_agent` builds one alignment ruling:
+
+```text
+Task Alignment: PROMPT AGENT (stall)
+
+<feedback>
+
+Goals: (when non-empty)
+
+Current todo list: (when non-empty)
+
+Task Alignment Decision (<model>)
+```
+
+The adapter sends one `promptAsync` message with two parts:
+
+1. A synthetic directive carrying the ruling and the mode continuation note.
+2. One visible ruling part carrying the same ruling.
+
+Both parts carry `metadata.moderation = true`. The phase becomes `CONTINUING`,
+the no-progress count resets to zero, and `VERIFY_PROMPT` checks that the
+synthetic part starts with `Task Alignment:`.
+
+`show_user` writes the same ruling with `Task Alignment: SHOW USER (stall)` as
+one passive trace through `session.prompt` with `noReply`. It does not call
+`promptAsync`. The phase becomes `IDLE` and the count resets.
+
+### 21.4 Todo Write Outcomes
+
+The `todowrite` hook builds the alignment case from the current session turn plus
+the proposed todo list.
+
+Completed todos from earlier work or earlier phases are historical. Task
+Alignment treats them as removable and MUST NOT require the agent to keep them
+in the proposed todo list. The validation focuses on open and active todos,
+the current objective, truthful completion evidence for newly completed items,
+and concrete next steps.
+
+#### Deterministic Auto-Allow
+
+Before calling the model, the hook compares current and proposed todos. It
+auto-allows with no LLM call when:
+
+1. Both lists have the same length and order.
+2. Every item has identical content and priority.
+3. At least one status changes.
+4. Every changed status becomes `in_progress`.
+
+Any addition, removal, reorder, content change, priority change, no-op list, or
+status change to another value goes through the LLM validation path.
+
+The deterministic result has action `allow`, selector `deterministic`, zero
+attempts, and feedback:
+
+```text
+Deterministic pass: all tracked task changes move tasks to in_progress.
+```
+
+It writes the normal PASS trace with footer
+`Task Alignment Decision (deterministic)` and records an audit allow decision.
+
+#### Validation And Traces
+
+The LLM path uses the existing Task Alignment selector failover.
+
+Every result writes one visible passive trace through `session.prompt` with
+`noReply`, preserving session identity:
+
+- `allow`: `Task Alignment: PASS (todowrite)`, feedback, goals and
+  `Previous todo list:` when non-empty, and selector footer.
+- `block`: `Task Alignment: BLOCK (todowrite)`, feedback, goals and
+  `Previous todo list:` when non-empty, and selector footer. The hook then
+  throws with the feedback and the update does not run.
+- validation failure or selector exhaustion: `Task Alignment: ERROR (todowrite)`
+  with the error, when session identity is available, then fail closed.
+
+`allow` records an audited allow decision and returns without changing the
+arguments. `block` records an audited block decision and throws an error
+containing the concrete feedback. OpenCode therefore does not execute the
+todo update.
+
+A malformed proposed todo list without a session identity cannot write a trace
+and blocks the tool call with the visible error.
+
+Standalone traces beginning `Task Alignment:` are excluded from real-user
+context so they do not start a new moderation cycle.
+
+### 21.5 Audit
+
+Task Alignment records the stall trigger, alignment result, prompt/trace
+persistence, and each `todowrite` allow or block decision in the session audit
+log.
+
+## 22. Moderator Message Identity
+
+Every moderator prompt call passes the current session identity. The identity
+comes from explicit `session.get` fields:
+
+```text
+agent: required non-empty string
+model.providerID: required non-empty string
+model.id: required non-empty string
+model.variant: optional non-default string
+```
+
+`loadSessionView` validates this identity and returns it with the session
+directory and messages. `loadSessionTurn` carries it into adapter context,
+path access, and Task Alignment delivery.
+
+A shared prompt-body builder adds `agent`, `model: { providerID, modelID }`,
+and optional `variant` to every moderator message body:
+
+- completion, blocker, operator-handoff, error, and alignment traces
+- continuation prompts
+- Task Alignment prompts
+- path access approval and undetermined traces
+
+No moderator message omits `agent`. Missing identity is an explicit error.
+The moderator never lets OpenCode substitute its default agent, usually
+`build`, and never changes the session's active agent or model.
+
+OpenCode applies `sessions.setAgentModel` when a prompt omits `agent`, because
+`createUserMessage` selects `agents.defaultInfo()`. Passing the session identity
+keeps the comparison unchanged and prevents that mutation.
+
+Tests assert that every `prompt` and `promptAsync` body carries the original
+`agent`, model, and variant for plan-mode sessions.

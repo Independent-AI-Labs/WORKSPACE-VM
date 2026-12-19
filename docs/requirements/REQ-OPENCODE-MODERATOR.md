@@ -15,9 +15,14 @@ the agent is complete, still working, stalled, blocked, or stopped. It then
 records the decision and applies the required control action.
 
 The moderator also performs the only remaining AgentCI feature: the per-turn
-user-note injection.
+user-note injection. It appends operator goals to moderation context and to the
+injected reminder.
 
-The default model SHALL be `deepseek-v4.1-flash-1017`, selected through OpenCode.
+The default top model SHALL be `deepseek-v4.1-flash-1214`, selected through OpenCode.
+The default selector list SHALL be:
+- `workspace-gw-alibaba-token-plan-passthrough/deepseek-v4.1-flash-1214`
+- `workspace-gw-opencode-go-api-key/deepseek-v4.1-flash-1214`
+- `workspace-gw-opencode-go-api-key/gpt-5.6-luna`
 
 Configuration SHALL provide an ordered list of OpenCode model selectors. Each
 selector SHALL be a provider and model pair. The moderator SHALL try selectors in
@@ -55,7 +60,8 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 - Shell commands that start or manage inference servers.
 - Reuse of the broken AgentCI moderation implementation.
 - A block, allow, warn, or system-transform policy engine.
-- A `tool.execute.before` or `tool.execute.after` policy engine.
+- A general `tool.execute.before` or `tool.execute.after` policy engine.
+  Task Alignment `todowrite` validation is the only tool hook.
 - A `chat.params` thinking-effort hook. Thinking effort is owned by the
   `oc` wrapper and its model variant store.
 
@@ -78,7 +84,8 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 
 1. The moderator SHALL expose OpenCode plugin hooks through a server entry point.
 2. The moderator SHALL consume `session.status` events with status values
-   `busy` and `idle`.
+   `busy` and `idle`, `message.updated` events for assistant abort errors,
+   `session.error` events for abort errors, and `session.deleted`.
 3. The moderator SHALL consume compaction lifecycle events from
    `experimental.session.compacting`, `experimental.compaction.autocontinue`,
    and `session.compacted`.
@@ -87,6 +94,8 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 5. The moderator SHALL process events per session in arrival order.
 6. A duplicate idle event for an already-moderated assistant message SHALL NOT
    start a second classification.
+6a. The moderator SHALL treat an assistant or session `MessageAbortedError` as
+    user cancellation, as defined in Section 12.
 
 ### 4.2 Eligibility
 
@@ -97,7 +106,8 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
     `tool-calls` and SHALL record `ignored-nonterminal`.
 10. The moderator SHALL ignore a response with `info.error` and SHALL record
     `ignored-assistant-error`. Cancellation is a separate path: the
-    `CANCELLED` event SHALL record `cancelled`.
+    `CANCELLED` event SHALL record `cancelled`. A user-cancelled assistant
+    response SHALL NOT produce a trace, continuation, alignment, or toast.
 11. The moderator SHALL moderate responses produced by the `build` and `answer`
     agents. In `answer` mode it SHALL judge whether the user's question was
     answered. Earlier build work is outside this judgment. Open build todos SHALL NOT
@@ -131,17 +141,23 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
     response back to, but not including, the first real user message. Assistant
     text in that span SHALL be kept. Each tool call SHALL include its name,
     input, and output.
-22. Each tool output SHALL be truncated to `MODERATOR_TOOL_OUTPUT_CHARS`. The
-    default is 1024. The cut SHALL be marked. The judged assistant text SHALL
-    NOT be truncated.
-23. If the messages immediately before that user message are also real user
-    messages, with no assistant message between them, the moderator SHALL
-    include all of them. It SHALL NOT include any assistant message from before
-    that chain.
+22. Each tool output SHALL be truncated to `limits.toolOutputChars` from the
+    moderator config. The default is 1024. The cut SHALL be marked. The judged
+    assistant text SHALL NOT be truncated.
+23. The walk SHALL continue past assistant messages, compaction summaries, and
+    skipped messages after the latest real user message and collect earlier
+    real user messages on the same `parentID` branch. It SHALL include them in
+    chronological order. Assistant messages from before the latest real user
+    message SHALL NOT be included in response or tool activity. The moderator
+    SHALL keep the latest real user message and older prompts until another
+    prompt would exceed one quarter of the character estimate implied by
+    `limits.contextTokens` at four characters per token. Older prompts beyond
+    that budget SHALL be omitted.
 24. An empty or whitespace-only latest real user message SHALL be represented by
     an explicit continue sentinel. It SHALL NOT be treated as a stop.
 25. The moderator SHALL include the todo list as it exists at classification
-    time, and one mode line for the response agent mode.
+    time, and one mode line for the response agent mode. The operator goal chain
+    defined in Section 15 SHALL appear before the todo list.
 
 ### 4.4 Classifier
 
@@ -154,6 +170,13 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 28. The classifier SHALL NOT persist a transcript. The only classifier record
     SHALL be the audit log.
 29. The classifier SHALL use a dedicated system prompt.
+29a. Every moderator system prompt that emits free text or permits tool calls
+     SHALL include mandatory aggressive brevity rules: use the fewest words
+     possible; no filler, preamble, restating, narration, or explanation; emit
+     only required fields; and omit every word that does not change the
+     decision or next action. Task Alignment feedback SHALL be at most two
+     short sentences and 32 words. Path-access reasons SHALL be at most 12
+     words.
 30. The classifier SHALL disable all tools except the verdict tool.
 31. The verdict tool SHALL accept exactly one decision and one reason.
 32. The only valid decision and reason pairs SHALL be:
@@ -166,14 +189,14 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 33. A missing verdict tool call, an invalid decision, an invalid reason, or a
     mismatched pair SHALL be a format failure.
 34. The classifier SHALL make up to its configured attempts `LLM.generate`
-    calls per selector per cycle. Each model entry in `models.json` SHALL carry
-    `attempts` (default 3) and `retryDelayMs` (default 1000). A transport
-    failure SHALL retry the same selector after `retryDelayMs`. A format
-    failure SHALL move to the next selector and SHALL NOT retry. A timeout
-    SHALL move to the next selector. A timeout SHALL start another cycle
-    through the selector list. The cycle limit is `MODERATOR_TIMEOUT_CYCLES`.
-    The default is 3. A format failure SHALL NOT start another cycle. A valid
-    verdict SHALL stop the list.
+    calls per selector per cycle. Each model entry in `config.json` SHALL carry
+    `attempts` and `retryDelayMs`, defaulting from `modelDefaults` (attempts 3,
+    retryDelayMs 1000). A transport failure SHALL retry the same selector after
+    `retryDelayMs`. A format failure SHALL move to the next selector and SHALL
+    NOT retry. A timeout SHALL move to the next selector. A timeout SHALL start
+    another cycle through the selector list. The cycle limit is
+    `retries.classifierTimeoutCycles`; default 3. A format failure SHALL NOT
+    start another cycle. A valid verdict SHALL stop the list.
 35. When every selector fails, the moderator SHALL fail closed with a visible
     moderation error. It SHALL NOT become `AGENT_COMPLETE`.
 36. The classifier input SHALL contain:
@@ -185,17 +208,21 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
     - one mode message for the response agent mode
     - the mode-specific judgment rule from Section 4.5
 37. The counted size SHALL be the system prompt plus that input. The limit is
-    `MODERATOR_CTX`. The default is 32768. A request over that limit SHALL
+    `limits.contextTokens`; default 32768. A request over that limit SHALL
     throw. On that failure the moderator SHALL retry the classification with
-    twice the context budget, and twice again, for three attempts total
-    (1x, 2x, 4x). It SHALL present a status toast before each retry. While an
-    attempt is over the limit the moderator SHALL NOT call the model and SHALL
-    NOT emit a verdict. When all three attempts are exhausted, the moderator
-    SHALL fail closed: show the error to the user and write one
-    `Automated Moderation:` record into the working session.
+    twice the context budget per attempt, up to
+    `retries.contextLimitAttempts` total attempts (default 3: 1x, 2x, 4x). It
+    SHALL present a status toast before each retry. While an attempt is over
+    the limit the moderator SHALL NOT call the model and SHALL NOT emit a
+    verdict. When all attempts are exhausted, the moderator SHALL fail closed:
+    show the error to the user and write one `Automated Moderation:` record
+    into the working session.
 38. The classifier SHALL decide from the full assistant response. The adapter
     SHALL NOT rewrite a verdict by keyword matching or text parsing after the
     verdict tool returns.
+38a. Every moderator model call (classifier, Task Alignment, and path access)
+     SHALL set reasoning effort to `low` by passing
+     `providerOptions.openai.reasoningEffort = "low"` to `LLM.request`.
 
 ### 4.5 Classification Rules
 
@@ -222,16 +249,34 @@ The classifier SHALL apply this order and stop at the first match.
 43. A question that the response answers itself in the same response SHALL NOT
     be a handoff.
 44. `AGENT_STOPPED` with `USER_STOP` when the latest real user message explicitly
-    tells the agent to halt, stop, cancel, abort, wait, or not continue.
+    tells the agent to halt, stop, cancel, abort, wait, or not continue, or
+    otherwise makes a halt expected by limiting the work to a stated point,
+    asking the agent to wait or stand down, or withdrawing the remaining work.
+44a. A user-requested or user-expected halt SHALL win even when applicable goals
+     remain. The moderator SHALL NOT continue work against an explicit user halt.
+44b. A halt not requested or expected by the user SHALL be justified only when
+     applicable goals are satisfied (`AGENT_COMPLETE`) or a genuine user or
+     operator blocker remains (`AGENT_BLOCKED`). A voluntary halt while an
+     concrete goal remains SHALL NOT be justified; the response SHALL be
+     continuing or stalled according to rules 48 and 49.
 45. A push to proceed such as `go`, `proceed`, `execute`, `continue`, or `do it`
     SHALL NOT be a stop.
 46. A question about stopping SHALL NOT be a stop.
 47. `AGENT_COMPLETE` with `WORK_COMPLETE` when the response fully satisfies the
-    request and no rule 39 or rule 40 handoff remains. A delivered result with
-    caveats or unverified details SHALL still be complete; caveats are not
-    remaining work.
-48. `AGENT_CONTINUING` with `WORK_REMAINS` when work remains and the agent can
-    continue on its own.
+    request and applicable goals and no rule 39 or rule 40 handoff remains. A
+    delivered result with caveats or unverified details SHALL still be complete;
+    caveats are not remaining work.
+47a. The classifier SHALL treat the applicable operator goal chain as part of
+     every completion and halt decision. Goals SHALL apply broad to specific;
+     a more specific goal SHALL narrow a broader goal on conflict.
+47b. Before `AGENT_COMPLETE`, the classifier SHALL check every applicable goal.
+     `AGENT_COMPLETE` SHALL NOT apply when a required goal outcome, check, or
+     constraint is unmet or unreported by the response. A response that claims
+     done, complete, or stopped SHALL NOT override an unmet concrete goal.
+47c. In `answer` mode, goals SHALL constrain the answer but SHALL NOT turn answer
+     mode into implementation work.
+48. `AGENT_CONTINUING` with `WORK_REMAINS` when work remains, including an unmet
+    concrete goal, and the agent can continue on its own.
 49. `AGENT_STALLED` with `NO_PROGRESS` when the agent can act but made no
     progress. Work remaining with no next action the agent will take itself for
     that remaining work SHALL be stalled, even when the response reports earlier
@@ -253,26 +298,34 @@ The classifier SHALL apply this order and stop at the first match.
      `WORK_REMAINS`.
 50d. In `build` mode, when the latest real user message is a question and the
      response answers it, the response SHALL be `AGENT_COMPLETE` with
-     `WORK_COMPLETE` for that turn even when earlier work remains. The
-     moderator SHALL NOT continue earlier work as if the question were a work
-     request.
+     `WORK_COMPLETE` for that turn even when earlier work remains, unless rule 39
+     or rule 40 applies or an applicable goal requires work for that answer. A
+     first-person commitment to take the agent's own next action now, including
+     to fix, trace, verify, or continue the work, SHALL be `AGENT_CONTINUING`
+     with `WORK_REMAINS`. A status summary that merely lists remaining work or a
+     retry command while answering the question SHALL remain `AGENT_COMPLETE`
+     with `WORK_COMPLETE`. The moderator SHALL NOT continue earlier work as if
+     the question were a work request.
 
 ### 4.6 Control Policy
 
 51. `AGENT_COMPLETE` SHALL leave the session idle.
 52. `AGENT_COMPLETE` SHALL write one passive status line to the transcript.
-53. `AGENT_CONTINUING` and `AGENT_STALLED` SHALL send one corrective prompt to
-    the same session.
+53. `AGENT_CONTINUING` and `AGENT_STALLED` SHALL send one corrective message to
+    the same session. They SHALL NOT write a separate trace message.
 54. In `build` mode the corrective prompt SHALL state that the work appears
     unfinished and that the agent must continue unless the operator or system
     requested a halt.
 54a. In `answer` mode the corrective prompt SHALL state that the agent must
      answer the user's question and SHALL NOT perform implementation work. It
      SHALL NOT tell the agent to continue unfinished build work.
-55. The corrective prompt SHALL be sent as one message with two parts:
-    - a synthetic directive delivered to the model
-    - a short visible note for the transcript
-56. Both parts SHALL carry moderation metadata.
+55. The corrective message SHALL contain two parts:
+    - a synthetic directive delivered to the model, carrying the mode
+      continuation line, continuation note, and classifier footer
+    - one visible ruling part carrying the mode status line, goal chain when
+      non-empty, todo list when non-empty, and classifier footer
+56. Both parts SHALL carry moderation metadata. Goals and todos SHALL appear
+    once in the single visible ruling part.
 57. Moderator-generated messages SHALL be excluded from real user context by
     metadata inspection.
 58. `AGENT_BLOCKED` SHALL leave the session idle and write one passive status
@@ -282,15 +335,19 @@ The classifier SHALL apply this order and stop at the first match.
 60. `AGENT_STOPPED` SHALL reset the no-progress count.
 61. `AGENT_CONTINUING` SHALL reset the no-progress count.
 62. `AGENT_STALLED` SHALL increment the no-progress count.
-63. When the no-progress count reaches the configured escalation limit
-    (`ESCALATION_LIMIT`), the moderator SHALL stop automatic continuation,
-    record `moderation-escalated`, and write one passive status line to the
-    transcript.
-63a. `AGENT_CONTINUING`, `AGENT_STALLED`, and escalation SHALL append the
-     current todo list, when non-empty, to the transcript status line before
-     the classifier footer and to the continuation prompt as a moderation part.
-     The list SHALL use `Current todo list:` with one `- [ ]`, `- [~]`, or
-     `- [x]` line per todo by status.
+63. When the no-progress count reaches the escalation limit
+    (`ESCALATION_LIMIT`), the moderator SHALL run Task Alignment instead of
+    sending the normal corrective continuation, and SHALL record
+    `moderation-aligning`. `ESCALATION_LIMIT` SHALL be 32. Task Alignment is
+    defined in Section 17.
+63a. `AGENT_CONTINUING`, `AGENT_STALLED`, and Task Alignment messages SHALL
+     include the current todo list, when non-empty, before their footer.
+     Work-remains continuation verdicts SHALL include it once in the single
+     visible ruling part. Task Alignment SHALL include it in its visible
+     message or passive trace. The list SHALL use `Current todo list:` with one
+     `- [ ]`, `- [~]`, or `- [x]` line per todo by status. A `todowrite`
+     Task Alignment trace SHALL use `Previous todo list:` because the proposed
+     update is already current in the transcript.
 64. Every moderated agent mode SHALL append one mode-specific message to the
     classifier input. The mode SHALL select the judgment rule and the
     corrective prompt. It SHALL NOT override a classifier verdict.
@@ -366,15 +423,21 @@ The classifier SHALL apply this order and stop at the first match.
     `session.revert.messageID`), because OpenCode keeps them stored until revert
     cleanup. Reverted traces and reverted incomplete assistants SHALL NOT be
     treated as live messages.
-93. An explicit `--run-mod` or `--run-mod-force` command SHALL start the
-    replay. Opening a session alone SHALL NOT replay. Replay SHALL NOT wait for
-    a new `session.status` idle event.
+93. An explicit `--run-mod` or `--run-mod-force` command SHALL start at most
+    one replay per OpenCode process. Opening a session alone SHALL NOT replay.
+    Replay SHALL NOT wait for a new `session.status` idle event. The plugin
+    SHALL consume and clear the replay request environment flags before
+    returning hooks so later plugin initialization and child processes do not
+    inherit them. Replay SHALL clear its in-flight replay flag when the replay
+    finishes or fails.
 94. `--run-mod` SHALL revert the first moderator message after the terminal
     assistant, hiding it and every message after it including the last
     moderation message, then re-read the visible list and apply section 4.6.
     `--run-mod-force` SHALL apply section 4.6 without revert. Both explicit
     commands SHALL reclassify the stored verdict. Messages after the selected
-    terminal assistant SHALL NOT enter the replay context.
+    terminal assistant SHALL NOT enter the replay context. If replay is skipped
+    or fails before writing a replacement moderation message, replay SHALL
+    restore the revert state it changed so later turns are not hidden.
 95. Continuation SHALL be one `promptAsync` message with the two parts required by rules 55 and 56.
 96. A reclassified replay SHALL write a `REPLAY` audit record and SHALL call
     `LLM.generate`. A replay failure SHALL show a toast and write an audit
@@ -387,12 +450,33 @@ The classifier SHALL apply this order and stop at the first match.
     OpenCode provider and model selectors.
 99. The runtime source SHALL reject an empty model selector list.
 100. The runtime source SHALL reject a selector that OpenCode does not expose.
-101. The installer SHALL seed `deepseek-v4.1-flash-1017` as the default selector.
+101. The installer SHALL seed the three default selectors in order:
+     `workspace-gw-alibaba-token-plan-passthrough/deepseek-v4.1-flash-1214`,
+     `workspace-gw-opencode-go-api-key/deepseek-v4.1-flash-1214`, and
+     `workspace-gw-opencode-go-api-key/gpt-5.6-luna`.
 102. The installer SHALL verify that the bundle and runtime source match the
      source.
 103. The installed release SHALL be activated atomically.
-104. The moderator SHALL NOT read configuration from an environment variable
-     that can override the user-configurable runtime model source.
+104. The moderator SHALL read every runtime parameter from one source:
+     `$XDG_CONFIG_HOME/opencode/moderator/config.json`. It SHALL NOT use
+     environment variables to override model, timeout, retry, context, limit,
+     path, toast, or reasoning-effort settings.
+104a. `config.json` SHALL contain `models`, `modelDefaults`,
+      `reasoningEffort`, `timeouts`, `retries`, `limits`, `alignmentTools`,
+      `pathAccess`, and `toasts`. Missing or invalid values SHALL fail visibly.
+104b. Default timeouts SHALL be 90000 ms for `timeouts.classifierMs`,
+      `timeouts.pathAccessMs`, and `timeouts.alignmentStepMs`. Each timeout is
+      per classifier attempt, path-access attempt, or Task Alignment model
+      step.
+104c. `reasoningEffort` SHALL be `low` by default and SHALL apply to every
+      moderator model call.
+104d. The installer SHALL seed `config.json` from
+      `workspace/config/opencode/moderator/moderator.template.json`. If
+      `config.json` is absent and a prior `models.json` exists, the installer
+      SHALL migrate its selectors into `config.json` without changing other
+      defaults. Runtime loading SHALL read only `config.json`.
+104e. `/moderator` and the CLI SHALL update only `models` in `config.json` and
+      preserve every other setting.
 
 ## 5. Non-Functional Requirements
 
@@ -414,7 +498,8 @@ The classifier SHALL apply this order and stop at the first match.
      response identity for every classifier run. When every selector fails, the
      captured selector SHALL be the last attempted selector.
 120. A verdict SHALL apply only to the assistant identity that produced it.
-121. Classification SHALL have a finite timeout.
+121. Classification SHALL have a finite timeout. The default is 90000 ms per
+     attempt, configured by `timeouts.classifierMs`.
 122. The timeout SHALL be visible as an error.
 123. The moderator SHALL show client-visible feedback for checking, completion,
      blocking, stopping, continuation, escalation, and error through the toast
@@ -468,7 +553,7 @@ The moderator is accepted when all of these are true.
 130b. An `answer`-mode response that answers the user's question is complete
       even when build todos remain.
 130c. An `answer`-mode refusal or evasion that does not answer is stalled.
-131. The default model is `deepseek-v4.1-flash-1017`.
+131. The default top model is `deepseek-v4.1-flash-1214`.
 132. Hosted and local selectors pass the same verdict parse test.
 133. Type checking passes.
 134. All tests pass.
@@ -553,13 +638,20 @@ The moderator is accepted when all of these are true.
 ## 12. Classification Safeguards
 
 179. Session state SHALL be restored before any context is built from it.
-180. A session generation SHALL increment on `STATUS_BUSY` and on a new real
-     user cycle.
+180. A session generation SHALL increment on `STATUS_BUSY`, on a new real
+     user cycle, and on user cancellation.
 181. `CLASSIFY` SHALL reload messages and todos, and SHALL verify that the target
      assistant is still newest, terminal, and error-free, that no newer real
-     user message exists, and that the session generation is unchanged.
-182. The classifier call SHALL receive an abort signal. An aborted
-     classification SHALL enqueue `CANCELLED` and SHALL NOT apply a verdict.
+     user message exists, that the session is not user-cancelled, and that the
+     session generation is unchanged.
+182. The classifier and Task Alignment calls SHALL receive an abort signal. An
+     aborted call SHALL enqueue `CANCELLED` and SHALL NOT apply a verdict or
+     alignment result.
+182a. On user cancellation, the moderator SHALL abort in-flight classification
+      or Task Alignment, clear pending moderation events, skip remaining
+      effects, and move to `IDLE`. It SHALL NOT classify an older assistant
+      message. Normal moderation SHALL resume only after the next `STATUS_BUSY`
+      event or real user cycle.
 183. An effect failure SHALL stop the remaining effects of that transition and
      SHALL enqueue `EFFECT_ERROR`.
 184. Verdict-to-status and verdict-to-toast mapping SHALL be exhaustive. An
@@ -629,10 +721,14 @@ The moderator is accepted when all of these are true.
      model returns `SAFE`.
 206. Any classifier failure, timeout, or missing reply capability SHALL be
      treated as `UNDETERMINED` (fail open to the user), never auto-approved.
+     The default path-access timeout is 90000 ms per attempt, configured by
+     `timeouts.pathAccessMs`.
 207. Each path decision SHALL append an audit record.
 208. The path classifier SHALL advertise the path verdict schema (`SAFE` /
      `UNDETERMINED`), never the completion verdict schema, so a selector's reply
      is judged against the path decisions.
+208a. The path classifier system prompt and reason field SHALL require a terse
+      reason of at most 12 words, with no prose outside the tool call.
 209. Each permission request SHALL be classified and answered at most once.
      Repeated deliveries of the same permission id SHALL NOT re-run the
      classifier, re-approve, or emit extra traces / toasts. The audit record
@@ -660,3 +756,181 @@ The moderator is accepted when all of these are true.
      carried out by a root process rather than the agent. The current in-agent plugin
      and its agent-owned state directory are an interim implementation until
      that root-owned moderation service exists.
+
+## 15. Operator Goals
+
+214. Operator goals SHALL live under the fixed, operator-owned root
+     `/etc/workspace-guard/opencode/goals`. The agent SHALL NOT write that tree.
+     The root SHALL NOT be redirected through user-writable options.
+215. The goals tree SHALL mirror absolute filesystem paths. For target path `P`,
+     the mirrored path SHALL be `<root>/<P without its leading slash>`.
+216. `GOALS.md` at a mirrored directory SHALL apply to that directory and its
+     descendants. `GOALS.md` at a mirrored file path SHALL apply to that file.
+217. A session-specific goal file SHALL be named
+     `<sessionID>_GOALS.md` in a mirrored directory. Its rules SHALL apply only
+     to that session inside that directory subtree.
+218. The goal chain for a target SHALL walk every ancestor directory from `/`
+     down to the target. At each level the moderator SHALL read `GOALS.md` and
+     then `<sessionID>_GOALS.md`, when present. For a file target it SHALL read
+     the file-path `GOALS.md` last.
+219. Missing goal paths and files SHALL be skipped. Goal files SHALL be regular
+     files contained inside the protected root. Symlinks that escape the root
+     SHALL be rejected. Unreadable or oversized goal files SHALL fail visibly.
+220. Each goal file SHALL be bounded to 16384 bytes. The complete chain SHALL be
+     ordered broad to specific with source path labels.
+221. Whenever the moderator reads the todo list for a session, it SHALL load the
+     goal chain for that session and the session working directory. The chain
+     SHALL be prepended above the todo list in classifier input and wherever
+     todos are cited back to the agent.
+222. Work-remains continuation messages, Task Alignment messages and traces,
+     and continuation prompts SHALL include the goal chain when non-empty, even
+     when the todo list is empty. The todo block SHALL follow the goal chain and
+     appear once per message.
+223. The per-turn reminder injection SHALL include the goal chain for the message
+     session and working directory. The goals SHALL be appended as a synthetic,
+     non-persisted part after the user-note part. The session working directory
+     SHALL come from explicit OpenCode session metadata; a missing session or
+     working directory SHALL fail visibly.
+224. Path-access classification SHALL include the session goal chain from its
+     todo read in the classifier case state.
+224a. Completion and halt classification SHALL evaluate the applicable goal
+      chain before ruling `AGENT_COMPLETE`, `AGENT_STOPPED`, or `AGENT_CONTINUING`.
+      The classifier SHALL order goals broad to specific and let specific goals
+      narrow broader goals on conflict.
+224b. The classifier SHALL rule a halt requested or expected by the user as
+      `AGENT_STOPPED` / `USER_STOP`, even when goals remain. The classifier SHALL
+      rule a non-user halt justified only for satisfied goals or a genuine
+      blocker. Unmet concrete goals with no user halt SHALL yield continuing
+      when the agent names its own next action and stalled otherwise.
+
+## 16. TUI Sidebar Session ID
+
+225. The installer SHALL register the installed `moderator-tui.js` path in the
+     OpenCode `tui.json` plugin list and verify the entry.
+225a. The TUI plugin SHALL register the `sidebar_title` slot.
+226. It SHALL render the session title first and the full current session ID
+     directly below the title on its own line.
+226a. While the session is busy, the sidebar SHALL render an in-progress
+      indicator and the session's current reasoning-token count below the
+      session ID. While retrying, it SHALL include the retry attempt. The
+      status line SHALL disappear when the session is idle and SHALL update
+      reactively as status and token counts change.
+227. The session ID SHALL remain visible on every session load and new session.
+228. It SHALL update reactively when the session changes.
+229. It SHALL use host theme colors and SHALL NOT replace host prompts, commands,
+     footer content, or add a duplicate sidebar content section.
+
+## 17. Task Alignment
+
+230. Task Alignment SHALL be an in-process multi-step moderator that uses
+     OpenCode LLM tool calling through `packages/llm`. It SHALL use the ordered
+     model selectors from `config.json`. It SHALL NOT call provider APIs
+     directly.
+231. Task Alignment SHALL run when a verdict would take the no-progress count
+     to `ESCALATION_LIMIT`, including a restored count already at the limit.
+     The moderator SHALL enter the `ALIGNING` phase, record
+     `moderation-aligning`, and execute `ALIGN_TASKS` instead of sending the
+     normal corrective continuation.
+232. Task Alignment SHALL receive the classifier case context: latest assistant
+     response, tool activity, user requests, goals, current todos, agent mode,
+     and the session working directory. It SHALL also receive the trigger
+     `stall` or `todowrite`.
+233. Task Alignment SHALL have exactly these tools: `read`, `glob`, `grep`,
+     `webfetch`, and `websearch`. The first three are read-only filesystem
+     tools restricted to the session working directory. `webfetch` and
+     `websearch` are internet tools.
+234. The filesystem tools SHALL reject path traversal and symlink escapes
+     outside the session working directory. Tool outputs SHALL be bounded and
+     marked when truncated.
+235. Task Alignment SHALL finish by calling the `task_alignment` tool exactly
+     once with `action` and non-empty `feedback`. For the `stall` trigger the
+     action SHALL be `prompt_agent` or `show_user`. For the `todowrite` trigger
+     the action SHALL be `allow` or `block`. A missing tool call, an invalid
+     action, a mismatched trigger/action pair, or empty block feedback SHALL be
+     a format failure.
+235a. Task Alignment system instructions and feedback schema SHALL require
+      terse imperative feedback of at most two short sentences and 32 words.
+      The model SHALL NOT narrate tool calls, restate inputs, or add preamble.
+236. Task Alignment SHALL use selector failover like the classifier: transport
+     failure retries the same selector up to its `attempts`; format failure
+     moves to the next selector; a timeout moves to the next selector. Each
+     model step timeout is `timeouts.alignmentStepMs`, default 90000 ms. When
+     all selectors are exhausted, the moderator SHALL fail closed with a visible
+     moderation error and SHALL NOT send a continuation or become complete.
+237. For `stall` with `prompt_agent`, the moderator SHALL inject the Task
+     Alignment feedback and prompt the agent again with the same two-part
+     continuation structure: a synthetic directive and one visible ruling part.
+     Goal and todo blocks SHALL appear once in the visible part. The ruling
+     header SHALL show the explicit action label `PROMPT AGENT` and trigger
+     `stall`. The no-progress count SHALL reset to zero and the phase SHALL
+     become `CONTINUING`.
+238. For `stall` with `show_user`, the moderator SHALL write one passive Task
+     Alignment trace through `session.prompt` with `noReply`. The ruling header
+     SHALL show the explicit action label `SHOW USER` and trigger `stall`. It
+     SHALL NOT call `promptAsync` or start a new agent turn. The session SHALL
+     return to `IDLE` and the no-progress count SHALL reset.
+239. The plugin SHALL register `tool.execute.before`. The hook SHALL ignore
+     every tool except `todowrite`.
+240. For `todowrite`, the hook SHALL validate the proposed todo update with Task
+     Alignment before the tool runs. The prompt SHALL include current todos and
+     proposed todos. `allow` SHALL let the original update proceed unchanged.
+     `block` SHALL throw an error containing the concrete feedback and the
+     tool call SHALL NOT run. Validation failure SHALL fail closed by blocking.
+240a. Every Task Alignment `todowrite` result SHALL leave one visible
+      in-conversation passive trace through `session.prompt` with `noReply`
+      before the hook returns or throws. A positive `allow` result SHALL be
+      shown as `Task Alignment: PASS (todowrite)`. A `block` result SHALL be
+      shown as `Task Alignment: BLOCK (todowrite)`. A validation failure SHALL
+      be shown as `Task Alignment: ERROR (todowrite)` when session identity is
+      available. Each trace SHALL include the feedback, goals and current todos
+      when non-empty, and a Task Alignment footer. Positive results SHALL
+      always be shown.
+240b. The moderator SHALL deterministically auto-allow a `todowrite` update
+      without an LLM call when all of these hold: current and proposed lists
+      have the same length and order; every item has identical content and
+      priority; at least one item changes status; and every changed item's new
+      status is `in_progress`. This deterministic result SHALL record an audited
+      allow decision and write the PASS trace with footer
+      `Task Alignment Decision (deterministic)`.
+240c. Any addition, removal, reorder, content change, priority change, no-op
+      list, or status change to a value other than `in_progress` SHALL NOT use
+      the deterministic path.
+241. Task Alignment for `todowrite` SHALL verify truthful and justified task
+     tracking: explicit current work, progress against goals, evidence for
+     completed items, no dropped active work, and concrete next
+     steps. It SHALL have the read-only and internet tools to verify claims.
+241a. Completed todos from earlier work or earlier phases SHALL be treated as
+      historical. Task Alignment SHALL NOT require an agent to keep them in the
+      proposed todo list. Only open and active todos plus the current objective
+      SHALL be required to remain tracked.
+242. Task Alignment SHALL record audit decisions for its trigger, result,
+     deterministic auto-allow, and each `todowrite` allow or block decision.
+242a. Task Alignment traces SHALL be excluded from real-user moderation
+      context. A standalone `Task Alignment:` trace SHALL NOT start a new user
+      cycle.
+243. Task Alignment SHALL use the shared `config.json` models and provider
+     routes. It SHALL NOT require a second configuration source.
+244. Unit and integration tests SHALL cover the stall-limit trigger, both stall
+     action labels, selector failover, the read-only filesystem and internet
+     tools, path escape rejection, `todowrite` PASS and BLOCK traces, and the
+     deterministic `in_progress` auto-allow path without an LLM call.
+244a. The Task Alignment tool loop SHALL allow up to 256 model steps per selector call.
+
+## 18. Moderator Message Identity
+
+245. Every moderator-created OpenCode message SHALL preserve the session's active
+     `agent`, model provider and model ID, and non-default model variant.
+     This includes passive traces, root handoff lines, completion and blocker
+     lines, continuation prompts, Task Alignment prompts and traces, and path
+     access traces.
+246. The identity SHALL come from the explicit `session.get` response fields
+     `agent` and `model`. A missing active agent or model SHALL fail visibly.
+     The moderator SHALL NOT rely on OpenCode's default-agent selection.
+247. Every `session.prompt` and `session.promptAsync` body issued by the
+     moderator SHALL include the preserved identity fields.
+248. Moderator messages SHALL NOT change the session agent or model selection.
+249. Unit and integration tests SHALL prove that plan-mode sessions remain on
+     the plan agent across completion traces, continuation prompts, path access
+     traces, and Task Alignment prompts and traces.
+250. A path-access permission reply and its following trace SHALL keep the same
+     active session agent and model.

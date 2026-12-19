@@ -17,7 +17,7 @@ async function main(argv: readonly string[]): Promise<void> {
     process.stdout.write(`${models.map((model) => `${model.providerID}/${model.modelID}`).join(",")}\n`);
     return;
   }
-  throw new Error(`usage: cli.js models show | models set <list>\nmodel source: ${modelsPath()}`);
+  throw new Error(`usage: cli.js models show | models set <list>\nconfig source: ${modelsPath()}`);
 }
 
 main(process.argv.slice(2)).catch((error: unknown) => {

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assertFitsModeratorContext, buildCaseState, detectsRootBlock, inBranch, isCompaction, isContextLimitError, newestModeratedAssistant, realUserAncestor, selectWindow } from "../src/context.ts";
+import { assertFitsModeratorContext, buildCaseState, detectsRootBlock, inBranch, isAbortedAssistant, isCompaction, isContextLimitError, isInjectedUser, newestModeratedAssistant, realUserAncestor, selectWindow } from "../src/context.ts";
+import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "../src/moderator-config.ts";
 import type { MessageFact } from "../src/types.ts";
 
 function user(id: string, text: string, parentID?: string): MessageFact {
@@ -17,8 +18,11 @@ test("builds sections in order with mode message last", () => {
   assert.ok(text.endsWith("The agent is answering a user question. Judge only whether the question was answered; earlier build todos do not require work."));
 });
 
-test("tool output is truncated and older turns are excluded", () => {
-  process.env.MODERATOR_TOOL_OUTPUT_CHARS = "8";
+test("tool output is truncated while earlier user prompts remain available", () => {
+  const config: ModeratorConfig = {
+    ...DEFAULT_MODERATOR_CONFIG,
+    limits: { ...DEFAULT_MODERATOR_CONFIG.limits, toolOutputChars: 8 },
+  };
   const messages: MessageFact[] = [
     user("u0", "old task"),
     assistant("a0", "old reply", "u0"),
@@ -32,11 +36,52 @@ test("tool output is truncated and older turns are excluded", () => {
       ],
     },
   ];
-  const activity = selectWindow(messages[4], messages).toolActivity;
+  const selected = selectWindow(messages[4], messages, config);
+  const activity = selected.toolActivity;
+  assert.deepEqual(selected.prompts, ["old task", "new task", "also this"]);
   assert.equal(activity.length, 1);
   assert.match(activity[0] ?? "", /\[truncated\]/);
   assert.equal(activity[0]?.includes("old"), false);
-  delete process.env.MODERATOR_TOOL_OUTPUT_CHARS;
+});
+
+test("earlier user prompts cross assistants and compaction on the same branch", () => {
+  const messages: MessageFact[] = [
+    user("u0", "first task"),
+    assistant("a0", "first answer", "u0"),
+    { info: { id: "cu", role: "user", parentID: "a0", summary: true, time: { created: 3 } }, parts: [{ type: "text", text: "summary request" }] },
+    assistant("ca", "summary response", "cu", { summary: true }),
+    user("u1", "second task", "ca"),
+    assistant("a1", "second answer", "u1"),
+    { info: { id: "mod", role: "user", parentID: "a1" }, parts: [{ type: "text", text: "Automated Moderation: note", metadata: { moderation: true } }] },
+    user("u2", "third task", "mod"),
+    assistant("a2", "judged answer", "u2"),
+  ];
+  const selected = selectWindow(messages[8], messages);
+  assert.deepEqual(selected.prompts, ["first task", "second task", "third task"]);
+  assert.equal(selected.response, "judged answer");
+});
+
+test("prompt history keeps the latest prompt and omits older prompts beyond the budget", () => {
+  const config = (contextTokens: number): ModeratorConfig => ({
+    ...DEFAULT_MODERATOR_CONFIG,
+    limits: { ...DEFAULT_MODERATOR_CONFIG.limits, contextTokens },
+  });
+  const messages: MessageFact[] = [
+    user("u0", "oldest"),
+    assistant("a0", "old answer", "u0"),
+    user("u1", "older", "a0"),
+    assistant("a1", "middle answer", "u1"),
+    user("u2", "latest", "a1"),
+    assistant("a2", "judged answer", "u2"),
+  ];
+  assert.deepEqual(selectWindow(messages[5], messages, config(12)).prompts, ["older", "latest"]);
+  assert.deepEqual(selectWindow(messages[5], messages, config(3)).prompts, ["latest"]);
+});
+
+test("aborted assistant detection uses MessageAbortedError", () => {
+  const aborted = assistant("a1", "", "u1", { error: { name: "MessageAbortedError", data: { message: "Aborted" } } });
+  assert.equal(isAbortedAssistant(aborted), true);
+  assert.equal(isAbortedAssistant(assistant("a2", "done", "u1", { error: { name: "UnknownError" } })), false);
 });
 
 test("newest assistant includes plan and compaction", () => {
@@ -77,13 +122,31 @@ test("injected moderator line is not the real user", () => {
   assert.equal(realUserAncestor(messages[3], messages)?.info.id, "u1");
 });
 
+test("visible moderator metadata excludes a message from real-user context", () => {
+  const trace: MessageFact = {
+    info: { id: "moderator", role: "user", parentID: "a1" },
+    parts: [{ type: "text", text: "Finished.", metadata: { moderation: true, moderationKind: "completion" } }],
+  };
+  assert.equal(isInjectedUser(trace), true);
+});
+
+test("Task Alignment trace is not the real user", () => {
+  const trace: MessageFact = {
+    info: { id: "align", role: "user", parentID: "a1" },
+    parts: [{ type: "text", text: "Task Alignment: PASS (todowrite)\n\nDeterministic pass." }],
+  };
+  const messages = [user("u1", "work"), assistant("a1", "done", "u1"), trace, assistant("a2", "next", "align")];
+  assert.equal(isInjectedUser(trace), true);
+  assert.equal(realUserAncestor(messages[3], messages)?.info.id, "u1");
+});
+
 test("compaction mode is compaction", () => {
   assert.equal(isCompaction(assistant("a1", "summary", "u1", { mode: "compaction" })), true);
 });
 
 test("assertFitsModeratorContext honors an explicit limit", () => {
   assert.doesNotThrow(() => assertFitsModeratorContext("abcd", 1));
-  assert.throws(() => assertFitsModeratorContext("abcde", 1), /moderator context is 2 tokens and MODERATOR_CTX is 1/);
+  assert.throws(() => assertFitsModeratorContext("abcde", 1), /moderator context is 2 tokens and configured limit is 1/);
 });
 
 test("buildCaseState threads the explicit limit", () => {
@@ -93,6 +156,6 @@ test("buildCaseState threads the explicit limit", () => {
 });
 
 test("isContextLimitError matches only the context failure", () => {
-  assert.equal(isContextLimitError("moderator context is 9 tokens and MODERATOR_CTX is 4"), true);
+  assert.equal(isContextLimitError("moderator context is 9 tokens and configured limit is 4"), true);
   assert.equal(isContextLimitError("RequestExecutor.execute: HTTP transport failed"), false);
 });

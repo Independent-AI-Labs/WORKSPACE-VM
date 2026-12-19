@@ -1,5 +1,6 @@
 import type { TuiPlugin } from "@opencode-ai/plugin/tui";
 import { readModels, replaceTopModel, type ModelSelector } from "./model-select.ts";
+import { renderSidebarTitle } from "./tui-session-id.tsx";
 
 interface TuiProvider {
   id: string;
@@ -47,6 +48,12 @@ const plugin: TuiPlugin = async (api) => {
     },
   }]);
   if (unregister !== undefined) api.lifecycle.onDispose(unregister);
+  api.slots.register({
+    order: 50,
+    slots: {
+      sidebar_title: (ctx, props) => renderSidebarTitle(api, ctx, props),
+    },
+  });
 };
 
 export default { id: "moderator-tui", tui: plugin };

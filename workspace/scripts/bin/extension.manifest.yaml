@@ -25,6 +25,7 @@ extensions:
     features:
       - run
       - session
+      - bg
     bannerPriority: 10
     check:
       command: ["{binary}", "--version"]

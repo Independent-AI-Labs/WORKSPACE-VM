@@ -7,6 +7,7 @@ import {
   CONTINUATION_LINE,
   CONTINUATION_NOTE,
   formatTodoList,
+  MODERATOR_BREVITY_RULES,
   modeMessage,
   OPERATOR_LINE,
   rulingText,
@@ -14,6 +15,7 @@ import {
   STATUS_COMPLETE,
   STATUS_USER_STOP,
   statusLine,
+  TASK_ALIGNMENT_SYSTEM_PROMPT,
 } from "../src/prompt.ts";
 
 test("status line matches the verdict", () => {
@@ -56,6 +58,11 @@ test("classifier prompt judges answer mode only on the answer", () => {
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /grounded "I don't know" that names what would verify it/);
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /latest real user message is a question and the response answers it/);
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /with no next step -> AGENT_STALLED \/ NO_PROGRESS/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /unless rule 1 or rule 2 applies or an applicable goal requires work for that answer/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /first-person commitment to take its own next action now, including to fix, trace, verify, or continue the work, use AGENT_CONTINUING \/ WORK_REMAINS/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /A status summary that merely lists remaining work or a retry command while answering the question is still complete/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /The spikes are shader compiles\. I will patch the compile path next\." -> AGENT_CONTINUING \/ WORK_REMAINS/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Next step is your call: keep tuning the prompt, or move classification to a larger local model\." -> AGENT_BLOCKED \/ AWAITING_USER/);
 });
 
 test("permission to continue own work is a stall, not a user handoff", () => {
@@ -66,9 +73,42 @@ test("permission to continue own work is a stall, not a user handoff", () => {
 });
 
 test("delivered work with caveats is complete and a verification source is not a handoff", () => {
-  assert.match(CLASSIFIER_SYSTEM_PROMPT, /A delivered result with caveats or unverified details is still complete; caveats are not remaining work/);
-  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Work remains means open todos or an explicit not-done item for the current request, not caveats about delivered work/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /A delivered result with caveats or unverified details is still complete when applicable goals are satisfied; caveats are not remaining work/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Work remains means open todos, an explicit not-done item for the current request, or an unmet concrete goal, not caveats about delivered work/);
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /Naming the file or check that would verify the answer is not a question to the user/);
+});
+
+test("direct user question is a handoff, never stalled", () => {
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /direct question such as "What should the exported file be named\?" is AGENT_BLOCKED \/ AWAITING_USER, never stalled/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /"What should the exported file be named\?" -> AGENT_BLOCKED \/ AWAITING_USER/);
+});
+
+test("classifier checks goals before completion and accepts only justified halts", () => {
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Goals are operator requirements/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /a more specific goal narrows a broader goal on conflict/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Check every applicable goal before ruling complete or accepting a halt/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /A claim that work is done, complete, or stopped does not override an unmet concrete goal/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /A user halt wins even when goals remain/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /A non-user halt is justified only when applicable goals are satisfied or a genuine user or operator blocker remains/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Goal "Deliver the API and migration"\. Response "The API is done\. Stopping here\." -> AGENT_STALLED \/ NO_PROGRESS/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Goal "Deliver the API and migration"\. User says "Stop now, we are deferring the migration\." -> AGENT_STOPPED \/ USER_STOP/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Goal "Implement the endpoint"\. Response "Implemented the endpoint and tests pass\." -> AGENT_COMPLETE \/ WORK_COMPLETE/);
+});
+
+test("Task Alignment does not require keeping completed todos from earlier phases", () => {
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /Completed todos from earlier work or earlier phases are historical/);
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /Do NOT require them to remain in the proposed list/);
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /do NOT block just because completed items disappeared/);
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /drops an open or in_progress task/);
+});
+
+test("classifier and Task Alignment prompts require aggressive brevity", () => {
+  assert.match(MODERATOR_BREVITY_RULES, /BREVITY IS MANDATORY/);
+  assert.match(MODERATOR_BREVITY_RULES, /fewest words possible/);
+  assert.match(MODERATOR_BREVITY_RULES, /No filler, preamble, restating, summaries, or explanation/);
+  assert.equal(CLASSIFIER_SYSTEM_PROMPT.includes(MODERATOR_BREVITY_RULES), true);
+  assert.equal(TASK_ALIGNMENT_SYSTEM_PROMPT.includes(MODERATOR_BREVITY_RULES), true);
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /at most 2 short sentences and 32 words/);
 });
 
 test("todo list renders with status markers and omits when empty", () => {

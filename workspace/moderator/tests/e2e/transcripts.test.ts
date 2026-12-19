@@ -41,9 +41,10 @@ async function runCase(sessionID: string, messages: MessageFact[], todos: Array<
         return { data: { info: { id: "c1" } } };
       },
       async messages() { return { data: messages }; },
-      async get() { return { data: {} }; },
+      async get() { return { data: { directory: "/", agent: "build", model: { id: "m", providerID: "p" } } }; },
       async todo() { return { data: todos }; },
-      async revert() { return {}; },
+      async revert() { return { data: {} }; },
+      async unrevert() { return { data: {} }; },
     },
     tui: { async showToast() { return {}; } },
   } as ModeratorClient;

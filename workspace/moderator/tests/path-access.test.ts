@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import type { ModeratorClient } from "../src/adapter.ts";
 import type { GenerateFn } from "../src/generate.ts";
 import { buildHooks } from "../src/server.ts";
@@ -13,7 +13,9 @@ import {
   parsePathVerdict,
   pathSystemPrompt,
   PATH_ACCESS_SYSTEM_PROMPT,
+  PATH_INPUT_SCHEMA,
 } from "../src/path-access.ts";
+import { MODERATOR_BREVITY_RULES } from "../src/prompt.ts";
 import { readSafeDirectories } from "../src/safe-directories.ts";
 import { cachedMatch, cacheExpiry, loadPathCache, PATH_CACHE_FLOOR_MS, recordApproval } from "../src/path-cache.ts";
 import { moderatePathAccessBatch } from "../src/path-access.ts";
@@ -33,26 +35,30 @@ interface Harness {
   client: ModeratorClient;
   replies: Array<{ permissionID: string; response: string }>;
   traces: string[];
+  promptBodies: Record<string, unknown>[];
   toasts: string[];
 }
 
 function harness(): Harness {
   const replies: Array<{ permissionID: string; response: string }> = [];
   const traces: string[] = [];
+  const promptBodies: Record<string, unknown>[] = [];
   const toasts: string[] = [];
   const messages = history();
   const client = {
     session: {
       async messages() { return { data: messages }; },
-      async get() { return { data: {} }; },
+      async get() { return { data: { directory: "/", agent: "plan", model: { id: "m1", providerID: "p1", variant: "high" } } }; },
       async todo() { return { data: [] }; },
       async prompt(input: { body: Record<string, unknown> }) {
+        promptBodies.push(input.body);
         const parts = input.body.parts as Array<{ text?: string }>;
         traces.push(parts[0]?.text ?? "");
         return { data: { info: { id: `m${traces.length}` } } };
       },
       async promptAsync() { return {}; },
-      async revert() { return {}; },
+      async revert() { return { data: {} }; },
+      async unrevert() { return { data: {} }; },
     },
     async postSessionIdPermissionsPermissionId(input: { path: { permissionID: string }; body: { response: string } }) {
       replies.push({ permissionID: input.path.permissionID, response: input.body.response });
@@ -65,7 +71,7 @@ function harness(): Harness {
       },
     },
   } as ModeratorClient;
-  return { client, replies, traces, toasts };
+  return { client, replies, traces, promptBodies, toasts };
 }
 
 let runCounter = 0;
@@ -99,6 +105,12 @@ test("broad access veto covers projects roots, workspace root and home root", ()
   assert.equal(isBroadAccess("/WORKSPACE-FM/projects"), true);
   assert.equal(isBroadAccess(process.cwd()), true);
   assert.equal(isBroadAccess("/"), true);
+});
+
+test("path prompt requires aggressive brevity and a short reason", () => {
+  assert.equal(PATH_ACCESS_SYSTEM_PROMPT.includes(MODERATOR_BREVITY_RULES), true);
+  assert.match(PATH_ACCESS_SYSTEM_PROMPT, /Keep reason at most 12 words/);
+  assert.match(PATH_INPUT_SCHEMA.properties.reason.description, /at most 12 words/);
 });
 
 test("path prompt lists safe and undetermined examples", () => {
@@ -136,6 +148,38 @@ test("safe tmp path is auto-approved once and traced", async () => {
   assert.deepEqual(value.replies, [{ permissionID: id, response: "once" }]);
   assert.equal(value.traces.length, 1);
   assert.equal(value.traces[0]?.includes("path access classified safe"), true);
+  assert.equal(value.promptBodies[0]?.agent, "plan");
+  assert.deepEqual(value.promptBodies[0]?.model, { providerID: "p1", modelID: "m1" });
+  assert.equal(value.promptBodies[0]?.variant, "high");
+  assert.deepEqual(
+    (value.promptBodies[0]?.parts as Array<{ metadata?: unknown }>)[0]?.metadata,
+    { moderation: true, moderationKind: "path-access" },
+  );
+});
+
+test("path case state includes session goals", async () => {
+  const value = harness();
+  const base = await mkdtemp(join(tmpdir(), "moderator-path-goals-"));
+  const goalsRoot = join(base, "goals");
+  const work = join(base, "work");
+  await mkdir(work, { recursive: true });
+  const goalPath = join(goalsRoot, relative("/", work), "GOALS.md");
+  await mkdir(dirname(goalPath), { recursive: true });
+  await writeFile(goalPath, "Path goal text.", "utf8");
+  value.client.session.get = async () => ({ data: { directory: work, agent: "plan", model: { id: "m1", providerID: "p1" } } });
+  process.env.XDG_STATE_HOME = join(base, "state");
+  let prompt = "";
+  await moderatePathAccess({
+    client: value.client,
+    request: { id: "per_goal", sessionID: "sp", permission: "external_directory", patterns: ["/tmp/build/*"] },
+    selectors,
+    goalsRoot,
+    generate: async (call) => {
+      prompt = call.prompt;
+      return { toolInput: { decision: "SAFE", reason: "tmp" } };
+    },
+  });
+  assert.equal(prompt.includes("Path goal text."), true);
 });
 
 test("path classifier advertises the path schema, not the completion schema", async () => {

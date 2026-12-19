@@ -10,11 +10,13 @@ done
 MODERATOR_DIR="${WORKSPACE_ROOT}/workspace/moderator"
 SOURCE_SERVER="${MODERATOR_DIR}/dist/server.js"
 SOURCE_TUI="${MODERATOR_DIR}/dist/tui.js"
-SOURCE_MODELS="${WORKSPACE_ROOT}/workspace/config/opencode/moderator/models.template.json"
+SOURCE_CONFIG="${WORKSPACE_ROOT}/workspace/config/opencode/moderator/moderator.template.json"
 SOURCE_SAFE="${WORKSPACE_ROOT}/workspace/config/opencode/moderator/safe-directories.yaml"
 SOURCE_NOTE="${WORKSPACE_ROOT}/workspace/config/opencode/moderator/user-note.md"
 CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}/opencode"
-MODELS_FILE="${CONFIG_ROOT}/moderator/models.json"
+TUI_CONFIG="${CONFIG_ROOT}/tui.json"
+CONFIG_FILE="${CONFIG_ROOT}/moderator/config.json"
+PRIOR_MODELS_FILE="${CONFIG_ROOT}/moderator/models.json"
 SAFE_FILE="${CONFIG_ROOT}/moderator/safe-directories.yaml"
 PLUGIN_DIR="${CONFIG_ROOT}/plugins"
 STATE_DIR="${PLUGIN_DIR}/.moderator"
@@ -52,13 +54,20 @@ build_bundle() {
     [[ -f "$SOURCE_TUI" ]] || fail "moderator TUI bundle was not produced"
 }
 
-seed_models() {
-    mkdir -p "$(dirname "$MODELS_FILE")"
-    if [[ ! -f "$MODELS_FILE" ]]; then
-        cp "$SOURCE_MODELS" "$MODELS_FILE"
+seed_config() {
+    mkdir -p "$(dirname "$CONFIG_FILE")"
+    if [[ ! -f "$CONFIG_FILE" ]]; then
+        if [[ -f "$PRIOR_MODELS_FILE" ]]; then
+            local staged="${CONFIG_FILE}.migrated"
+            jq --slurpfile prior "$PRIOR_MODELS_FILE" '.models = $prior[0].models' "$SOURCE_CONFIG" > "$staged" \
+                || fail "failed to migrate prior moderator models: ${PRIOR_MODELS_FILE}"
+            mv "$staged" "$CONFIG_FILE"
+        else
+            cp "$SOURCE_CONFIG" "$CONFIG_FILE"
+        fi
     fi
-    node "${WORKSPACE_ROOT}/workspace/scripts/moderator_validate_models.mjs" "$MODELS_FILE" \
-        || fail "moderator model source is invalid: ${MODELS_FILE}"
+    node "${WORKSPACE_ROOT}/workspace/scripts/moderator_validate_config.mjs" "$CONFIG_FILE" \
+        || fail "moderator config is invalid: ${CONFIG_FILE}"
 }
 
 seed_safe_directories() {
@@ -110,10 +119,10 @@ install() {
     require_tools
     assert_no_agentci
     build_bundle
-    [[ -f "$SOURCE_MODELS" ]] || fail "moderator model template is missing"
+    [[ -f "$SOURCE_CONFIG" ]] || fail "moderator config template is missing"
     [[ -f "$SOURCE_SAFE" ]] || fail "moderator safe-directories template is missing: ${SOURCE_SAFE}"
     [[ -f "$SOURCE_NOTE" ]] || fail "moderator user note is missing: ${SOURCE_NOTE}"
-    seed_models
+    seed_config
     seed_safe_directories
     if [[ -L "$CURRENT_LINK" ]]; then
         validate_current
@@ -149,10 +158,13 @@ install() {
     mv -Tf "${PLUGIN_DIR}/.entry-${release_id}.js" "$SERVER_LINK"
     ln -s ".moderator/current/moderator-tui.js" "${PLUGIN_DIR}/.entry-tui-${release_id}.js"
     mv -Tf "${PLUGIN_DIR}/.entry-tui-${release_id}.js" "$TUI_LINK"
+    mkdir -p "$CONFIG_ROOT"
+    node "${WORKSPACE_ROOT}/workspace/scripts/moderator_tui_config.mjs" "$TUI_CONFIG" "$TUI_LINK" ensure \
+        || fail "failed to register moderator TUI plugin in ${TUI_CONFIG}"
     trap - EXIT
     printf 'installed moderator release: %s\n' "$release_id"
     printf 'destination: %s\n' "$release"
-    printf 'model source: %s\n' "$MODELS_FILE"
+    printf 'config source: %s\n' "$CONFIG_FILE"
     printf 'restart OpenCode to load the active moderator release\n'
 }
 
@@ -164,8 +176,12 @@ verify() {
     release="$(readlink -f "$CURRENT_LINK")"
     verify_entry "$SERVER_LINK" moderator.js
     verify_entry "$TUI_LINK" moderator-tui.js
+    node "${WORKSPACE_ROOT}/workspace/scripts/moderator_tui_config.mjs" "$TUI_CONFIG" "$TUI_LINK" check \
+        || fail "moderator TUI plugin is not registered in ${TUI_CONFIG}"
     verify_release "$release"
     [[ -f "$SAFE_FILE" ]] || fail "moderator safe-directories config is missing: ${SAFE_FILE}"
+    node "${WORKSPACE_ROOT}/workspace/scripts/moderator_validate_config.mjs" "$CONFIG_FILE" \
+        || fail "moderator config is invalid: ${CONFIG_FILE}"
     if [[ -f "$SOURCE_SERVER" ]]; then cmp "$SOURCE_SERVER" "${release}/moderator.js"; fi
     if [[ -f "$SOURCE_TUI" ]]; then cmp "$SOURCE_TUI" "${release}/moderator-tui.js"; fi
     if [[ -f "$SOURCE_NOTE" ]]; then
@@ -182,8 +198,8 @@ status() {
     local release expected
     release="$(readlink -f "$CURRENT_LINK")"
     printf 'active release: %s\n' "$release"
-    if [[ -f "$MODELS_FILE" ]]; then
-        printf 'model source: %s\n' "$MODELS_FILE"
+    if [[ -f "$CONFIG_FILE" ]]; then
+        printf 'config source: %s\n' "$CONFIG_FILE"
     fi
     if [[ ! -f "$SOURCE_SERVER" || ! -f "$SOURCE_TUI" || ! -f "$SOURCE_NOTE" ]]; then
         printf 'source drift: detected\n'
@@ -212,6 +228,10 @@ uninstall() {
         [[ -L "$TUI_LINK" ]] || fail "refusing to remove a non-moderator entry: ${TUI_LINK}"
         verify_entry "$TUI_LINK" moderator-tui.js
         rm "$TUI_LINK"
+    fi
+    if [[ -f "$TUI_CONFIG" ]]; then
+        node "${WORKSPACE_ROOT}/workspace/scripts/moderator_tui_config.mjs" "$TUI_CONFIG" "$TUI_LINK" remove \
+            || fail "failed to remove moderator TUI plugin from ${TUI_CONFIG}"
     fi
     rm -rf "$STATE_DIR"
     printf 'uninstalled moderator; restart OpenCode to unload it\n'

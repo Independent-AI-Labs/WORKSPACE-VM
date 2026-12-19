@@ -1,12 +1,14 @@
 import { appendDecision, sessionDirectory } from "./audit.ts";
 import type { ModeratorClient } from "./adapter.ts";
-import { requireData } from "./client-read.ts";
 import { assertFitsModeratorContext, buildCaseState, isAnswer, newestModeratedAssistant, selectWindow } from "./context.ts";
 import { generateWithLLM, type GenerateFn } from "./generate.ts";
+import { DEFAULT_GOALS_ROOT } from "./goals.ts";
+import { loadSessionTurn } from "./session-data.ts";
 import type { ModelSelector } from "./model-select.ts";
-import { DEFAULT_ATTEMPTS, DEFAULT_RETRY_DELAY_MS } from "./model-select.ts";
+import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
 import { cachedMatch, loadPathCache, recordApproval, savePathCache } from "./path-cache.ts";
-import { rulingText } from "./prompt.ts";
+import { MODERATOR_BREVITY_RULES, rulingText } from "./prompt.ts";
+import { moderatorPromptBody, moderatorTextPart } from "./prompt-identity.ts";
 import { readSafeDirectories } from "./safe-directories.ts";
 
 export const PATH_TOOL = "moderator_path";
@@ -17,7 +19,7 @@ export const PATH_INPUT_SCHEMA = {
   type: "object",
   properties: {
     decision: { type: "string", enum: PATH_DECISIONS },
-    reason: { type: "string" },
+    reason: { type: "string", description: "Terse reason, at most 12 words." },
     extend_minutes: { type: "integer", minimum: 0 },
   },
   required: ["decision", "reason"],
@@ -25,6 +27,10 @@ export const PATH_INPUT_SCHEMA = {
 } as const;
 
 export const PATH_ACCESS_SYSTEM_PROMPT = `You are the path-access moderator.
+
+${MODERATOR_BREVITY_RULES}
+- Keep reason at most 12 words.
+
 Judge a requested filesystem path or directory access in the context of the conversation.
 Call the moderator_path tool exactly once with one decision and one reason.
 Do not reply with prose.
@@ -52,8 +58,6 @@ Undetermined examples:
 Prefer individual directories under projects over the projects root.
 When the agent needs the whole workspace root, that is UNDETERMINED: ask the user.
 Exact tool call: {"decision":"SAFE","reason":"bounded tmp path"}`;
-
-const PATH_TIMEOUT_MS = 30000;
 
 export interface PathRequest {
   id?: string;
@@ -109,6 +113,7 @@ export async function classifyPathAccess(
   input: { caseState: string; patterns: readonly string[]; sessionID: string; safeDirectories?: readonly string[] },
   generate: GenerateFn = generateWithLLM,
   signal?: AbortSignal,
+  config: ModeratorConfig = DEFAULT_MODERATOR_CONFIG,
 ): Promise<PathOutcome> {
   const failures: string[] = [];
   let lastError = "moderator path classifier did not run";
@@ -118,12 +123,12 @@ export async function classifyPathAccess(
   for (const selector of selectors) {
     const name = `${selector.providerID}/${selector.modelID}`;
     lastSelector = name;
-    const limit = selector.attempts ?? DEFAULT_ATTEMPTS;
-    const retryDelayMs = selector.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
+    const limit = selector.attempts ?? config.modelDefaults.attempts;
+    const retryDelayMs = selector.retryDelayMs ?? config.modelDefaults.retryDelayMs;
     for (let attempt = 0; attempt < limit; attempt += 1) {
       if (signal?.aborted) return { selector: name, error: "moderator path classification was cancelled", failures };
       try {
-        assertFitsModeratorContext(`${system}\n${prompt}`);
+        assertFitsModeratorContext(`${system}\n${prompt}`, config.limits.contextTokens);
         const response = await withTimeout(generate({
           providerID: selector.providerID,
           modelID: selector.modelID,
@@ -132,8 +137,9 @@ export async function classifyPathAccess(
           toolName: PATH_TOOL,
           inputSchema: PATH_INPUT_SCHEMA,
           sessionID: input.sessionID,
+          reasoningEffort: config.reasoningEffort,
           signal,
-        }), PATH_TIMEOUT_MS);
+        }), config.timeouts.pathAccessMs);
         const parsed = parsePathVerdict(response.toolInput);
         if (parsed === undefined) {
           lastError = `moderator path selector did not return a valid verdict: ${name}`;
@@ -153,10 +159,9 @@ export async function classifyPathAccess(
 
 const pathInFlight = new Set<string>();
 const pathDecided = new Map<string, number>();
-const PATH_DEDUP_TTL_MS = 600000;
 
-function pruneDecided(): void {
-  const cutoff = Date.now() - PATH_DEDUP_TTL_MS;
+function pruneDecided(dedupTtlMs: number): void {
+  const cutoff = Date.now() - dedupTtlMs;
   for (const [key, at] of pathDecided) {
     if (at < cutoff) pathDecided.delete(key);
   }
@@ -167,8 +172,10 @@ export async function moderatePathAccess(input: {
   request: PathRequest;
   selectors: readonly ModelSelector[];
   generate?: GenerateFn;
+  goalsRoot?: string;
+  config?: ModeratorConfig;
 }): Promise<void> {
-  await moderatePathAccessBatch({ client: input.client, requests: [input.request], selectors: input.selectors, generate: input.generate });
+  await moderatePathAccessBatch({ client: input.client, requests: [input.request], selectors: input.selectors, generate: input.generate, goalsRoot: input.goalsRoot, config: input.config });
 }
 
 export async function moderatePathAccessBatch(input: {
@@ -176,8 +183,11 @@ export async function moderatePathAccessBatch(input: {
   requests: readonly PathRequest[];
   selectors: readonly ModelSelector[];
   generate?: GenerateFn;
+  goalsRoot?: string;
+  config?: ModeratorConfig;
 }): Promise<void> {
-  pruneDecided();
+  const config = input.config ?? DEFAULT_MODERATOR_CONFIG;
+  pruneDecided(config.pathAccess.dedupTtlMs);
   const accepted: Array<{ id: string; patterns: readonly string[] }> = [];
   let sessionID = "";
   for (const request of input.requests) {
@@ -194,7 +204,7 @@ export async function moderatePathAccessBatch(input: {
   }
   if (accepted.length === 0) return;
   try {
-    await runPathBatch(input, sessionID, accepted);
+    await runPathBatch({ ...input, config }, sessionID, accepted);
   } finally {
     for (const entry of accepted) {
       const key = `${sessionID}:${entry.id}`;
@@ -209,10 +219,13 @@ async function runPathBatch(
     client: ModeratorClient;
     selectors: readonly ModelSelector[];
     generate?: GenerateFn;
+    goalsRoot?: string;
+    config?: ModeratorConfig;
   },
   sessionID: string,
   accepted: Array<{ id: string; patterns: readonly string[] }>,
 ): Promise<void> {
+  const config = input.config ?? DEFAULT_MODERATOR_CONFIG;
   const { client, selectors } = input;
   const reply = client.postSessionIdPermissionsPermissionId;
   const cache = await loadPathCache(sessionID);
@@ -227,28 +240,24 @@ async function runPathBatch(
   let reason = "moderator could not classify path access as safe";
   let extendMinutes: number | undefined;
   const union = pending.flatMap((entry) => entry.patterns);
+  const { messages: list, todos, goals, identity } = await loadSessionTurn(client, sessionID, input.goalsRoot ?? DEFAULT_GOALS_ROOT, config.limits.goalBytes);
   if (pending.length === 0) {
     decision = "SAFE";
     reason = "cached approval";
   } else {
     try {
-      const [messages, todoResult] = await Promise.all([
-        client.session.messages({ path: { id: sessionID } }),
-        client.session.todo({ path: { id: sessionID } }),
-      ]);
-      const todos = requireData(todoResult, "moderator session.todo");
-      const list = requireData(messages, "moderator session.messages");
       const assistant = newestModeratedAssistant(list);
-      const selected = selectWindow(assistant, list);
+      const selected = selectWindow(assistant, list, config);
       const caseState = buildCaseState({
         todos,
+        goals,
         previousResponse: selected.response,
         userMessages: selected.prompts,
         toolActivity: selected.toolActivity,
         agentMode: assistant !== undefined && isAnswer(assistant) ? "answer" : "build",
-      });
+      }, config.limits.contextTokens);
       const safeDirectories = await readSafeDirectories();
-      const outcome = await classifyPathAccess(selectors, { caseState, patterns: union, sessionID, safeDirectories }, input.generate ?? generateWithLLM);
+      const outcome = await classifyPathAccess(selectors, { caseState, patterns: union, sessionID, safeDirectories }, input.generate ?? generateWithLLM, undefined, config);
       selector = outcome.selector;
       extendMinutes = outcome.extendMinutes;
       if (outcome.decision === "SAFE" && !union.some(isBroadAccess)) {
@@ -277,7 +286,7 @@ async function runPathBatch(
       }
     }
     if (pending.length > 0 && decision === "SAFE") {
-      recordApproval(cache, union, extendMinutes);
+      recordApproval(cache, union, extendMinutes, Date.now(), config.pathAccess.cacheFloorMs);
       await savePathCache(sessionID, cache);
     }
   }
@@ -285,7 +294,11 @@ async function runPathBatch(
   const line = decision === "SAFE"
     ? `✅ Automated Moderation: path access classified safe; approved ${total} request(s) (${cached.length} cached).`
     : "⚠️ Automated Moderation: moderator could not classify path access as safe; awaiting user decision.";
-  await client.session.prompt({ path: { id: sessionID }, body: { noReply: true, parts: [{ type: "text", text: rulingText(line, selector) }] } });
+  const body = moderatorPromptBody(identity, {
+    noReply: true,
+    parts: [moderatorTextPart(rulingText(line, selector), "path-access")],
+  });
+  await client.session.prompt({ path: { id: sessionID }, body });
   await client.tui.showToast({
     body: decision === "SAFE"
       ? { title: "Moderator: path access", message: `Path access safe; approved ${total} request(s).`, variant: "success", duration: 4000 }

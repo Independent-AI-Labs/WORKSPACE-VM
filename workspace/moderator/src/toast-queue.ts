@@ -1,3 +1,5 @@
+import { DEFAULT_MODERATOR_CONFIG } from "./moderator-config.ts";
+
 export type ToastBody = {
   title: string;
   message: string;
@@ -11,13 +13,15 @@ export interface ToastQueue {
   flush(): Promise<void>;
 }
 
-export const MAX_PENDING_TOASTS = 16;
+export const MAX_PENDING_TOASTS = DEFAULT_MODERATOR_CONFIG.toasts.maxPending;
 
 export function createToastQueue(input: {
   show: (body: ToastBody) => Promise<unknown>;
   onError: (sessionID: string, error: unknown) => void;
   wait?: (ms: number) => Promise<void>;
+  maxPending?: number;
 }): ToastQueue {
+  const maxPending = input.maxPending ?? MAX_PENDING_TOASTS;
   const pending: Array<{ sessionID: string; body: ToastBody }> = [];
   const pause = input.wait ?? delay;
   let active: Promise<void> | null = null;
@@ -46,7 +50,7 @@ export function createToastQueue(input: {
   return {
     push(sessionID: string, body: ToastBody): void {
       pending.push({ sessionID, body });
-      if (pending.length > MAX_PENDING_TOASTS) pending.shift();
+      if (pending.length > maxPending) pending.shift();
       start();
     },
     removeSession(sessionID: string): void {

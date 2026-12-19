@@ -1,11 +1,10 @@
+import { formatGoals, type GoalFact } from "./goals.ts";
+import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
 import { modeMessage } from "./prompt.ts";
 import type { AgentMode, MessageFact, TodoFact } from "./types.ts";
 
 export const EMPTY_USER_PROMPT = "Continue the unfinished work.";
-export const MODERATOR_CTX_DEFAULT = 32768;
-export const MODERATOR_TOOL_OUTPUT_CHARS_DEFAULT = 1024;
-const MODERATION_MARKER = "Automated Moderation:";
-const INJECTED_MESSAGE = new RegExp(`^[^\\p{L}\\p{N}]*${MODERATION_MARKER}`, "u");
+const INJECTED_MESSAGE = /^[^\p{L}\p{N}]*(?:Automated Moderation:|Task Alignment:)/u;
 const ROOT_BLOCK_FENCE = /```(?:bash|sh|shell|zsh)?\s*\n([\s\S]*?)```/gi;
 const ROOT_BLOCK_COMMAND = /(?:^|[;&|()]\s*|\b(?:if|then|do)\s+)sudo(?:\s|$)/m;
 
@@ -25,7 +24,7 @@ export function isSyntheticUser(message: MessageFact): boolean {
 }
 
 export function isInjectedUser(message: MessageFact): boolean {
-  if (message.info.role === "user" && message.parts.some((part) => part.synthetic === true && part.metadata?.moderation === true)) return true;
+  if (message.info.role === "user" && message.parts.some((part) => part.metadata?.moderation === true)) return true;
   return INJECTED_MESSAGE.test(assistantText(message));
 }
 
@@ -44,6 +43,15 @@ export function isAnswer(message: MessageFact): boolean {
 
 export function isCompaction(message: MessageFact): boolean {
   return message.info.summary === true || message.info.agent === "compaction" || message.info.mode === "compaction";
+}
+
+export function isAbortedError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  return (error as { name?: unknown }).name === "MessageAbortedError";
+}
+
+export function isAbortedAssistant(message: MessageFact | undefined): boolean {
+  return message?.info.role === "assistant" && isAbortedError(message.info.error);
 }
 
 export function newestModeratedAssistant(messages: readonly MessageFact[]): MessageFact | undefined {
@@ -97,15 +105,7 @@ export function inBranch(message: MessageFact | undefined, messages: readonly Me
   return false;
 }
 
-export function toolOutputCharLimit(): number {
-  const raw = process.env.MODERATOR_TOOL_OUTPUT_CHARS;
-  if (raw === undefined || raw.length === 0) return MODERATOR_TOOL_OUTPUT_CHARS_DEFAULT;
-  if (!/^[1-9][0-9]*$/.test(raw)) throw new Error(`MODERATOR_TOOL_OUTPUT_CHARS must be a positive integer, got '${raw}'`);
-  return Number(raw);
-}
-
-export function truncateToolOutput(text: string): string {
-  const limit = toolOutputCharLimit();
+export function truncateToolOutput(text: string, limit: number = DEFAULT_MODERATOR_CONFIG.limits.toolOutputChars): string {
   if (text.length <= limit) return text;
   return `${text.slice(0, limit)}\n[truncated]`;
 }
@@ -118,13 +118,17 @@ function parentOf(message: MessageFact, byID: Map<string, MessageFact>): Message
   return message.info.parentID === undefined ? undefined : byID.get(message.info.parentID);
 }
 
-function toolLine(part: MessageFact["parts"][number]): string | null {
+function toolLine(part: MessageFact["parts"][number], outputChars: number): string | null {
   if (part.type !== "tool" || typeof part.tool !== "string") return null;
   const input = part.state?.input === undefined ? "" : JSON.stringify(part.state.input);
-  return `${part.tool} input=${input} output=${truncateToolOutput(part.state?.output ?? "")}`;
+  return `${part.tool} input=${input} output=${truncateToolOutput(part.state?.output ?? "", outputChars)}`;
 }
 
-export function selectWindow(assistant: MessageFact | undefined, messages: readonly MessageFact[]): { response: string; prompts: string[]; toolActivity: string[] } {
+export function selectWindow(
+  assistant: MessageFact | undefined,
+  messages: readonly MessageFact[],
+  config: ModeratorConfig = DEFAULT_MODERATOR_CONFIG,
+): { response: string; prompts: string[]; toolActivity: string[] } {
   if (assistant === undefined) return { response: "", prompts: [EMPTY_USER_PROMPT], toolActivity: [] };
   const byID = new Map(messages.map((message) => [message.info.id ?? "", message]));
   const visited = new Set<string>();
@@ -138,7 +142,9 @@ export function selectWindow(assistant: MessageFact | undefined, messages: reado
     if (!skipped(current) && current.info.role === "assistant") assistants.push(current);
     current = parentOf(current, byID);
   }
-  const prompts: string[] = [];
+  const promptsNewestFirst: string[] = [];
+  const promptBudget = config.limits.contextTokens;
+  let promptChars = 0;
   while (current) {
     const id = current.info.id ?? "";
     if (visited.has(id)) throw new Error(`moderator detected a parent cycle at message '${id}'`);
@@ -147,15 +153,24 @@ export function selectWindow(assistant: MessageFact | undefined, messages: reado
       current = parentOf(current, byID);
       continue;
     }
-    if (current.info.role !== "user") break;
-    const text = assistantText(current).trim();
-    prompts.unshift(text.length > 0 ? text : EMPTY_USER_PROMPT);
+    if (current.info.role === "user") {
+      const text = assistantText(current).trim();
+      const prompt = text.length > 0 ? text : EMPTY_USER_PROMPT;
+      const separator = promptsNewestFirst.length > 0 ? 1 : 0;
+      if (promptsNewestFirst.length === 0 || promptChars + prompt.length + separator <= promptBudget) {
+        promptsNewestFirst.push(prompt);
+        promptChars += prompt.length + separator;
+      } else {
+        break;
+      }
+    }
     current = parentOf(current, byID);
   }
+  const prompts = promptsNewestFirst.reverse();
   const toolActivity: string[] = [];
   for (const message of assistants) {
     for (const part of [...message.parts].reverse()) {
-      const line = toolLine(part);
+      const line = toolLine(part, config.limits.toolOutputChars);
       if (line !== null) toolActivity.push(line);
     }
   }
@@ -172,11 +187,12 @@ export function detectsRootBlock(text: string): boolean {
 
 export function buildCaseState(input: {
   todos: readonly TodoFact[];
+  goals?: readonly GoalFact[];
   previousResponse: string;
   userMessages: readonly string[];
   toolActivity: readonly string[];
   agentMode: AgentMode;
-}, limit?: number): string {
+}, limit: number = DEFAULT_MODERATOR_CONFIG.limits.contextTokens): string {
   const sections: string[] = [
     "The agent's latest response (judge this):",
     input.previousResponse,
@@ -191,6 +207,8 @@ export function buildCaseState(input: {
       ? input.userMessages.map((message) => `- ${message.trim().length > 0 ? message : EMPTY_USER_PROMPT}`).join("\n")
       : "- (none recorded)",
   );
+  const goalsText = formatGoals(input.goals ?? []);
+  if (goalsText.length > 0) sections.push("", goalsText);
   if (input.todos.length > 0) sections.push("", "Tracked todos:", summarizeTodos(input.todos));
   sections.push("", modeMessage(input.agentMode));
   const text = sections.join("\n");
@@ -198,20 +216,13 @@ export function buildCaseState(input: {
   return text;
 }
 
-export function moderatorContextLimit(): number {
-  const raw = process.env.MODERATOR_CTX;
-  if (raw === undefined || raw.length === 0) return MODERATOR_CTX_DEFAULT;
-  if (!/^[1-9][0-9]*$/.test(raw)) throw new Error(`MODERATOR_CTX must be a positive integer, got '${raw}'`);
-  return Number(raw);
-}
-
-export function assertFitsModeratorContext(text: string, limit: number = moderatorContextLimit()): void {
+export function assertFitsModeratorContext(text: string, limit: number = DEFAULT_MODERATOR_CONFIG.limits.contextTokens): void {
   const tokens = Math.ceil(text.length / 4);
-  if (tokens > limit) throw new Error(`moderator context is ${tokens} tokens and MODERATOR_CTX is ${limit}`);
+  if (tokens > limit) throw new Error(`moderator context is ${tokens} tokens and configured limit is ${limit}`);
 }
 
 export function isContextLimitError(message: string): boolean {
-  return message.includes("MODERATOR_CTX") || message.includes("moderator context is");
+  return message.includes("moderator context is");
 }
 
 export function summarizeTodos(todos: readonly TodoFact[]): string {

@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
 import { readOpenCodeConfig } from "./config.ts";
+import type { ReasoningEffort } from "./moderator-config.ts";
 
 export interface ToolInputSchema {
   type: "object";
@@ -19,6 +20,7 @@ export interface GenerateCall {
   toolName: string;
   inputSchema: ToolInputSchema;
   sessionID: string;
+  reasoningEffort: ReasoningEffort;
   signal?: AbortSignal;
 }
 
@@ -29,8 +31,47 @@ export interface GenerateResult {
 
 export type GenerateFn = (call: GenerateCall) => Promise<GenerateResult>;
 
+export interface GenerateToolDefinition {
+  name: string;
+  description: string;
+  inputSchema: ToolInputSchema;
+}
+
+export interface GenerateToolCall {
+  id: string;
+  name: string;
+  input: unknown;
+}
+
+export type GenerateToolsMessage =
+  | { role: "user"; text: string }
+  | { role: "assistant"; text: string; toolCalls: GenerateToolCall[] }
+  | { role: "tool"; id: string; name: string; result: string; resultType: "text" | "error" };
+
+export interface GenerateToolsCall {
+  providerID: string;
+  modelID: string;
+  system: string;
+  messages: readonly GenerateToolsMessage[];
+  tools: readonly GenerateToolDefinition[];
+  toolChoice?: "auto" | "required" | "none";
+  sessionID: string;
+  reasoningEffort: ReasoningEffort;
+  signal?: AbortSignal;
+}
+
+export interface GenerateToolsResult {
+  text: string;
+  toolCalls: GenerateToolCall[];
+}
+
+export type GenerateToolsFn = (call: GenerateToolsCall) => Promise<GenerateToolsResult>;
+
 export const PURPOSE_HEADER = "x-gateway-purpose";
 export const PURPOSE_MODERATION = "moderation";
+export function moderatorProviderOptions(effort: ReasoningEffort): { openai: { reasoningEffort: ReasoningEffort } } {
+  return { openai: { reasoningEffort: effort } };
+}
 
 export function classificationHeaders(
   routeHeaders: Record<string, string>,
@@ -63,9 +104,10 @@ export async function generateWithLLM(call: GenerateCall): Promise<GenerateResul
     system: call.system,
     prompt: call.prompt,
     generation: { temperature: 0 },
+    providerOptions: moderatorProviderOptions(call.reasoningEffort),
     tools: [{
       name: call.toolName,
-      description: "Return the moderator verdict.",
+      description: "Return the moderator verdict with no prose.",
       inputSchema: call.inputSchema,
     }],
     toolChoice: "required",
@@ -83,15 +125,81 @@ export async function generateWithLLM(call: GenerateCall): Promise<GenerateResul
   };
 }
 
-async function loadApi(): Promise<{
+export async function generateToolsWithLLM(call: GenerateToolsCall): Promise<GenerateToolsResult> {
+  if (call.signal?.aborted === true) throw new Error("moderator alignment was cancelled");
+  const route = await providerRoute(call.providerID);
+  const api = await loadApi();
+  const key = await providerKey(call.providerID);
+  const routed = api.route.with({
+    provider: call.providerID,
+    endpoint: { baseURL: route.baseURL },
+    auth: key.length > 0 ? api.bearer(key) : api.passthrough,
+    headers: classificationHeaders(route.headers, call.sessionID),
+  });
+  const request = api.LLM.request({
+    model: routed.model({ id: call.modelID, provider: call.providerID }),
+    system: call.system,
+    messages: call.messages.map((message) => toLlmMessage(api, message)),
+    generation: { temperature: 0 },
+    providerOptions: moderatorProviderOptions(call.reasoningEffort),
+    tools: call.tools.map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+    })),
+    toolChoice: call.toolChoice ?? "auto",
+  });
+  const response = await api.Effect.runPromise(
+    api.LLMClient.generate(request).pipe(
+      api.Effect.provide(api.LLMClient.layer),
+      api.Effect.provide(api.RequestExecutor.fetchLayer),
+    ),
+  );
+  return {
+    text: response.text,
+    toolCalls: response.toolCalls.map((toolCall) => ({
+      id: typeof toolCall.id === "string" ? toolCall.id : "",
+      name: typeof toolCall.name === "string" ? toolCall.name : "",
+      input: toolCall.input,
+    })),
+  };
+}
+
+function toLlmMessage(api: LlmApi, message: GenerateToolsMessage): unknown {
+  if (message.role === "user") return api.Message.user(message.text);
+  if (message.role === "assistant") {
+    const content: unknown[] = [];
+    if (message.text.length > 0) content.push({ type: "text", text: message.text });
+    for (const toolCall of message.toolCalls) {
+      content.push(api.ToolCallPart.make({ id: toolCall.id, name: toolCall.name, input: toolCall.input }));
+    }
+    return api.Message.assistant(content);
+  }
+  return api.Message.tool({
+    id: message.id,
+    name: message.name,
+    result: message.result,
+    resultType: message.resultType,
+  });
+}
+
+interface LlmApi {
   Effect: { runPromise: (value: unknown) => Promise<LlmResponse>; provide: (layer: unknown) => unknown };
   LLM: { request: (input: Record<string, unknown>) => unknown };
   LLMClient: { generate: (request: unknown) => { pipe: (...args: unknown[]) => unknown }; layer: unknown };
+  Message: {
+    user: (content: string) => unknown;
+    assistant: (content: unknown[]) => unknown;
+    tool: (input: Record<string, unknown>) => unknown;
+  };
+  ToolCallPart: { make: (input: { id: string; name: string; input: unknown }) => unknown };
   bearer: (key: string) => unknown;
   passthrough: unknown;
   route: { with: (input: Record<string, unknown>) => { model: (input: { id: string; provider: string }) => unknown } };
   RequestExecutor: { fetchLayer: unknown };
-}> {
+}
+
+async function loadApi(): Promise<LlmApi> {
   const require = createRequire(join(llmRoot, "package.json"));
   const effect = await import(pathToFileURL(require.resolve("effect")).href);
   const llm = await import(pathToFileURL(join(llmRoot, "src/index.ts")).href);
@@ -102,6 +210,8 @@ async function loadApi(): Promise<{
     Effect: effect.Effect,
     LLM: llm.LLM,
     LLMClient: llm.LLMClient,
+    Message: llm.Message,
+    ToolCallPart: llm.ToolCallPart,
     bearer: auth.bearer,
     passthrough: auth.passthrough,
     route: compatible.route,
@@ -111,7 +221,7 @@ async function loadApi(): Promise<{
 
 interface LlmResponse {
   text: string;
-  toolCalls: Array<{ input?: unknown }>;
+  toolCalls: Array<{ id?: unknown; name?: unknown; input?: unknown }>;
 }
 
 async function providerRoute(providerID: string): Promise<{ baseURL: string; headers: Record<string, string> }> {
