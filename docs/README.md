@@ -27,6 +27,7 @@ Start here for onboarding: [`../README.md`](../README.md)
 | [`requirements/REQ-INSTALLER.md`](requirements/REQ-INSTALLER.md) | Installer lifecycle, stage boundaries, auxiliary features (Active) |
 | [`requirements/REQ-LLAMA-SETUP-TUI.md`](requirements/REQ-LLAMA-SETUP-TUI.md) | `make llama-setup` unified llama/GPU setup wizard |
 | [`requirements/REQ-LLAMAFILE-MINICPM5-1B.md`](requirements/REQ-LLAMAFILE-MINICPM5-1B.md) | MiniCPM5-1B llamafile bundles (server + chat) |
+| [`requirements/REQ-OPENCODE-KILL-SWITCH.md`](requirements/REQ-OPENCODE-KILL-SWITCH.md) | OpenCode remote kill switch: plugin socket cancel, clean close, portal direct process termination (Draft) |
 | [`requirements/REQ-OPENCODE-MODERATOR.md`](requirements/REQ-OPENCODE-MODERATOR.md) | Single response moderator: in-process `LLM.generate`, adapter end-to-end transcripts, audit JSONL, user-note and operator-goal injection, TUI session ID (Active) |
 | [`requirements/REQ-OPENVPN.md`](requirements/REQ-OPENVPN.md) | Host and VM OpenVPN client automation |
 | [`requirements/REQ-VM-HYPERVISOR.md`](requirements/REQ-VM-HYPERVISOR.md) | `make vm` dual isolation backends (Podman + QEMU) |
@@ -41,6 +42,7 @@ Start here for onboarding: [`../README.md`](../README.md)
 | [`specifications/SPEC-LLAMA-SETUP-TUI.md`](specifications/SPEC-LLAMA-SETUP-TUI.md) | Setup wizard phases, profiles, prereq scripts |
 | [`specifications/SPEC-LLAMAFILE-MINICPM5-1B.md`](specifications/SPEC-LLAMAFILE-MINICPM5-1B.md) | llamafile bundle format and CPU cosmocc build |
 | [`specifications/SPEC-OPENVPN.md`](specifications/SPEC-OPENVPN.md) | `make vpn-*` automation: bootstrap, host service, VM pipeline |
+| [`specifications/SPEC-OPENCODE-KILL-SWITCH.md`](specifications/SPEC-OPENCODE-KILL-SWITCH.md) | OpenCode kill-switch plugin in `workspace/kill-switch/`: socket protocol, cancel/close, shared listener, portal escalation layers, security, tests (Draft) |
 | [`specifications/SPEC-OPENCODE-MODERATOR.md`](specifications/SPEC-OPENCODE-MODERATOR.md) | Single moderator: in-process `LLM.generate`, adapter transcript end-to-end, FSM, audit JSONL, user-note and operator-goal injection (Active) |
 | [`specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS.md`](specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS.md) | Temporary-root OpenCode, plugin, database, and live-provider test contract (Draft) |
 | [`specifications/SPEC-VM-HYPERVISOR.md`](specifications/SPEC-VM-HYPERVISOR.md) | Hypervisor architecture, QEMU backend, guard E2E gate |
