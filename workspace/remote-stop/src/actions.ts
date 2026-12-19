@@ -1,0 +1,317 @@
+import type { StopErrorReason } from "./protocol.ts";
+
+interface RawTransport {
+  get?(input: { url: string; query?: Record<string, string> }): Promise<unknown>;
+  post?(input: {
+    url: string;
+    path?: Record<string, string>;
+    query?: Record<string, string>;
+    body?: unknown;
+    headers?: Record<string, string>;
+  }): Promise<unknown>;
+}
+
+export interface RemoteStopClient {
+  session: {
+    abort(input: {
+      path: { id: string };
+      query: { directory: string };
+    }): Promise<unknown>;
+    status?(input: {
+      query: { directory: string };
+    }): Promise<{ data?: unknown }>;
+  };
+  instance: {
+    dispose(input: {
+      query: { directory: string };
+    }): Promise<unknown>;
+  };
+  permission?: {
+    list?(input: { query: { directory: string } }): Promise<unknown>;
+    reply?(input: {
+      path: { id: string };
+      query: { directory: string };
+      body: { reply: string };
+    }): Promise<unknown>;
+    postSessionIdPermissionsPermissionId?(input: {
+      path: { id: string; permissionID: string };
+      query: { directory: string };
+      body: { response: string };
+    }): Promise<unknown>;
+  };
+  question?: {
+    list?(input: { query: { directory: string } }): Promise<unknown>;
+    reply?(input: {
+      path: { id: string };
+      query: { directory: string };
+      body: { answers: unknown };
+    }): Promise<unknown>;
+    reject?(input: {
+      path: { id: string };
+      query: { directory: string };
+    }): Promise<unknown>;
+  };
+  _client?: RawTransport;
+}
+
+async function rawGet(
+  client: RemoteStopClient,
+  url: string,
+  directory: string,
+): Promise<unknown> {
+  const get = client._client?.get;
+  if (get === undefined) return undefined;
+  return get.call(client._client, { url, query: { directory } });
+}
+
+async function rawPost(
+  client: RemoteStopClient,
+  input: {
+    url: string;
+    path?: Record<string, string>;
+    query: { directory: string };
+    body?: unknown;
+  },
+): Promise<unknown> {
+  const post = client._client?.post;
+  if (post === undefined) {
+    throw new Error(`plugin client has no raw post operation for ${input.url}`);
+  }
+  return post.call(client._client, {
+    ...input,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+export interface ProcessPromptLists {
+  permissions?: unknown;
+  questions?: unknown;
+}
+
+export class StopTimeoutError extends Error {
+  readonly reason: StopErrorReason = "timeout";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "StopTimeoutError";
+  }
+}
+
+export function remainingMs(deadline: number, now: () => number = Date.now): number {
+  return deadline - now();
+}
+
+export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  if (timeoutMs <= 0) {
+    return Promise.reject(new StopTimeoutError(`${label} timed out`));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new StopTimeoutError(`${label} timed out`));
+    }, timeoutMs);
+    timer.unref();
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
+export async function abortSession(
+  client: RemoteStopClient,
+  sessionID: string,
+  directory: string,
+  timeoutMs: number,
+): Promise<void> {
+  await withTimeout(
+    client.session.abort({ path: { id: sessionID }, query: { directory } }),
+    timeoutMs,
+    "session abort",
+  );
+}
+
+export async function disposeInstance(
+  client: RemoteStopClient,
+  directory: string,
+  timeoutMs: number,
+): Promise<void> {
+  await withTimeout(
+    client.instance.dispose({ query: { directory } }),
+    timeoutMs,
+    "instance dispose",
+  );
+}
+
+export async function closeInstance(
+  client: RemoteStopClient,
+  sessionID: string,
+  directory: string,
+  timeoutMs: number,
+  now: () => number = Date.now,
+): Promise<void> {
+  const deadline = now() + timeoutMs;
+  const abortBudget = Math.min(750, Math.max(1, remainingMs(deadline, now)));
+  try {
+    await abortSession(client, sessionID, directory, abortBudget);
+  } catch {
+    console.error("[workspace-remote-stop] close abort attempt did not complete");
+  }
+  const disposeBudget = Math.max(1, remainingMs(deadline, now));
+  await disposeInstance(client, directory, disposeBudget);
+}
+
+function unwrapData(value: unknown): unknown {
+  if (typeof value === "object" && value !== null && "data" in value) {
+    return (value as { data?: unknown }).data;
+  }
+  return value;
+}
+
+export async function listProcessPrompts(
+  client: RemoteStopClient,
+  directory: string,
+  timeoutMs: number,
+): Promise<ProcessPromptLists> {
+  const permissionList = client.permission?.list
+    ? client.permission.list({ query: { directory } })
+    : rawGet(client, "/permission", directory);
+  const permissions =
+    permissionList === undefined
+      ? undefined
+      : await withTimeout(permissionList, timeoutMs, "permission list");
+  const questionList = client.question?.list
+    ? client.question.list({ query: { directory } })
+    : rawGet(client, "/question", directory);
+  const questions =
+    questionList === undefined
+      ? undefined
+      : await withTimeout(questionList, timeoutMs, "question list");
+  return {
+    permissions: permissions === undefined ? undefined : unwrapData(permissions),
+    questions: questions === undefined ? undefined : unwrapData(questions),
+  };
+}
+
+export async function replyPermission(
+  client: RemoteStopClient,
+  requestID: string,
+  directory: string,
+  reply: string,
+  timeoutMs: number,
+  sessionID?: string,
+): Promise<void> {
+  if (client.permission?.reply !== undefined) {
+    await withTimeout(
+      client.permission.reply({
+        path: { id: requestID },
+        query: { directory },
+        body: { reply },
+      }),
+      timeoutMs,
+      "permission reply",
+    );
+    return;
+  }
+  const v1 = client.permission?.postSessionIdPermissionsPermissionId;
+  const raw = client._client?.post;
+  if (v1 === undefined && raw === undefined) {
+    throw new Error("plugin client has no permission reply operation");
+  }
+  if (sessionID === undefined) {
+    throw new Error("permission reply requires a session id");
+  }
+  const request =
+    v1 !== undefined
+      ? v1({
+          path: { id: sessionID, permissionID: requestID },
+          query: { directory },
+          body: { response: reply },
+        })
+      : rawPost(client, {
+          url: "/session/{id}/permissions/{permissionID}",
+          path: { id: sessionID, permissionID: requestID },
+          query: { directory },
+          body: { response: reply },
+        });
+  await withTimeout(request, timeoutMs, "permission reply");
+}
+
+export async function replyQuestion(
+  client: RemoteStopClient,
+  requestID: string,
+  directory: string,
+  answers: unknown,
+  timeoutMs: number,
+): Promise<void> {
+  if (client.question?.reply !== undefined) {
+    await withTimeout(
+      client.question.reply({
+        path: { id: requestID },
+        query: { directory },
+        body: { answers },
+      }),
+      timeoutMs,
+      "question reply",
+    );
+    return;
+  }
+  if (client._client?.post === undefined) {
+    throw new Error("plugin client has no question reply operation");
+  }
+  await withTimeout(
+    rawPost(client, {
+      url: "/question/{requestID}/reply",
+      path: { requestID },
+      query: { directory },
+      body: { answers },
+    }),
+    timeoutMs,
+    "question reply",
+  );
+}
+
+export async function rejectQuestion(
+  client: RemoteStopClient,
+  requestID: string,
+  directory: string,
+  timeoutMs: number,
+): Promise<void> {
+  if (client.question?.reject !== undefined) {
+    await withTimeout(
+      client.question.reject({
+        path: { id: requestID },
+        query: { directory },
+      }),
+      timeoutMs,
+      "question reject",
+    );
+    return;
+  }
+  if (client._client?.post === undefined) {
+    throw new Error("plugin client has no question reject operation");
+  }
+  await withTimeout(
+    rawPost(client, {
+      url: "/question/{requestID}/reject",
+      path: { requestID },
+      query: { directory },
+    }),
+    timeoutMs,
+    "question reject",
+  );
+}
+
+export function errorReason(error: unknown): StopErrorReason {
+  return error instanceof StopTimeoutError ? "timeout" : "sdk_error";
+}
+
+export function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  return String(error);
+}

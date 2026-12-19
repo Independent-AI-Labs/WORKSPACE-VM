@@ -218,6 +218,48 @@ test("todowrite hook fails closed when alignment returns no action", async () =>
   }
 });
 
+test("todowrite alignment includes a user message newer than the persisted assistant", async () => {
+  const base = await mkdtemp(join(tmpdir(), "moderator-todo-current-user-"));
+  const oldState = process.env.XDG_STATE_HOME;
+  process.env.XDG_STATE_HOME = join(base, "state");
+  try {
+    const baseInput = input();
+    baseInput.client.session.messages = async () => ({
+      data: [
+        { info: { id: "u0", role: "user", time: { created: 1 } }, parts: [{ type: "text", text: "old task" }] },
+        { info: { id: "a0", role: "assistant", parentID: "u0", time: { created: 2 } }, parts: [{ type: "text", text: "old answer" }] },
+        {
+          info: { id: "u1", role: "user", parentID: "a0", time: { created: 3 } },
+          parts: [{ type: "text", text: "APPROVED, use the same plugin" }],
+        },
+      ],
+    });
+    baseInput.client.session.get = async () => ({ data: { directory: base, agent: "build", model: { id: "m", providerID: "p" } } });
+    baseInput.client.session.todo = async () => ({ data: [] });
+    baseInput.client.session.prompt = async () => ({ data: { info: { id: "trace" } } });
+    const prompts: string[] = [];
+    baseInput.generateTools = async (call) => {
+      const first = call.messages[0];
+      prompts.push(first?.role === "user" ? first.text : "");
+      return {
+        text: "",
+        toolCalls: [{ id: "c1", name: "task_alignment", input: { action: "allow", feedback: "Proceed." } }],
+      };
+    };
+    const hooks = buildHooks(baseInput, "note", [{ providerID: "p", modelID: "m" }]);
+    await hooks["tool.execute.before"](
+      { tool: "todowrite", sessionID: "s1", callID: "call_1" },
+      { args: { todos: [{ content: "Bridge prompts", status: "pending" }] } },
+    );
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0] ?? "", /- old task\n- APPROVED, use the same plugin/);
+  } finally {
+    if (oldState === undefined) delete process.env.XDG_STATE_HOME;
+    else process.env.XDG_STATE_HOME = oldState;
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
 test("hooks still inject the user note", async () => {
   const hooks = buildHooks(input(), "Keep replies short.", [{ providerID: "p", modelID: "m" }]);
   const output = { messages: [{ info: { role: "user", sessionID: "sess_test" }, parts: [{ type: "text", text: "hello" }] as unknown[] }] };

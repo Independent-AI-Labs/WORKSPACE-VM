@@ -91,6 +91,7 @@ htmlcov/
 .pytest_cache/
 package-lock.json
 !workspace/moderator/package-lock.json
+!workspace/remote-stop/package-lock.json
 .cache/
 
 # Metadata artifacts (managed via metadata system)

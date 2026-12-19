@@ -1,20 +1,29 @@
 import { isAbsolute, resolve } from "node:path";
-import type { KillSwitchClient } from "./close.ts";
+import type { RemoteStopClient } from "./actions.ts";
 import { classifyProcessKind } from "./process-kind.ts";
-import { currentUid, socketPathForPid } from "./socket-path.ts";
-import { startKillServer, type KillServer } from "./socket-server.ts";
+import { PromptStore } from "./prompt-state.ts";
+import { currentUid, socketPathForPid } from "./stop-path.ts";
+import { startStopServer, type StopServer } from "./stop-server.ts";
 
-export interface KillSwitchInput {
+export interface RemoteStopInput {
   directory: string;
-  client: KillSwitchClient;
+  client: RemoteStopClient;
 }
 
-export interface KillSwitchHooks {
+export interface RemoteStopEvent {
+  event?: { type?: unknown; properties?: unknown };
+  type?: unknown;
+  properties?: unknown;
+}
+
+export interface RemoteStopHooks {
   dispose: () => Promise<void>;
+  event: (incoming: RemoteStopEvent) => void;
 }
 
 interface SharedState {
-  server: KillServer;
+  server: StopServer;
+  prompts: PromptStore;
   refs: number;
   exitHandler: () => void;
 }
@@ -25,7 +34,7 @@ interface GlobalSlot {
   closing?: Promise<void>;
 }
 
-const GLOBAL_KEY = Symbol.for("workspace.opencode.kill-switch");
+const GLOBAL_KEY = Symbol.for("workspace.opencode.remote-stop");
 
 function globalSlot(): GlobalSlot {
   const existing = Reflect.get(globalThis, GLOBAL_KEY);
@@ -38,18 +47,20 @@ function globalSlot(): GlobalSlot {
 }
 
 function defaultLog(message: string): void {
-  console.error(`[workspace-kill-switch] ${message}`);
+  console.error(`[workspace-remote-stop] ${message}`);
 }
 
 async function startProcessServer(): Promise<SharedState> {
   const pid = process.pid;
   const uid = currentUid();
   const endpoint = socketPathForPid(pid);
-  const server = await startKillServer({
+  const prompts = new PromptStore();
+  const server = await startStopServer({
     endpoint,
     pid,
     uid,
     processKind: classifyProcessKind(),
+    prompts,
     signalProcess: (target, signal) => {
       if (target !== process.pid) {
         throw new Error(`refusing to signal unexpected process ${target}`);
@@ -62,7 +73,7 @@ async function startProcessServer(): Promise<SharedState> {
     server.closeSync();
   };
   process.on("exit", exitHandler);
-  return { server, refs: 0, exitHandler };
+  return { server, prompts, refs: 0, exitHandler };
 }
 
 async function getSharedState(): Promise<SharedState> {
@@ -85,9 +96,9 @@ async function getSharedState(): Promise<SharedState> {
   return slot.starting;
 }
 
-async function registerInstance(input: KillSwitchInput): Promise<KillSwitchHooks> {
+async function registerInstance(input: RemoteStopInput): Promise<RemoteStopHooks> {
   if (!isAbsolute(input.directory)) {
-    throw new Error(`kill-switch requires an absolute directory: ${input.directory}`);
+    throw new Error(`remote-stop requires an absolute directory: ${input.directory}`);
   }
   const directory = resolve(input.directory);
   const state = await getSharedState();
@@ -98,6 +109,7 @@ async function registerInstance(input: KillSwitchInput): Promise<KillSwitchHooks
     dispose: async () => {
       if (disposed) return;
       disposed = true;
+      state.prompts.clearDirectory(directory);
       state.server.unregister(token);
       state.refs -= 1;
       if (state.refs > 0) return;
@@ -110,10 +122,15 @@ async function registerInstance(input: KillSwitchInput): Promise<KillSwitchHooks
       slot.closing = closePromise;
       await closePromise;
     },
+    event: (incoming) => {
+      const event = incoming.event ?? incoming;
+      if (typeof event.type !== "string") return;
+      state.prompts.recordEvent(directory, { type: event.type, properties: event.properties });
+    },
   };
 }
 
 export default {
-  id: "workspace-kill-switch",
+  id: "workspace-remote-stop",
   server: registerInstance,
 };

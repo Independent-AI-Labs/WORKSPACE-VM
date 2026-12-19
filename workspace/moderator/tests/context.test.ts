@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { assertFitsModeratorContext, buildCaseState, detectsRootBlock, inBranch, isAbortedAssistant, isCompaction, isContextLimitError, isInjectedUser, newestModeratedAssistant, realUserAncestor, selectWindow } from "../src/context.ts";
+import { assertFitsModeratorContext, buildCaseState, detectsRootBlock, fitPrompts, inBranch, isAbortedAssistant, isCompaction, isContextLimitError, isInjectedUser, newestModeratedAssistant, newestRealUser, realUserAncestor, selectWindow } from "../src/context.ts";
 import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "../src/moderator-config.ts";
 import type { MessageFact } from "../src/types.ts";
 
@@ -62,10 +62,6 @@ test("earlier user prompts cross assistants and compaction on the same branch", 
 });
 
 test("prompt history keeps the latest prompt and omits older prompts beyond the budget", () => {
-  const config = (contextTokens: number): ModeratorConfig => ({
-    ...DEFAULT_MODERATOR_CONFIG,
-    limits: { ...DEFAULT_MODERATOR_CONFIG.limits, contextTokens },
-  });
   const messages: MessageFact[] = [
     user("u0", "oldest"),
     assistant("a0", "old answer", "u0"),
@@ -74,8 +70,37 @@ test("prompt history keeps the latest prompt and omits older prompts beyond the 
     user("u2", "latest", "a1"),
     assistant("a2", "judged answer", "u2"),
   ];
-  assert.deepEqual(selectWindow(messages[5], messages, config(12)).prompts, ["older", "latest"]);
-  assert.deepEqual(selectWindow(messages[5], messages, config(3)).prompts, ["latest"]);
+  assert.deepEqual(selectWindow(messages[5], messages).prompts, ["oldest", "older", "latest"]);
+  assert.deepEqual(fitPrompts(["oldest", "older", "latest"], 12), ["older", "latest"]);
+  assert.deepEqual(fitPrompts(["oldest", "older", "latest"], 3), ["latest"]);
+});
+
+test("current user message after stale assistant anchors prompt collection", () => {
+  const messages: MessageFact[] = [
+    user("u0", "old task"),
+    assistant("a0", "old answer", "u0"),
+    user("u1", "APPROVED, use the same plugin", "a0"),
+  ];
+  assert.equal(newestRealUser(messages)?.info.id, "u1");
+  const selected = selectWindow(messages[1], messages, DEFAULT_MODERATOR_CONFIG, messages[2]);
+  assert.deepEqual(selected.prompts, ["old task", "APPROVED, use the same plugin"]);
+  assert.equal(selected.response, "old answer");
+});
+
+test("buildCaseState expands older prompts when the context limit doubles", () => {
+  const input = {
+    todos: [],
+    goals: undefined,
+    previousResponse: "working",
+    userMessages: ["oldest request", "middle request", "latest request"],
+    toolActivity: [],
+    agentMode: "build" as const,
+  };
+  const small = buildCaseState(input, 40);
+  const large = buildCaseState(input, 100);
+  assert.match(small, /- middle request\n- latest request/);
+  assert.equal(small.includes("- oldest request"), false);
+  assert.match(large, /- oldest request\n- middle request\n- latest request/);
 });
 
 test("aborted assistant detection uses MessageAbortedError", () => {

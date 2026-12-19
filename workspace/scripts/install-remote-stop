@@ -6,21 +6,21 @@ while [[ "$WORKSPACE_ROOT" != "/" && ! -f "$WORKSPACE_ROOT/pyproject.toml" ]]; d
     WORKSPACE_ROOT="$(dirname "$WORKSPACE_ROOT")"
 done
 [[ -f "$WORKSPACE_ROOT/pyproject.toml" ]] || {
-    printf 'install-kill-switch: cannot locate workspace root from %s\n' "$PWD" >&2
+    printf 'install-remote-stop: cannot locate workspace root from %s\n' "$PWD" >&2
     exit 1
 }
 
-KILL_DIR="${WORKSPACE_ROOT}/workspace/kill-switch"
-SOURCE_DIST="${KILL_DIR}/dist"
+STOP_DIR="${WORKSPACE_ROOT}/workspace/remote-stop"
+SOURCE_DIST="${STOP_DIR}/dist"
 CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}/opencode"
 PLUGIN_DIR="${CONFIG_ROOT}/plugins"
-STATE_DIR="${PLUGIN_DIR}/.kill-switch"
+STATE_DIR="${PLUGIN_DIR}/.remote-stop"
 RELEASES_DIR="${STATE_DIR}/releases"
 CURRENT_LINK="${STATE_DIR}/current"
-ENTRY_LINK="${PLUGIN_DIR}/kill-switch.js"
+ENTRY_LINK="${PLUGIN_DIR}/remote-stop.js"
 
 fail() {
-    printf 'install-kill-switch: %s\n' "$*" >&2
+    printf 'install-remote-stop: %s\n' "$*" >&2
     exit 1
 }
 
@@ -33,44 +33,45 @@ require_tools() {
 }
 
 build_bundle() {
-    printf 'install-kill-switch: installing dependencies\n'
+    printf 'install-remote-stop: installing dependencies\n'
     local output
-    if ! output="$( cd "$KILL_DIR" && npm ci --ignore-scripts )"; then
+    if ! output="$( cd "$STOP_DIR" && npm ci --ignore-scripts )"; then
         printf '%s\n' "$output" >&2
-        fail "failed to install kill-switch dependencies"
+        fail "failed to install remote-stop dependencies"
     fi
-    printf 'install-kill-switch: building the kill-switch plugin\n'
-    if ! output="$( cd "$KILL_DIR" && npm run build )"; then
+    printf 'install-remote-stop: building the remote-stop plugin\n'
+    if ! output="$( cd "$STOP_DIR" && npm run build )"; then
         printf '%s\n' "$output" >&2
-        fail "failed to build the kill-switch plugin"
+        fail "failed to build the remote-stop plugin"
     fi
-    [[ -f "${SOURCE_DIST}/server.js" ]] || fail "kill-switch server bundle was not produced"
+    [[ -f "${SOURCE_DIST}/server.js" ]] || fail "remote-stop server bundle was not produced"
 }
 
 validate_current() {
-    [[ -L "$CURRENT_LINK" ]] || fail "no active kill-switch release"
+    [[ -L "$CURRENT_LINK" ]] || fail "no active remote-stop release"
     local release
-    release="$(readlink -f "$CURRENT_LINK")" || fail "active kill-switch release target is invalid"
-    [[ -d "$release" && "$release" == "$RELEASES_DIR"/* ]] || fail "active kill-switch release escapes the releases directory"
+    release="$(readlink -f "$CURRENT_LINK")" || fail "active remote-stop release target is invalid"
+    [[ -d "$release" && "$release" == "$RELEASES_DIR"/* ]] || fail "active remote-stop release escapes the releases directory"
 }
 
 verify_entry() {
-    [[ -L "$ENTRY_LINK" ]] || fail "kill-switch entry is missing: ${ENTRY_LINK}"
+    [[ -L "$ENTRY_LINK" ]] || fail "remote-stop entry is missing: ${ENTRY_LINK}"
     local expected actual
-    expected="$(readlink -f "${CURRENT_LINK}/server.js")" || fail "kill-switch release entry is invalid"
-    actual="$(readlink -f "$ENTRY_LINK")" || fail "kill-switch plugin entry target is invalid: ${ENTRY_LINK}"
-    [[ "$actual" == "$expected" ]] || fail "kill-switch plugin entry does not resolve to the current release: ${ENTRY_LINK}"
+    expected="$(readlink -f "${CURRENT_LINK}/server.js")" || fail "remote-stop release entry is invalid"
+    actual="$(readlink -f "$ENTRY_LINK")" || fail "remote-stop plugin entry target is invalid: ${ENTRY_LINK}"
+    [[ "$actual" == "$expected" ]] || fail "remote-stop plugin entry does not resolve to the current release: ${ENTRY_LINK}"
 }
 
 verify_release() {
     local release="$1"
-    [[ -f "${release}/server.js" ]] || fail "kill-switch server bundle missing from release"
-    [[ -f "${release}/protocol.js" ]] || fail "kill-switch protocol module missing from release"
-    [[ -f "${release}/socket-server.js" ]] || fail "kill-switch socket server module missing from release"
+    [[ -f "${release}/server.js" ]] || fail "remote-stop server bundle missing from release"
+    [[ -f "${release}/protocol.js" ]] || fail "remote-stop protocol module missing from release"
+    [[ -f "${release}/stop-server.js" ]] || fail "remote-stop socket server module missing from release"
+    [[ -f "${release}/package.json" ]] || fail "remote-stop package metadata missing from release"
     node --input-type=module -e '
 const mod = await import(process.argv[1]);
-if (mod.default?.id !== "workspace-kill-switch") process.exit(1);
-' "${release}/server.js" || fail "kill-switch release does not export the expected plugin"
+if (mod.default?.id !== "workspace-remote-stop") process.exit(1);
+' "${release}/server.js" || fail "remote-stop release does not export the expected plugin"
 }
 
 install() {
@@ -80,7 +81,7 @@ install() {
         validate_current
     fi
     if [[ -e "$ENTRY_LINK" || -L "$ENTRY_LINK" ]]; then
-        [[ -L "$ENTRY_LINK" ]] || fail "refusing to replace a non-kill-switch entry: ${ENTRY_LINK}"
+        [[ -L "$ENTRY_LINK" ]] || fail "refusing to replace a non-remote-stop entry: ${ENTRY_LINK}"
         verify_entry
     fi
     mkdir -p "$RELEASES_DIR" "$PLUGIN_DIR"
@@ -88,7 +89,8 @@ install() {
     stage="$(mktemp -d "${RELEASES_DIR}/.stage-XXXXXX")"
     trap 'rm -rf "$stage"' EXIT
     cp -R "${SOURCE_DIST}/." "$stage/"
-    release_id="$(cksum "${stage}"/*.js | cksum | cut -d ' ' -f 1)"
+    cp "${STOP_DIR}/package.json" "${stage}/package.json"
+    release_id="$(cksum "${stage}"/*.js "${stage}/package.json" | cksum | cut -d ' ' -f 1)"
     release="${RELEASES_DIR}/${release_id}"
     if [[ -d "$release" ]]; then
         rm -rf "$stage"
@@ -99,13 +101,13 @@ install() {
     verify_release "$release"
     ln -s "releases/${release_id}" "${STATE_DIR}/.current-${release_id}"
     mv -Tf "${STATE_DIR}/.current-${release_id}" "$CURRENT_LINK"
-    ln -s ".kill-switch/current/server.js" "${PLUGIN_DIR}/.entry-${release_id}.js"
+    ln -s ".remote-stop/current/server.js" "${PLUGIN_DIR}/.entry-${release_id}.js"
     mv -Tf "${PLUGIN_DIR}/.entry-${release_id}.js" "$ENTRY_LINK"
     trap - EXIT
-    printf 'installed kill-switch release: %s\n' "$release_id"
+    printf 'installed remote-stop release: %s\n' "$release_id"
     printf 'destination: %s\n' "$release"
     printf 'entry: %s\n' "$ENTRY_LINK"
-    printf 'restart OpenCode to load the active kill-switch plugin\n'
+    printf 'restart OpenCode to load the active remote-stop plugin\n'
 }
 
 verify() {
@@ -120,8 +122,9 @@ verify() {
         for file in "${SOURCE_DIST}"/*.js; do
             cmp "$file" "${release}/$(basename "$file")"
         done
+        cmp "${STOP_DIR}/package.json" "${release}/package.json"
     fi
-    printf 'verified active kill-switch release: %s\n' "$release"
+    printf 'verified active remote-stop release: %s\n' "$release"
 }
 
 status() {
@@ -130,9 +133,9 @@ status() {
     release="$(readlink -f "$CURRENT_LINK")"
     runtime="${XDG_RUNTIME_DIR:-}"
     if [[ -n "$runtime" ]]; then
-        socket_dir="${runtime}/workspace-oc-kill"
+        socket_dir="${runtime}/workspace-oc-stop"
     else
-        socket_dir="/tmp/workspace-oc-kill-$(id -u)"
+        socket_dir="/tmp/workspace-oc-stop-$(id -u)"
     fi
     printf 'active release: %s\n' "$release"
     printf 'entry: %s\n' "$ENTRY_LINK"
@@ -147,17 +150,20 @@ status() {
             drift="detected"
         fi
     done
+    if ! cmp -s "${STOP_DIR}/package.json" "${release}/package.json"; then
+        drift="detected"
+    fi
     printf 'source drift: %s\n' "$drift"
 }
 
 uninstall() {
     if [[ -e "$ENTRY_LINK" || -L "$ENTRY_LINK" ]]; then
-        [[ -L "$ENTRY_LINK" ]] || fail "refusing to remove a non-kill-switch entry: ${ENTRY_LINK}"
+        [[ -L "$ENTRY_LINK" ]] || fail "refusing to remove a non-remote-stop entry: ${ENTRY_LINK}"
         verify_entry
         rm "$ENTRY_LINK"
     fi
     rm -rf "$STATE_DIR"
-    printf 'uninstalled kill-switch; restart OpenCode to unload it\n'
+    printf 'uninstalled remote-stop; restart OpenCode to unload it\n'
 }
 
 case "${1:-install}" in

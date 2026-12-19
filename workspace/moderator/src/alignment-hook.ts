@@ -2,7 +2,7 @@ import { appendDecision, sessionDirectory } from "./audit.ts";
 import type { ModeratorClient } from "./adapter.ts";
 import { runAlignment, type AlignmentOutcome } from "./alignment.ts";
 import { traceAlignment } from "./alignment-delivery.ts";
-import { newestModeratedAssistant, selectWindow } from "./context.ts";
+import { newestModeratedAssistant, newestRealUser, selectWindow } from "./context.ts";
 import type { GenerateToolsFn } from "./generate.ts";
 import { DEFAULT_GOALS_ROOT, formatGoals } from "./goals.ts";
 import type { ModelSelector } from "./model-select.ts";
@@ -84,7 +84,15 @@ export async function validateTodoWrite(input: TodoWriteGuardInput): Promise<Ali
     return outcome;
   }
   const assistant = newestModeratedAssistant(messages);
-  const selected = selectWindow(assistant, messages, config);
+  const assistantIndex = assistant === undefined
+    ? -1
+    : messages.findIndex((message) => message.info.id === assistant.info.id);
+  const latestUser = newestRealUser(messages);
+  const latestUserIndex = latestUser === undefined
+    ? -1
+    : messages.findIndex((message) => message.info.id === latestUser.info.id);
+  const promptAnchor = latestUserIndex > assistantIndex ? latestUser : undefined;
+  const selected = selectWindow(assistant, messages, config, promptAnchor);
   let outcome: AlignmentOutcome;
   try {
     outcome = await runAlignment(input.selectors, {

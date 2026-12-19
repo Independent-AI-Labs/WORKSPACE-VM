@@ -407,15 +407,15 @@ status-moderator: ## Show response moderator release status and drift
 uninstall-moderator: ## Remove the installed response moderator release
 	bash workspace/scripts/install-moderator uninstall
 
-.PHONY: install-kill-switch verify-kill-switch status-kill-switch uninstall-kill-switch
-install-kill-switch: ## Install the OpenCode remote kill-switch plugin release
-	bash workspace/scripts/install-kill-switch install
-verify-kill-switch: ## Verify the active kill-switch plugin release
-	bash workspace/scripts/install-kill-switch verify
-status-kill-switch: ## Show kill-switch plugin release status and drift
-	bash workspace/scripts/install-kill-switch status
-uninstall-kill-switch: ## Remove the installed kill-switch plugin release
-	bash workspace/scripts/install-kill-switch uninstall
+.PHONY: install-remote-stop verify-remote-stop status-remote-stop uninstall-remote-stop
+install-remote-stop: ## Install the OpenCode remote stop plugin release
+	bash workspace/scripts/install-remote-stop install
+verify-remote-stop: ## Verify the active remote stop plugin release
+	bash workspace/scripts/install-remote-stop verify
+status-remote-stop: ## Show remote stop plugin release status and drift
+	bash workspace/scripts/install-remote-stop status
+uninstall-remote-stop: ## Remove the installed remote stop plugin release
+	bash workspace/scripts/install-remote-stop uninstall
 
 # =============================================================================
 # VM Management
@@ -571,16 +571,16 @@ check-hooks: ensure-repos ## Preview generated hooks (dry-run)
 test: ## Run tests (delegates to moon for caching)
 	$(MOON) run workspace:test
 
-.PHONY: test-opencode-extensions test-moderator test-kill-switch
+.PHONY: test-opencode-extensions test-moderator test-remote-stop
 test-opencode-extensions: ## Run OpenCode TypeScript plugin tests
 	cd workspace/moderator && npm run typecheck && npm test && npm run build
-	cd workspace/kill-switch && npm run typecheck && npm test && npm run build
+	cd workspace/remote-stop && npm run typecheck && npm test && npm run build
 
 test-moderator: ## Run response moderator TypeScript tests
 	cd workspace/moderator && npm run typecheck && npm test && npm run build
 
-test-kill-switch: ## Run OpenCode kill-switch TypeScript tests
-	cd workspace/kill-switch && npm run typecheck && npm test && npm run build
+test-remote-stop: ## Run OpenCode remote stop TypeScript tests
+	cd workspace/remote-stop && npm run typecheck && npm test && npm run build
 
 .PHONY: test-e2e
 test-e2e: ## Run end-to-end VM integration tests

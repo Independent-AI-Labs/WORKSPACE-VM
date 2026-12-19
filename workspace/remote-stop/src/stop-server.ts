@@ -7,27 +7,32 @@ import {
   closeInstance,
   errorMessage,
   errorReason,
-  type KillSwitchClient,
-} from "./close.ts";
+  listProcessPrompts,
+  rejectQuestion,
+  replyPermission,
+  replyQuestion,
+  type RemoteStopClient,
+} from "./actions.ts";
 import { classifyProcessKind, type ProcessKind } from "./process-kind.ts";
+import { PromptStore } from "./prompt-state.ts";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   MAX_REQUEST_BYTES,
   PROTOCOL_VERSION,
   parseRequest,
   serializeResponse,
-  type KillErrorReason,
-  type KillOp,
-  type KillRequest,
-  type KillResponse,
+  type StopErrorReason,
+  type StopOp,
+  type StopRequest,
+  type StopResponse,
 } from "./protocol.ts";
 
 export interface RegisteredInstance {
   directory: string;
-  client: KillSwitchClient;
+  client: RemoteStopClient;
 }
 
-export interface KillServerOptions {
+export interface StopServerOptions {
   endpoint: string;
   pid: number;
   uid: number;
@@ -37,14 +42,15 @@ export interface KillServerOptions {
   now?: () => number;
   signalProcess?: (pid: number, signal: NodeJS.Signals) => void;
   log?: (message: string) => void;
+  prompts?: PromptStore;
 }
 
 export interface HandledRequest {
-  response: KillResponse;
+  response: StopResponse;
   afterSend?: () => void;
 }
 
-export interface KillServer {
+export interface StopServer {
   readonly endpoint: string;
   register(instance: RegisteredInstance): symbol;
   unregister(token: symbol): boolean;
@@ -54,7 +60,7 @@ export interface KillServer {
 }
 
 function defaultLog(message: string): void {
-  console.error(`[workspace-kill-switch] ${message}`);
+  console.error(`[workspace-remote-stop] ${message}`);
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -84,18 +90,18 @@ function probeLiveSocket(endpoint: string, timeoutMs: number): Promise<boolean> 
   });
 }
 
-async function prepareEndpoint(options: KillServerOptions, log: (message: string) => void): Promise<void> {
+async function prepareEndpoint(options: StopServerOptions, log: (message: string) => void): Promise<void> {
   if (basename(options.endpoint) !== `${options.pid}.sock`) {
-    throw new Error("kill-switch socket name must match the process id");
+    throw new Error("remote-stop socket name must match the process id");
   }
   const directory = dirname(options.endpoint);
   await mkdir(directory, { mode: 0o700, recursive: true });
   const directoryStat = await lstat(directory);
   if (!directoryStat.isDirectory()) {
-    throw new Error(`kill-switch socket directory is not a directory: ${directory}`);
+    throw new Error(`remote-stop socket directory is not a directory: ${directory}`);
   }
   if (directoryStat.uid !== options.uid) {
-    throw new Error(`kill-switch socket directory is owned by uid ${directoryStat.uid}`);
+    throw new Error(`remote-stop socket directory is owned by uid ${directoryStat.uid}`);
   }
   if ((directoryStat.mode & 0o777) !== 0o700) {
     await chmod(directory, 0o700);
@@ -103,13 +109,13 @@ async function prepareEndpoint(options: KillServerOptions, log: (message: string
   try {
     const existing = await lstat(options.endpoint);
     if (existing.uid !== options.uid) {
-      throw new Error(`kill-switch socket is owned by uid ${existing.uid}`);
+      throw new Error(`remote-stop socket is owned by uid ${existing.uid}`);
     }
     if (!existing.isSocket()) {
-      throw new Error(`kill-switch endpoint is not a socket: ${options.endpoint}`);
+      throw new Error(`remote-stop endpoint is not a socket: ${options.endpoint}`);
     }
     if (await probeLiveSocket(options.endpoint, 200)) {
-      throw new Error(`kill-switch socket is already live: ${options.endpoint}`);
+      throw new Error(`remote-stop socket is already live: ${options.endpoint}`);
     }
     await unlink(options.endpoint);
     log(`removed stale socket ${options.endpoint}`);
@@ -119,12 +125,12 @@ async function prepareEndpoint(options: KillServerOptions, log: (message: string
 }
 
 function failure(
-  options: KillServerOptions,
+  options: StopServerOptions,
   id: string,
-  op: KillOp,
-  reason: KillErrorReason,
+  op: StopOp,
+  reason: StopErrorReason,
   message: string,
-): KillResponse {
+): StopResponse {
   return {
     version: PROTOCOL_VERSION,
     id: id.slice(0, 128),
@@ -137,13 +143,14 @@ function failure(
   };
 }
 
-export async function startKillServer(options: KillServerOptions): Promise<KillServer> {
+export async function startStopServer(options: StopServerOptions): Promise<StopServer> {
   const log = options.log ?? defaultLog;
   const timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const closeSignalDelayMs = options.closeSignalDelayMs ?? 25;
   const signalProcess = options.signalProcess ?? ((pid, signal) => process.kill(pid, signal));
   const now = options.now ?? Date.now;
   const processKind = options.processKind ?? classifyProcessKind();
+  const prompts = options.prompts ?? new PromptStore();
   const instances = new Map<symbol, RegisteredInstance>();
   const sockets = new Set<net.Socket>();
 
@@ -156,7 +163,7 @@ export async function startKillServer(options: KillServerOptions): Promise<KillS
     return undefined;
   }
 
-  async function handleRequest(request: KillRequest): Promise<HandledRequest> {
+  async function handleRequest(request: StopRequest): Promise<HandledRequest> {
     const base = {
       version: PROTOCOL_VERSION,
       id: request.id,
@@ -178,6 +185,103 @@ export async function startKillServer(options: KillServerOptions): Promise<KillS
           message: "no live plugin instance is registered for the directory",
         },
       };
+    }
+    if (request.op === "prompt-list-all") {
+      try {
+        const listed = await listProcessPrompts(instance.client, directory, timeoutMs);
+        const current = prompts.replaceAllList(directory, listed.permissions, listed.questions);
+        return {
+          response: {
+            ...base,
+            ok: true,
+            permissions: current.permissions,
+            questions: current.questions,
+            rejectedQuestionIds: current.rejectedQuestionIds,
+          },
+        };
+      } catch (error) {
+        const reason = errorReason(error);
+        const message = errorMessage(error);
+        log(`prompt list all failed pid=${options.pid} reason=${reason}`);
+        return { response: { ...base, ok: false, reason, message } };
+      }
+    }
+    if (request.op === "prompt-list") {
+      try {
+        const listed = await listProcessPrompts(instance.client, directory, timeoutMs);
+        const current = prompts.replaceList(
+          directory,
+          request.sessionID,
+          listed.permissions,
+          listed.questions,
+        );
+        return {
+          response: {
+            ...base,
+            ok: true,
+            permissions: current.permissions,
+            questions: current.questions,
+            rejectedQuestionIds: current.rejectedQuestionIds,
+          },
+        };
+      } catch (error) {
+        const reason = errorReason(error);
+        const message = errorMessage(error);
+        log(`prompt list failed pid=${options.pid} session=${request.sessionID} reason=${reason}`);
+        return { response: { ...base, ok: false, reason, message } };
+      }
+    }
+    if (request.op === "permission-reply") {
+      try {
+        await replyPermission(
+          instance.client,
+          request.requestID,
+          directory,
+          request.reply,
+          timeoutMs,
+          request.sessionID,
+        );
+        prompts.removePermission(directory, request.requestID);
+        log(`permission reply ok pid=${options.pid} request=${request.requestID}`);
+        return { response: { ...base, ok: true } };
+      } catch (error) {
+        const reason = errorReason(error);
+        const message = errorMessage(error);
+        log(`permission reply failed pid=${options.pid} request=${request.requestID} reason=${reason}`);
+        return { response: { ...base, ok: false, reason, message } };
+      }
+    }
+    if (request.op === "question-reply") {
+      try {
+        await replyQuestion(
+          instance.client,
+          request.requestID,
+          directory,
+          request.answers,
+          timeoutMs,
+        );
+        prompts.removeQuestion(directory, request.requestID);
+        log(`question reply ok pid=${options.pid} request=${request.requestID}`);
+        return { response: { ...base, ok: true } };
+      } catch (error) {
+        const reason = errorReason(error);
+        const message = errorMessage(error);
+        log(`question reply failed pid=${options.pid} request=${request.requestID} reason=${reason}`);
+        return { response: { ...base, ok: false, reason, message } };
+      }
+    }
+    if (request.op === "question-reject") {
+      try {
+        await rejectQuestion(instance.client, request.requestID, directory, timeoutMs);
+        prompts.removeQuestion(directory, request.requestID, true, request.sessionID);
+        log(`question reject ok pid=${options.pid} request=${request.requestID}`);
+        return { response: { ...base, ok: true } };
+      } catch (error) {
+        const reason = errorReason(error);
+        const message = errorMessage(error);
+        log(`question reject failed pid=${options.pid} request=${request.requestID} reason=${reason}`);
+        return { response: { ...base, ok: false, reason, message } };
+      }
     }
     if (request.op === "abort") {
       try {
@@ -222,7 +326,7 @@ export async function startKillServer(options: KillServerOptions): Promise<KillS
     let settled = false;
     let requestSeen = false;
 
-    const finish = (response: KillResponse, afterSend?: () => void): void => {
+    const finish = (response: StopResponse, afterSend?: () => void): void => {
       if (settled) return;
       settled = true;
       socket.setTimeout(0);

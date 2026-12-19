@@ -14,6 +14,7 @@ import {
 } from "../src/alignment.ts";
 import { executeAlignmentTool } from "../src/alignment-tools.ts";
 import type { GenerateToolsFn } from "../src/generate.ts";
+import { DEFAULT_MODERATOR_CONFIG } from "../src/moderator-config.ts";
 
 const baseInput: AlignmentInput = {
   parentSessionID: "ses_align",
@@ -201,4 +202,63 @@ test("alignment retries the same selector after transport failure", async () => 
   assert.equal(outcome.action, "prompt_agent");
   assert.equal(calls, 2);
   assert.equal(outcome.attempts, 2);
+});
+
+test("alignment prompt adds older user requests as the limit grows", () => {
+  const older = `older request ${"x".repeat(80)}`;
+  const input: AlignmentInput = {
+    ...baseInput,
+    userMessages: [older, "latest request"],
+  };
+  const small = buildAlignmentPrompt(input, DEFAULT_MODERATOR_CONFIG, 100);
+  const large = buildAlignmentPrompt(input, DEFAULT_MODERATOR_CONFIG, 200);
+  assert.equal(small.includes(`- ${older}`), false);
+  assert.match(small, /- latest request/);
+  assert.match(large, new RegExp(`- ${older}\\n- latest request`));
+});
+
+test("alignment doubles the context limit and retries after overflow", async () => {
+  const config = {
+    ...DEFAULT_MODERATOR_CONFIG,
+    limits: { ...DEFAULT_MODERATOR_CONFIG.limits, contextTokens: 800 },
+    retries: { ...DEFAULT_MODERATOR_CONFIG.retries, contextLimitAttempts: 2 },
+  };
+  const prompts: string[] = [];
+  const generateTools: GenerateToolsFn = async (call) => {
+    const first = call.messages[0];
+    prompts.push(first?.role === "user" ? first.text : "");
+    return {
+      text: "",
+      toolCalls: [{ id: "c1", name: ALIGNMENT_TOOL, input: { action: "prompt_agent", feedback: "Continue." } }],
+    };
+  };
+  const outcome = await runAlignment(
+    [{ providerID: "p", modelID: "one" }],
+    { ...baseInput, previousResponse: "x".repeat(1600) },
+    generateTools,
+    undefined,
+    undefined,
+    config,
+  );
+  assert.equal(outcome.action, "prompt_agent", JSON.stringify(outcome));
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0] ?? "", /User request\(s\):/);
+});
+
+test("alignment fails closed after the final context rung overflows", async () => {
+  const config = {
+    ...DEFAULT_MODERATOR_CONFIG,
+    limits: { ...DEFAULT_MODERATOR_CONFIG.limits, contextTokens: 1 },
+    retries: { ...DEFAULT_MODERATOR_CONFIG.retries, contextLimitAttempts: 2 },
+  };
+  let calls = 0;
+  const generateTools: GenerateToolsFn = async () => {
+    calls += 1;
+    return { text: "", toolCalls: [] };
+  };
+  const outcome = await runAlignment([{ providerID: "p", modelID: "one" }], baseInput, generateTools, undefined, undefined, config);
+  assert.equal(outcome.action, undefined);
+  assert.match(outcome.error ?? "", /moderator context is/);
+  assert.equal(outcome.attempts, 0);
+  assert.equal(calls, 0);
 });

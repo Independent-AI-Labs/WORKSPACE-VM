@@ -915,6 +915,21 @@ The moderator is accepted when all of these are true.
      tools, path escape rejection, `todowrite` PASS and BLOCK traces, and the
      deterministic `in_progress` auto-allow path without an LLM call.
 244a. The Task Alignment tool loop SHALL allow up to 256 model steps per selector call.
+244b. Task Alignment context SHALL anchor on the current real user message. When
+      the current assistant message is not yet present in `session.messages`,
+      the context SHALL NOT anchor on an earlier persisted assistant from a
+      previous turn.
+244c. The prompt walk SHALL start from the latest real user message on the
+      current branch and collect as many older real user messages on that
+      `parentID` branch as fit within the current context budget.
+244d. Task Alignment SHALL use dynamic context expansion with the same
+      `retries.contextLimitAttempts` setting as the classifier: 1x, 2x, and
+      then 4x the configured context limit.
+244e. Each expansion rung SHALL rebuild the prompt at the new limit. Older user
+      messages that did not fit at a lower rung SHALL enter the prompt when
+      they fit at a higher rung.
+244f. Task Alignment SHALL fail closed after the final context rung overflows.
+      The hook SHALL record `Task Alignment: ERROR` and block `todowrite`.
 
 ## 18. Moderator Message Identity
 

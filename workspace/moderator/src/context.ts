@@ -63,6 +63,14 @@ export function newestModeratedAssistant(messages: readonly MessageFact[]): Mess
   return undefined;
 }
 
+export function newestRealUser(messages: readonly MessageFact[]): MessageFact | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message.info.role === "user" && !skipped(message)) return message;
+  }
+  return undefined;
+}
+
 export function newestTerminalAssistant(messages: readonly MessageFact[]): MessageFact | undefined {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
@@ -114,7 +122,7 @@ function skipped(message: MessageFact): boolean {
   return isInjectedUser(message) || isSyntheticUser(message) || isCompaction(message);
 }
 
-function parentOf(message: MessageFact, byID: Map<string, MessageFact>): MessageFact | undefined {
+function parentOf(message: MessageFact, byID: ReadonlyMap<string, MessageFact>): MessageFact | undefined {
   return message.info.parentID === undefined ? undefined : byID.get(message.info.parentID);
 }
 
@@ -124,49 +132,70 @@ function toolLine(part: MessageFact["parts"][number], outputChars: number): stri
   return `${part.tool} input=${input} output=${truncateToolOutput(part.state?.output ?? "", outputChars)}`;
 }
 
+export function fitPrompts(prompts: readonly string[], limit: number): string[] {
+  const keptNewestFirst: string[] = [];
+  let promptChars = 0;
+  for (let index = prompts.length - 1; index >= 0; index -= 1) {
+    const raw = (prompts[index] ?? "").trim();
+    const prompt = raw.length > 0 ? raw : EMPTY_USER_PROMPT;
+    const separator = keptNewestFirst.length > 0 ? 1 : 0;
+    if (keptNewestFirst.length === 0 || promptChars + prompt.length + separator <= limit) {
+      keptNewestFirst.push(prompt);
+      promptChars += prompt.length + separator;
+    } else {
+      break;
+    }
+  }
+  return keptNewestFirst.reverse();
+}
+
+function collectPrompts(
+  anchor: MessageFact | undefined,
+  byID: ReadonlyMap<string, MessageFact>,
+  visited: Set<string>,
+): string[] {
+  const promptsNewestFirst: string[] = [];
+  let current = anchor;
+  while (current) {
+    const id = current.info.id ?? "";
+    if (visited.has(id)) throw new Error(`moderator detected a parent cycle at message '${id}'`);
+    visited.add(id);
+    if (!skipped(current) && current.info.role === "user") {
+      const text = assistantText(current).trim();
+      promptsNewestFirst.push(text.length > 0 ? text : EMPTY_USER_PROMPT);
+    }
+    current = parentOf(current, byID);
+  }
+  return promptsNewestFirst.reverse();
+}
+
+function collectAssistants(
+  assistant: MessageFact | undefined,
+  byID: ReadonlyMap<string, MessageFact>,
+): MessageFact[] {
+  const visited = new Set<string>();
+  const assistants: MessageFact[] = [];
+  let current = assistant;
+  while (current) {
+    const id = current.info.id ?? "";
+    if (visited.has(id)) throw new Error(`moderator detected a parent cycle at message '${id}'`);
+    visited.add(id);
+    if (!skipped(current) && current.info.role === "user") break;
+    if (!skipped(current) && current.info.role === "assistant") assistants.push(current);
+    current = parentOf(current, byID);
+  }
+  return assistants;
+}
+
 export function selectWindow(
   assistant: MessageFact | undefined,
   messages: readonly MessageFact[],
   config: ModeratorConfig = DEFAULT_MODERATOR_CONFIG,
+  promptAnchor?: MessageFact,
 ): { response: string; prompts: string[]; toolActivity: string[] } {
-  if (assistant === undefined) return { response: "", prompts: [EMPTY_USER_PROMPT], toolActivity: [] };
   const byID = new Map(messages.map((message) => [message.info.id ?? "", message]));
-  const visited = new Set<string>();
-  const assistants: MessageFact[] = [];
-  let current: MessageFact | undefined = assistant;
-  while (current) {
-    const id = current.info.id ?? "";
-    if (visited.has(id)) throw new Error(`moderator detected a parent cycle at message '${id}'`);
-    if (!skipped(current) && current.info.role === "user") break;
-    visited.add(id);
-    if (!skipped(current) && current.info.role === "assistant") assistants.push(current);
-    current = parentOf(current, byID);
-  }
-  const promptsNewestFirst: string[] = [];
-  const promptBudget = config.limits.contextTokens;
-  let promptChars = 0;
-  while (current) {
-    const id = current.info.id ?? "";
-    if (visited.has(id)) throw new Error(`moderator detected a parent cycle at message '${id}'`);
-    visited.add(id);
-    if (skipped(current)) {
-      current = parentOf(current, byID);
-      continue;
-    }
-    if (current.info.role === "user") {
-      const text = assistantText(current).trim();
-      const prompt = text.length > 0 ? text : EMPTY_USER_PROMPT;
-      const separator = promptsNewestFirst.length > 0 ? 1 : 0;
-      if (promptsNewestFirst.length === 0 || promptChars + prompt.length + separator <= promptBudget) {
-        promptsNewestFirst.push(prompt);
-        promptChars += prompt.length + separator;
-      } else {
-        break;
-      }
-    }
-    current = parentOf(current, byID);
-  }
-  const prompts = promptsNewestFirst.reverse();
+  const assistants = collectAssistants(assistant, byID);
+  const prompts = collectPrompts(promptAnchor ?? assistant, byID, new Set<string>());
   const toolActivity: string[] = [];
   for (const message of assistants) {
     for (const part of [...message.parts].reverse()) {
@@ -200,11 +229,12 @@ export function buildCaseState(input: {
   if (input.toolActivity.length > 0) {
     sections.push("", "Tool calls:", ...input.toolActivity.map((entry) => `- ${entry}`));
   }
+  const userMessages = fitPrompts(input.userMessages, limit);
   sections.push(
     "",
     "User request(s):",
-    input.userMessages.length > 0
-      ? input.userMessages.map((message) => `- ${message.trim().length > 0 ? message : EMPTY_USER_PROMPT}`).join("\n")
+    userMessages.length > 0
+      ? userMessages.map((message) => `- ${message.trim().length > 0 ? message : EMPTY_USER_PROMPT}`).join("\n")
       : "- (none recorded)",
   );
   const goalsText = formatGoals(input.goals ?? []);

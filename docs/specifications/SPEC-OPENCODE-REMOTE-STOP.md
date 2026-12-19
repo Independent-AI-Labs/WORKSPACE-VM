@@ -1,17 +1,17 @@
-# SPEC-OPENCODE-KILL-SWITCH: OpenCode Remote Kill Switch
+# SPEC-OPENCODE-REMOTE-STOP: OpenCode Remote Stop
 
-**Document ID:** WS-SPEC-OPENCODE-KILL-SWITCH-v1.0
+**Document ID:** WS-SPEC-OPENCODE-REMOTE-STOP-v1.0
 **Date:** 2026-12-19
 **Status:** Draft
 **Type:** Specification
 
 ## 1. Purpose
 
-Describe the implementation of the OpenCode kill-switch plugin and the portal
+Describe the implementation of the OpenCode remote-stop plugin and the portal
 three-layer stop path.
 
 This specification implements
-[REQ-OPENCODE-KILL-SWITCH](../requirements/REQ-OPENCODE-KILL-SWITCH.md).
+[REQ-OPENCODE-REMOTE-STOP](../requirements/REQ-OPENCODE-REMOTE-STOP.md).
 
 The driver is the observed plain TUI topology:
 
@@ -21,7 +21,7 @@ The driver is the observed plain TUI topology:
 - There is no listening HTTP port for the portal to call.
 - The portal currently has no reliable stop control for this process.
 
-The kill switch uses a local Unix socket owned by an OpenCode plugin. The portal
+The remote stop plugin uses a local Unix socket owned by an OpenCode plugin. The portal
 uses that socket for Layer 1 and Layer 2. The portal keeps Layer 3 independent
 of OpenCode and the plugin.
 
@@ -32,34 +32,31 @@ Create the plugin package in WORKSPACE-VM beside the moderator package:
 ```text
 WORKSPACE-VM/
   workspace/
-    kill-switch/
+    remote-stop/
       package.json
       tsconfig.json
       tsconfig.build.json
       src/
         server.ts
         protocol.ts
-        socket-path.ts
-        socket-server.ts
-        close.ts
+        stop-path.ts
+        stop-server.ts
+        actions.ts
         process-kind.ts
       tests/
         protocol.test.ts
         server.test.ts
-        socket.test.ts
-        close.test.ts
+        stop-server.test.ts
+        actions.test.ts
+      scripts/
         test.sh
     scripts/
-      install-kill-switch
-    config/
-      opencode/
-        kill-switch/
-          options.json
+      install-remote-stop
   docs/
     requirements/
-      REQ-OPENCODE-KILL-SWITCH.md
+      REQ-OPENCODE-REMOTE-STOP.md
     specifications/
-      SPEC-OPENCODE-KILL-SWITCH.md
+      SPEC-OPENCODE-REMOTE-STOP.md
 ```
 
 Plugin logic stays in WORKSPACE-VM. The portal contains only:
@@ -74,25 +71,25 @@ Portal files to add or update:
 
 ```text
 projects/WORKSPACE-PORTAL/
-  app/lib/oc/kill-switch.ts
-  app/lib/oc/kill-switch-socket.ts
-  app/lib/oc/kill-switch-process.ts
+  app/lib/oc/remote-stop.ts
+  app/lib/oc/remote-stop-socket.ts
+  app/lib/oc/remote-stop-process.ts
   app/lib/oc/live-sync.ts
   app/lib/oc/proxy.ts
   app/api/oc/proxy/[source]/[db]/[[...path]]/route.ts
-  tests/oc-kill-switch.test.ts
-  tests/oc-kill-switch-socket.test.ts
-  tests/oc-kill-switch-process.test.ts
+  tests/oc-remote-stop.test.ts
+  tests/oc-remote-stop-socket.test.ts
+  tests/oc-remote-stop-process.test.ts
 ```
 
 ## 3. Plugin Entry Point
 
-`workspace/kill-switch/src/server.ts` exports:
+`workspace/remote-stop/src/server.ts` exports:
 
 ```ts
 export default {
-  id: "workspace-kill-switch",
-  server: async (input: KillSwitchInput): Promise<KillSwitchHooks> => {
+  id: "workspace-remote-stop",
+  server: async (input: RemoteStopInput): Promise<RemoteStopHooks> => {
     const handle = await registerInstance(input);
     return {
       dispose: async () => {
@@ -103,15 +100,15 @@ export default {
 };
 ```
 
-`KillSwitchInput` is a structural subset of the OpenCode plugin input:
+`RemoteStopInput` is a structural subset of the OpenCode plugin input:
 
 ```ts
-interface KillSwitchInput {
+interface RemoteStopInput {
   directory: string;
-  client: KillSwitchClient;
+  client: RemoteStopClient;
 }
 
-interface KillSwitchClient {
+interface RemoteStopClient {
   session: {
     abort(input: {
       path: { id: string };
@@ -143,13 +140,13 @@ message transforms.
 The socket directory is:
 
 ```text
-${XDG_RUNTIME_DIR}/workspace-oc-kill/
+${XDG_RUNTIME_DIR}/workspace-oc-stop/
 ```
 
 when `XDG_RUNTIME_DIR` is non-empty. Otherwise it is:
 
 ```text
-/tmp/workspace-oc-kill-${uid}/
+/tmp/workspace-oc-stop-${uid}/
 ```
 
 The endpoint path is:
@@ -183,7 +180,7 @@ The plugin SHALL NOT bind over a live socket. A live socket check uses a short
 The listener lives in process-global state. The global key is:
 
 ```ts
-Symbol.for("workspace.opencode.kill-switch")
+Symbol.for("workspace.opencode.remote-stop")
 ```
 
 The global state contains:
@@ -200,7 +197,7 @@ interface GlobalState {
 
 interface RegisteredInstance {
   directory: string;
-  client: KillSwitchClient;
+  client: RemoteStopClient;
 }
 ```
 
@@ -244,7 +241,7 @@ Limits:
 ### 5.2 Request
 
 ```ts
-type KillRequest =
+type StopRequest =
   | {
       version: 1;
       id: string;
@@ -273,20 +270,20 @@ Validation:
 ### 5.3 Response
 
 ```ts
-interface KillResponse {
+interface StopResponse {
   version: 1;
   id: string;
   ok: boolean;
   pid: number;
   op: "ping" | "abort" | "close";
   stage: "ping" | "abort" | "close";
-  reason?: KillErrorReason;
+  reason?: StopErrorReason;
   message?: string;
   status?: unknown;
   processClosed?: boolean;
 }
 
-type KillErrorReason =
+type StopErrorReason =
   | "invalid_request"
   | "unsupported_version"
   | "unknown_operation"
@@ -384,33 +381,33 @@ disposal and report `processClosed: false`.
 
 ## 6. Portal Socket Client
 
-`app/lib/oc/kill-switch-socket.ts` exports:
+`app/lib/oc/remote-stop-socket.ts` exports:
 
 ```ts
-interface KillSocketTarget {
+interface StopSocketTarget {
   pid: number;
   endpoint: string;
 }
 
-interface KillSocketResult {
+interface StopSocketResult {
   ok: boolean;
   pid: number;
-  response?: KillResponse;
+  response?: StopResponse;
   reason?:
     | "missing_socket"
     | "connect_failed"
     | "timeout"
     | "invalid_response"
     | "protocol_error"
-    | "sdk_error";
+    | "plugin_error";
   durationMs: number;
 }
 
-function sendKillRequest(
-  target: KillSocketTarget,
-  request: KillRequest,
+function sendStopRequest(
+  target: StopSocketTarget,
+  request: StopRequest,
   timeoutMs: number,
-): Promise<KillSocketResult>;
+): Promise<StopSocketResult>;
 ```
 
 Rules:
@@ -430,27 +427,27 @@ runtime-dir rule as the plugin.
 
 ## 7. Portal Orchestration
 
-`app/lib/oc/kill-switch.ts` exports the coordinator used by the proxy route:
+`app/lib/oc/remote-stop.ts` exports the coordinator used by the proxy route:
 
 ```ts
-interface KillSwitchInput {
+interface RemoteStopInput {
   source: string;
   db: string;
   sessionID: string;
   directory: string;
   matched: MatchedOpenCodeProcess[];
   signalProcess?: (pid: number, signal: NodeJS.Signals) => boolean;
-  sendSocket?: typeof sendKillRequest;
+  sendSocket?: typeof sendStopRequest;
   readProcess?: ProcessProbe;
   wait?: WaitFn;
-  audit?: KillAuditSink;
+  audit?: StopAuditSink;
 }
 
-interface KillSwitchResult {
+interface RemoteStopResult {
   ok: boolean;
   layer: 1 | 2 | 3 | null;
   pids: number[];
-  attempts: KillAttempt[];
+  attempts: StopAttempt[];
   reason?: string;
 }
 ```
@@ -553,7 +550,7 @@ The portal escalates when any of these occurs:
 
 ### 7.6 Deduplication
 
-A process-local map keyed by `source + db + sessionID` stores an in-flight kill
+A process-local map keyed by `source + db + sessionID` stores an in-flight stop
 promise. Concurrent stop requests await the same promise. The map entry clears
 when the promise settles.
 
@@ -576,13 +573,13 @@ The interceptor:
    process-scan state.
 3. Use the normal upstream path when no external process matches and the
    session belongs to a portal-owned server.
-4. Run the kill-switch coordinator when external processes match.
+4. Run the remote-stop coordinator when external processes match.
 5. Return body `true` with status 200 on success.
 6. Return status 500 with a small JSON error when every layer fails.
 7. Emit a synthetic `message.updated` or status event through each attached live
    stream so the stop control clears without waiting for the next poll.
 
-The portal-owned serve PID is never passed to the kill-switch coordinator.
+The portal-owned serve PID is never passed to the remote-stop coordinator.
 
 ## 8. Process Validation
 
@@ -661,7 +658,7 @@ interface TurnCancellation {
 
 Rules:
 
-- On successful kill, record the session's last user message ID.
+- On successful stop, record the session's last user message ID.
 - `statusFromSnapshot` checks the marker before inferring busy from an
   incomplete assistant message.
 - While the marker matches the current last user message, snapshot inference
@@ -673,7 +670,7 @@ Rules:
 
 ### 9.3 Event Ordering
 
-After kill success:
+After stop success:
 
 1. Emit `session.status` with `{ type: "idle" }` to each attached stream.
 2. Mark the view conversation idle.
@@ -684,7 +681,7 @@ This ordering prevents a poll response from racing ahead of the idle event.
 
 ## 10. Installation
 
-`workspace/scripts/install-kill-switch` follows
+`workspace/scripts/install-remote-stop` follows
 `workspace/scripts/install-moderator`:
 
 Actions:
@@ -694,22 +691,18 @@ Actions:
 - `status`: print release path, entry path, target, and socket directory;
 - `verify`: confirm the discovery entry resolves to the active release and
   imports the plugin identifier;
-- `uninstall`: remove only kill-switch links and active release pointers.
+- `uninstall`: remove only remote-stop links and active release pointers.
 
 Installed layout:
 
 ```text
-~/.config/opencode/plugins/workspace-kill-switch/   release directory
-~/.config/opencode/plugins/workspace-kill-switch.js discovery entry
+~/.config/opencode/plugins/.remote-stop/releases/<release-id>/  release directory
+~/.config/opencode/plugins/.remote-stop/current                 active release link
+~/.config/opencode/plugins/remote-stop.js                       discovery entry link
 ```
 
-The discovery entry imports the built module:
-
-```js
-export { default } from "./workspace-kill-switch/dist/server.js";
-```
-
-OpenCode discovers it through normal `plugins/*.js` loading.
+The discovery entry resolves to the active release `server.js`. OpenCode
+discovers it through normal `plugins/*.js` loading.
 
 Installation does not restart running OpenCode processes. Existing processes
 use Layer 3 until restarted. A new TUI or server process loads the plugin at
@@ -826,7 +819,7 @@ startup.
 
 ## 14. Resolved Decisions
 
-- Plugin source lives in WORKSPACE-VM at `workspace/kill-switch/`.
+- Plugin source lives in WORKSPACE-VM at `workspace/remote-stop/`.
 - Portal contains no OpenCode plugin code.
 - One Unix socket per OpenCode process.
 - Protocol is newline-delimited JSON with one request per connection.
@@ -835,3 +828,85 @@ startup.
 - Layer 3 uses portal direct signals and never depends on OpenCode.
 - Portal immediate idle and cancellation markers prevent stale busy state.
 - Existing OpenCode processes require Layer 3 until restart.
+
+## 15. Prompt Bridge
+
+The same plugin and Unix socket carry pending permission and question prompts.
+No second plugin or socket is installed.
+
+### 15.1 Plugin State
+
+`prompt-state.ts` stores pending permissions and questions by directory, session
+ID, and request ID. The plugin observes:
+
+- `permission.asked` and `permission.replied`;
+- `question.asked`, `question.replied`, and `question.rejected`.
+
+The plugin also reads the current process prompt lists when a list request
+arrives so prompts created before the plugin loaded are visible. Event and API
+shapes from v1 and v2 are normalized into the current web UI shape.
+
+Entries are removed after reply, reject, session abort, plugin dispose, and
+process exit. A reply or reject calls that process's OpenCode client and returns
+the client result over the socket.
+
+The protocol adds validated operations for prompt list, process-wide prompt
+list, permission reply, and question reply or reject. Existing abort, close, and
+ping operations remain unchanged. Request and response size limits and timeouts
+still apply.
+
+Detached serve processes without a session argument are matched by database and
+working directory. The v1 plugin client lacks question methods, so question
+reply and reject use its raw transport when necessary.
+
+### 15.2 Portal List Merge
+
+The portal intercepts:
+
+- `GET /permission`;
+- `GET /question`;
+- active v2 list routes.
+
+It reads the local upstream response and the owning external process prompt
+list, then merges entries by request ID. Portal-owned sessions keep the upstream
+response unchanged.
+
+### 15.3 Portal Reply Routing
+
+The portal intercepts:
+
+- `POST /session/:sessionID/permissions/:permissionID`;
+- `POST /question/:requestID/reply`;
+- `POST /question/:requestID/reject`;
+- active v2 equivalents.
+
+For an external-owned session, the request goes through the process socket.
+Otherwise the normal upstream route handles it. An `UNDETERMINED` moderator
+permission stays visible as a native prompt and waits for the user.
+
+### 15.4 Live Sync
+
+Live sync polls pending prompts from each matched external process. It diffs
+permission and question request state and injects synthetic:
+
+- `permission.asked` and `permission.replied`;
+- `question.asked`, `question.replied`, and `question.rejected`.
+
+Already-pending prompts emit initial events on the first poll. Prompt sync stays
+active while native-message suppression is enabled. Resolved prompts and
+prompts from a vanished process are cleared.
+
+### 15.5 Tests And Live Verification
+
+Tests cover plugin tracking and reply dispatch, normalized v1 and v2 shapes,
+list merging, reply and reject routing, synthetic prompt diffs, initial
+hydration, prompt removal, and an `UNDETERMINED` moderation prompt reaching the
+proxied UI.
+
+Live verification uses a detached session:
+
+1. Trigger a permission prompt.
+2. Open that conversation in the portal.
+3. Confirm the native prompt appears.
+4. Approve once.
+5. Confirm the external run resumes and the prompt clears.

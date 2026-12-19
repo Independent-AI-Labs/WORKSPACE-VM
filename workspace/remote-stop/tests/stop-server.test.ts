@@ -4,10 +4,10 @@ import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { KillSwitchClient } from "../src/close.ts";
-import { PROTOCOL_VERSION, type KillResponse } from "../src/protocol.ts";
-import { currentUid } from "../src/socket-path.ts";
-import { startKillServer, type KillServer } from "../src/socket-server.ts";
+import type { RemoteStopClient } from "../src/actions.ts";
+import { PROTOCOL_VERSION, type StopResponse } from "../src/protocol.ts";
+import { currentUid } from "../src/stop-path.ts";
+import { startStopServer, type StopServer } from "../src/stop-server.ts";
 
 const PID = 424242;
 
@@ -15,10 +15,10 @@ interface Fixture {
   base: string;
   work: string;
   endpoint: string;
-  server: KillServer;
+  server: StopServer;
   events: string[];
-  setAbort: (fn: KillSwitchClient["session"]["abort"]) => void;
-  setDispose: (fn: KillSwitchClient["instance"]["dispose"]) => void;
+  setAbort: (fn: RemoteStopClient["session"]["abort"]) => void;
+  setDispose: (fn: RemoteStopClient["instance"]["dispose"]) => void;
 }
 
 function delay(ms: number): Promise<void> {
@@ -60,9 +60,9 @@ function rawRequest(endpoint: string, text: string): Promise<string> {
   });
 }
 
-function decode(text: string): KillResponse {
+function decode(text: string): StopResponse {
   assert.equal(text.endsWith("\n"), true);
-  return JSON.parse(text) as KillResponse;
+  return JSON.parse(text) as StopResponse;
 }
 
 async function fixture(options?: {
@@ -74,20 +74,20 @@ async function fixture(options?: {
   signals: Array<[number, NodeJS.Signals]>;
   cleanup: () => Promise<void>;
 }> {
-  const base = await mkdtemp(join(tmpdir(), "kill-switch-test-"));
+  const base = await mkdtemp(join(tmpdir(), "remote-stop-test-"));
   const work = join(base, "work");
   await mkdir(work);
   const events: string[] = [];
   const signals: Array<[number, NodeJS.Signals]> = [];
-  let abortFn: KillSwitchClient["session"]["abort"] = async (input) => {
+  let abortFn: RemoteStopClient["session"]["abort"] = async (input) => {
     events.push(`abort:${input.path.id}:${input.query.directory}`);
     return { data: true };
   };
-  let disposeFn: KillSwitchClient["instance"]["dispose"] = async (input) => {
+  let disposeFn: RemoteStopClient["instance"]["dispose"] = async (input) => {
     events.push(`dispose:${input.query.directory}`);
     return { data: true };
   };
-  const client: KillSwitchClient = {
+  const client: RemoteStopClient = {
     session: {
       abort: (input) => abortFn(input),
     },
@@ -96,7 +96,7 @@ async function fixture(options?: {
     },
   };
   const endpoint = join(base, `${PID}.sock`);
-  const server = await startKillServer({
+  const server = await startStopServer({
     endpoint,
     pid: PID,
     uid: currentUid(),
@@ -269,7 +269,7 @@ test("socket server refuses to bind over a live socket", async () => {
   const { fixture: f, cleanup } = await fixture();
   try {
     await assert.rejects(
-      startKillServer({
+      startStopServer({
         endpoint: f.endpoint,
         pid: PID,
         uid: currentUid(),

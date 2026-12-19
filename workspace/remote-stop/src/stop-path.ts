@@ -3,7 +3,7 @@ import { join } from "node:path";
 export function currentUid(): number {
   const uid = process.getuid?.();
   if (uid === undefined) {
-    throw new Error("kill-switch requires a Unix user id");
+    throw new Error("remote-stop requires a Unix user id");
   }
   return uid;
 }
@@ -14,9 +14,9 @@ export function socketDirectory(
 ): string {
   const runtime = env.XDG_RUNTIME_DIR;
   if (runtime !== undefined && runtime.length > 0) {
-    return join(runtime, "workspace-oc-kill");
+    return join(runtime, "workspace-oc-stop");
   }
-  return join("/tmp", `workspace-oc-kill-${uid}`);
+  return join("/tmp", `workspace-oc-stop-${uid}`);
 }
 
 export function socketPathForPid(
@@ -25,7 +25,7 @@ export function socketPathForPid(
   uid: number = currentUid(),
 ): string {
   if (!Number.isSafeInteger(pid) || pid <= 0) {
-    throw new Error(`kill-switch received an invalid process id: ${String(pid)}`);
+    throw new Error(`remote-stop received an invalid process id: ${String(pid)}`);
   }
   return join(socketDirectory(env, uid), `${pid}.sock`);
 }

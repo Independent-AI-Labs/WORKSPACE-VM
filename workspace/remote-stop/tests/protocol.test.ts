@@ -6,21 +6,21 @@ import {
   PROTOCOL_VERSION,
   parseRequest,
   serializeResponse,
-  type KillResponse,
+  type StopResponse,
 } from "../src/protocol.ts";
-import { socketDirectory, socketPathForPid } from "../src/socket-path.ts";
+import { socketDirectory, socketPathForPid } from "../src/stop-path.ts";
 
 test("socket path uses XDG_RUNTIME_DIR when set", () => {
-  assert.equal(socketDirectory({ XDG_RUNTIME_DIR: "/run/user/1000" }, 1000), "/run/user/1000/workspace-oc-kill");
+  assert.equal(socketDirectory({ XDG_RUNTIME_DIR: "/run/user/1000" }, 1000), "/run/user/1000/workspace-oc-stop");
   assert.equal(
     socketPathForPid(275842, { XDG_RUNTIME_DIR: "/run/user/1000" }, 1000),
-    "/run/user/1000/workspace-oc-kill/275842.sock",
+    "/run/user/1000/workspace-oc-stop/275842.sock",
   );
 });
 
 test("socket path uses the uid directory when XDG_RUNTIME_DIR is unset", () => {
-  assert.equal(socketDirectory({}, 1000), "/tmp/workspace-oc-kill-1000");
-  assert.equal(socketPathForPid(12, {}, 1000), "/tmp/workspace-oc-kill-1000/12.sock");
+  assert.equal(socketDirectory({}, 1000), "/tmp/workspace-oc-stop-1000");
+  assert.equal(socketPathForPid(12, {}, 1000), "/tmp/workspace-oc-stop-1000/12.sock");
 });
 
 test("socket path rejects invalid pids", () => {
@@ -62,6 +62,51 @@ test("protocol parses ping, abort, and close requests", () => {
   );
 });
 
+test("protocol parses prompt bridge requests", () => {
+  const list = parseRequest(
+    '{"version":1,"id":"l1","op":"prompt-list","sessionID":"ses_abc","directory":"/tmp/work"}',
+  );
+  assert.equal(list.ok, true);
+  const listAll = parseRequest(
+    '{"version":1,"id":"l2","op":"prompt-list-all","directory":"/tmp/work"}',
+  );
+  assert.equal(listAll.ok, true);
+  const permission = parseRequest(
+    '{"version":1,"id":"p1","op":"permission-reply","sessionID":"ses_abc","directory":"/tmp/work","requestID":"perm_1","reply":"once"}',
+  );
+  assert.equal(permission.ok, true);
+  const question = parseRequest(
+    '{"version":1,"id":"q1","op":"question-reply","sessionID":"ses_abc","directory":"/tmp/work","requestID":"q_1","answers":[["yes"]]}',
+  );
+  assert.equal(question.ok, true);
+  const reject = parseRequest(
+    '{"version":1,"id":"q2","op":"question-reject","sessionID":"ses_abc","directory":"/tmp/work","requestID":"q_1"}',
+  );
+  assert.equal(reject.ok, true);
+});
+
+test("protocol rejects malformed prompt bridge requests", () => {
+  const cases: Array<[string, string]> = [
+    [
+      '{"version":1,"id":"p1","op":"permission-reply","sessionID":"ses_abc","directory":"/tmp/work","requestID":"perm_1","reply":""}',
+      "invalid_request",
+    ],
+    [
+      '{"version":1,"id":"q1","op":"question-reply","sessionID":"ses_abc","directory":"/tmp/work","requestID":"q_1","answers":[1]}',
+      "invalid_request",
+    ],
+    [
+      '{"version":1,"id":"q2","op":"question-reject","sessionID":"ses_abc","directory":"/tmp/work","requestID":"q_1","extra":true}',
+      "invalid_request",
+    ],
+  ];
+  for (const [text, reason] of cases) {
+    const parsed = parseRequest(text);
+    assert.equal(parsed.ok, false, text);
+    if (!parsed.ok) assert.equal(parsed.reason, reason, text);
+  }
+});
+
 test("protocol rejects malformed requests with stable reasons", () => {
   const cases: Array<[string, string]> = [
     ["not json", "invalid_request"],
@@ -84,7 +129,7 @@ test("protocol rejects malformed requests with stable reasons", () => {
 });
 
 test("response serialization enforces the response byte limit", () => {
-  const response: KillResponse = {
+  const response: StopResponse = {
     version: PROTOCOL_VERSION,
     id: "r1",
     ok: true,
@@ -95,7 +140,7 @@ test("response serialization enforces the response byte limit", () => {
   };
   const encoded = serializeResponse(response);
   assert.equal(Buffer.byteLength(encoded, "utf8") <= MAX_RESPONSE_BYTES, true);
-  const parsed = JSON.parse(encoded) as KillResponse;
+  const parsed = JSON.parse(encoded) as StopResponse;
   assert.equal(parsed.ok, true);
   assert.equal(parsed.status, undefined);
 });

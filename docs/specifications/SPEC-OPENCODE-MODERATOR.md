@@ -1673,7 +1673,36 @@ and blocks the tool call with the visible error.
 Standalone traces beginning `Task Alignment:` are excluded from real-user
 context so they do not start a new moderation cycle.
 
-### 21.5 Audit
+### 21.5 Current-Turn Context And Dynamic Expansion
+
+Task Alignment prompt selection anchors on the latest real user message in
+chronological session order. When the newest persisted assistant predates that
+user message, the prompt walk starts at the user message and follows its
+`parentID` branch backward. Older user prompts are collected in chronological
+order and kept while they fit the current prompt budget.
+
+The prompt budget is the current context limit in characters. A limit of
+`N` tokens allows one quarter of the `N * 4` character estimate, which equals
+`N` characters. The newest prompt is always kept.
+
+`selectWindow` returns all eligible branch prompts. `buildCaseState` applies the
+budget for the active limit. This lets a higher expansion rung add older user
+messages to the same branch.
+
+Task Alignment uses the classifier expansion loop:
+
+1. Build the prompt and check the system prompt plus prompt against the current
+   limit.
+2. On a context-limit error, skip remaining selector attempts for that rung.
+3. Double the limit when `retries.contextLimitAttempts` allows another rung.
+4. Rebuild the prompt at the new limit so older user messages enter.
+5. After the final rung, return the context error. The `todowrite` hook records
+   `Task Alignment: ERROR` and fails closed.
+
+The classifier uses the same prompt fitting path at each of its existing
+expansion rungs.
+
+### 21.6 Audit
 
 Task Alignment records the stall trigger, alignment result, prompt/trace
 persistence, and each `todowrite` allow or block decision in the session audit

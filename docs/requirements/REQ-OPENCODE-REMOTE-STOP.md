@@ -1,13 +1,13 @@
-# REQ-OPENCODE-KILL-SWITCH: OpenCode Remote Kill Switch
+# REQ-OPENCODE-REMOTE-STOP: OpenCode Remote Stop
 
-**Document ID:** WS-REQ-OPENCODE-KILL-SWITCH-v1.0
+**Document ID:** WS-REQ-OPENCODE-REMOTE-STOP-v1.0
 **Date:** 2026-12-19
 **Status:** Draft
 **Type:** Requirements
 
 ## 1. Purpose
 
-Define a remote kill switch for OpenCode sessions.
+Define a remote stop for OpenCode sessions.
 
 The switch SHALL stop an active OpenCode run from the WORKSPACE-PORTAL
 conversation UI, even when the OpenCode client is a plain TUI process with no
@@ -29,7 +29,7 @@ timed out, or unable to stop the run.
 
 ### In scope
 
-- A first-party OpenCode plugin package at `workspace/kill-switch/` in
+- A first-party OpenCode plugin package at `workspace/remote-stop/` in
   WORKSPACE-VM.
 - A per-process Unix domain socket owned by the plugin.
 - Session cancel and clean close operations delivered over that socket.
@@ -37,7 +37,7 @@ timed out, or unable to stop the run.
 - Portal-side discovery, validation, escalation, and audit logging.
 - Interception of OpenCode session abort requests in the portal proxy.
 - Immediate idle state for the portal UI and protection against stale busy
-  state after a killed turn.
+  state after a terminated turn.
 - Unit, integration, and live process tests.
 
 ### Out of scope
@@ -53,7 +53,7 @@ timed out, or unable to stop the run.
 
 ## 3. Terms
 
-- **Plugin**: the `workspace/kill-switch` OpenCode server plugin.
+- **Plugin**: the `workspace/remote-stop` OpenCode server plugin.
 - **Socket endpoint**: the Unix domain socket bound by one OpenCode process.
 - **Process instance**: one OpenCode server plugin context for one working
   directory.
@@ -64,14 +64,14 @@ timed out, or unable to stop the run.
 - **Layer 3**: portal direct process termination.
 - **Cancellation marker**: portal state that identifies a cancelled turn so an
   incomplete assistant message is not reported as busy.
-- **Kill event**: one validated protocol request sent to a socket endpoint.
+- **Stop event**: one validated protocol request sent to a socket endpoint.
 
 ## 4. Functional Requirements
 
 ### 4.1 Ownership And Loading
 
 1. All OpenCode plugin source logic SHALL live in WORKSPACE-VM.
-2. The plugin package SHALL live at `workspace/kill-switch/`.
+2. The plugin package SHALL live at `workspace/remote-stop/`.
 3. The plugin SHALL expose one OpenCode server plugin entry point.
 4. The plugin SHALL load for every OpenCode CLI process that loads global
    plugins, including TUI and headless server processes.
@@ -89,8 +89,8 @@ timed out, or unable to stop the run.
 11. The plugin SHALL listen on a Unix domain socket. It SHALL NOT listen on TCP.
 12. The socket path SHALL be unique per OpenCode process and include the PID.
 13. The socket directory SHALL be:
-    - `$XDG_RUNTIME_DIR/workspace-oc-kill/` when `XDG_RUNTIME_DIR` is set;
-    - `/tmp/workspace-oc-kill-<uid>/` when `XDG_RUNTIME_DIR` is unset.
+    - `$XDG_RUNTIME_DIR/workspace-oc-stop/` when `XDG_RUNTIME_DIR` is set;
+    - `/tmp/workspace-oc-stop-<uid>/` when `XDG_RUNTIME_DIR` is unset.
 14. The socket file SHALL be `<socket-dir>/<pid>.sock`.
 15. The socket directory SHALL be owned by the current user with mode `0700`.
 16. The socket file SHALL be owned by the current user with mode `0600`.
@@ -212,14 +212,14 @@ timed out, or unable to stop the run.
     to respond.
 73. Layer 3 SHALL NOT signal the portal server process.
 74. Layer 3 SHALL NOT signal unrelated processes.
-75. The portal SHALL deduplicate concurrent kill requests for the same session.
+75. The portal SHALL deduplicate concurrent stop requests for the same session.
 76. The portal SHALL return an OpenCode-compatible JSON boolean `true` after a
     successful layer, and an error response when no layer can stop the target.
 77. Default portal budgets SHALL be:
     - socket request timeout: 2000 milliseconds;
     - clean close wait: 3000 milliseconds;
     - SIGTERM wait: 2000 milliseconds;
-    - final kill: `SIGKILL`.
+    - final termination: `SIGKILL`.
 
 ### 4.8 Process Validation
 
@@ -229,7 +229,7 @@ timed out, or unable to stop the run.
     when session arguments are available.
 81. The portal SHALL record and recheck process start time, command line, and
     database before a direct signal.
-82. A PID identity mismatch SHALL abort the kill attempt.
+82. A PID identity mismatch SHALL abort the stop attempt.
 83. The portal SHALL ignore its own server PID and any portal-managed serve PID
     when selecting external processes.
 84. The portal SHALL treat an already exited process as stopped.
@@ -237,7 +237,7 @@ timed out, or unable to stop the run.
 ### 4.9 UI State And Live Sync
 
 85. The portal SHALL show the stop control while the session is busy.
-86. The portal SHALL emit an immediate idle status after a kill request
+86. The portal SHALL emit an immediate idle status after a stop request
     succeeds.
 87. The portal SHALL prevent a live-sync poll from restoring busy after a
     cancelled turn while that turn remains the last turn.
@@ -247,12 +247,12 @@ timed out, or unable to stop the run.
     development module reloads.
 90. A module reload SHALL replace an older timer closure with the current
     implementation.
-91. After all kill layers, the portal stop control SHALL return to the inactive
+91. After all stop layers, the portal stop control SHALL return to the inactive
     submit state if the run stopped.
 
 ### 4.10 Audit And Observability
 
-92. The portal SHALL log each kill attempt with:
+92. The portal SHALL log each stop attempt with:
     - timestamp;
     - source;
     - database;
@@ -291,6 +291,40 @@ timed out, or unable to stop the run.
 104. Existing OpenCode processes started before installation SHALL remain on
      Layer 3 until restarted.
 105. The documentation SHALL state that restart requirement.
+
+### 4.12 Prompt Bridge
+
+113. The same plugin and Unix socket SHALL expose pending permission and
+     question prompt operations. A second prompt plugin and a second socket
+     SHALL NOT be installed.
+114. The plugin SHALL observe `permission.asked`, `permission.replied`,
+     `question.asked`, `question.replied`, and `question.rejected` events.
+115. The plugin SHALL store pending prompts by directory, session ID, and
+     request ID.
+116. The plugin SHALL expose a socket operation that lists pending prompts for
+     a session and directory.
+117. The plugin SHALL expose socket operations to reply to a permission and to
+     reply to or reject a question through that process's OpenCode client.
+118. The plugin SHALL normalize v1 and v2 prompt shapes to the shape rendered by
+     the current OpenCode web UI.
+119. The plugin SHALL remove prompts when they are replied to, rejected,
+     aborted, disposed, or lost with process exit.
+120. The portal proxy SHALL intercept bootstrap permission and question list
+     routes and merge prompts from the owning external process into the local
+     response.
+121. The portal proxy SHALL route permission replies and question replies or
+     rejects for external-owned sessions through that process socket.
+122. The portal proxy SHALL keep normal upstream forwarding when no external
+     process owns the session.
+123. The portal SHALL NOT auto-answer `UNDETERMINED` moderator permissions. It
+     SHALL show the native prompt and wait for the user.
+124. Live sync SHALL poll pending prompts from the external plugin, diff request
+     state, and inject synthetic `permission.asked`, `permission.replied`,
+     `question.asked`, `question.replied`, and `question.rejected` events.
+125. Live sync SHALL emit initial events for prompts that are already pending
+     and SHALL keep prompt sync active while native-message suppression is on.
+126. Live sync SHALL clear prompts when the external process resolves them or
+     disappears.
 
 ## 5. Non-Functional Requirements
 
@@ -345,7 +379,7 @@ The requirement is accepted when:
 ## 8. Migration And Compatibility
 
 - Existing OpenCode configurations continue to load other plugins.
-- The kill-switch plugin is additive and does not change model routing,
+- The remote-stop plugin is additive and does not change model routing,
   moderation, or session persistence.
 - Plain TUI sessions with no HTTP port are supported.
 - TUI sessions started with an external server port remain supported.

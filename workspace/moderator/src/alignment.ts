@@ -1,4 +1,4 @@
-import { assertFitsModeratorContext, buildCaseState, summarizeTodos } from "./context.ts";
+import { assertFitsModeratorContext, buildCaseState, isContextLimitError, summarizeTodos } from "./context.ts";
 import type { GoalFact } from "./goals.ts";
 import { generateToolsWithLLM, type GenerateToolCall, type GenerateToolsFn, type GenerateToolDefinition, type GenerateToolsMessage } from "./generate.ts";
 import type { ModelSelector } from "./model-select.ts";
@@ -51,7 +51,11 @@ const ALIGNMENT_TOOLS: readonly GenerateToolDefinition[] = [
   },
 ];
 
-export function buildAlignmentPrompt(input: AlignmentInput, config: ModeratorConfig = DEFAULT_MODERATOR_CONFIG): string {
+export function buildAlignmentPrompt(
+  input: AlignmentInput,
+  config: ModeratorConfig = DEFAULT_MODERATOR_CONFIG,
+  limit: number = config.limits.contextTokens,
+): string {
   const caseState = buildCaseState({
     todos: input.todos,
     goals: input.goals,
@@ -59,7 +63,7 @@ export function buildAlignmentPrompt(input: AlignmentInput, config: ModeratorCon
     userMessages: input.userMessages,
     toolActivity: input.toolActivity,
     agentMode: input.agentMode,
-  }, config.limits.contextTokens);
+  }, limit);
   const sections = [caseState, "", `Task Alignment trigger: ${input.trigger}.`];
   if (input.trigger === "stall") {
     sections.push("The no-progress limit was reached. Decide whether to guide the agent again or show guidance to the user.");
@@ -99,41 +103,61 @@ export async function runAlignment(
   fetchImpl?: typeof fetch,
   config: ModeratorConfig = DEFAULT_MODERATOR_CONFIG,
 ): Promise<AlignmentOutcome> {
-  const prompt = buildAlignmentPrompt(input, config);
-  assertFitsModeratorContext(`${TASK_ALIGNMENT_SYSTEM_PROMPT}\n${prompt}`, config.limits.contextTokens);
   const failures: string[] = [];
   let attempts = 0;
   let lastError = "moderator alignment did not run";
   let lastSelector = selectors[0];
-  for (const selector of selectors) {
-    lastSelector = selector;
-    const name = `${selector.providerID}/${selector.modelID}`;
-    const attemptLimit = selector.attempts ?? config.modelDefaults.attempts;
-    const retryDelayMs = selector.retryDelayMs ?? config.modelDefaults.retryDelayMs;
-    for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
-      attempts += 1;
-      if (signal?.aborted) return failed(selector, attempts, "moderator alignment was cancelled", failures);
-      try {
-        const loop = await runLoop(selector, prompt, input, generateTools, signal, fetchImpl, config);
-        if (loop.result !== undefined) {
-          return {
-            action: loop.result.action,
-            feedback: loop.result.feedback,
-            selector: name,
-            attempts,
-            failures,
-          };
-        }
-        lastError = loop.formatError ?? `moderator alignment selector did not return a valid result: ${name}`;
-        failures.push(`${name}: ${lastError}`);
-        break;
-      } catch (error) {
-        lastError = error instanceof Error ? error.message : String(error);
-        failures.push(`${name}: ${lastError}`);
-        if (lastError === "moderator alignment timed out") break;
-        if (attempt + 1 < attemptLimit) await sleep(retryDelayMs);
-      }
+  const maxRungs = Math.max(1, config.retries.contextLimitAttempts);
+  for (let rung = 1; rung <= maxRungs; rung += 1) {
+    const limit = config.limits.contextTokens * 2 ** (rung - 1);
+    let prompt: string;
+    try {
+      prompt = buildAlignmentPrompt(input, config, limit);
+      assertFitsModeratorContext(`${TASK_ALIGNMENT_SYSTEM_PROMPT}\n${prompt}`, limit);
+    } catch (error) {
+      lastError = error instanceof Error ? error.message : String(error);
+      failures.push(`context limit ${limit}: ${lastError}`);
+      if (isContextLimitError(lastError) && rung < maxRungs) continue;
+      return failed(lastSelector, attempts, lastError, failures);
     }
+    let contextExceeded = false;
+    for (const selector of selectors) {
+      lastSelector = selector;
+      const name = `${selector.providerID}/${selector.modelID}`;
+      const attemptLimit = selector.attempts ?? config.modelDefaults.attempts;
+      const retryDelayMs = selector.retryDelayMs ?? config.modelDefaults.retryDelayMs;
+      for (let attempt = 0; attempt < attemptLimit; attempt += 1) {
+        attempts += 1;
+        if (signal?.aborted) return failed(selector, attempts, "moderator alignment was cancelled", failures);
+        try {
+          const loop = await runLoop(selector, prompt, input, generateTools, signal, fetchImpl, config);
+          if (loop.result !== undefined) {
+            return {
+              action: loop.result.action,
+              feedback: loop.result.feedback,
+              selector: name,
+              attempts,
+              failures,
+            };
+          }
+          lastError = loop.formatError ?? `moderator alignment selector did not return a valid result: ${name}`;
+          failures.push(`${name}: ${lastError}`);
+          break;
+        } catch (error) {
+          lastError = error instanceof Error ? error.message : String(error);
+          failures.push(`${name}: ${lastError}`);
+          if (isContextLimitError(lastError)) {
+            contextExceeded = true;
+            break;
+          }
+          if (lastError === "moderator alignment timed out") break;
+          if (attempt + 1 < attemptLimit) await sleep(retryDelayMs);
+        }
+      }
+      if (contextExceeded) break;
+    }
+    if (!contextExceeded) return failed(lastSelector, attempts, lastError, failures);
+    if (rung === maxRungs) return failed(lastSelector, attempts, lastError, failures);
   }
   return failed(lastSelector, attempts, lastError, failures);
 }

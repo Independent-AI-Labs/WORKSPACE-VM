@@ -1,5 +1,5 @@
 {
-  "name": "kill-switch",
+  "name": "remote-stop",
   "version": "0.0.0",
   "type": "module",
   "exports": {

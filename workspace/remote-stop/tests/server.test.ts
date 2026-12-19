@@ -4,12 +4,12 @@ import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { KillSwitchClient } from "../src/close.ts";
-import { PROTOCOL_VERSION, type KillResponse } from "../src/protocol.ts";
+import type { RemoteStopClient } from "../src/actions.ts";
+import { PROTOCOL_VERSION, type StopResponse } from "../src/protocol.ts";
 import plugin from "../src/server.ts";
-import { socketPathForPid } from "../src/socket-path.ts";
+import { socketPathForPid } from "../src/stop-path.ts";
 
-function request(endpoint: string, payload: Record<string, unknown>): Promise<KillResponse> {
+function request(endpoint: string, payload: Record<string, unknown>): Promise<StopResponse> {
   return new Promise((resolve, reject) => {
     const socket = net.createConnection({ path: endpoint });
     let data = "";
@@ -20,12 +20,12 @@ function request(endpoint: string, payload: Record<string, unknown>): Promise<Ki
     socket.on("data", (chunk: string) => {
       data += chunk;
     });
-    socket.on("end", () => resolve(JSON.parse(data) as KillResponse));
+    socket.on("end", () => resolve(JSON.parse(data) as StopResponse));
     socket.on("error", reject);
   });
 }
 
-function client(events: string[], name: string): KillSwitchClient {
+function client(events: string[], name: string): RemoteStopClient {
   return {
     session: {
       abort: async (input) => {
@@ -42,8 +42,34 @@ function client(events: string[], name: string): KillSwitchClient {
   };
 }
 
+test("plugin event hook records pending prompts for the socket", async () => {
+  const base = await mkdtemp(join(tmpdir(), "remote-stop-prompts-event-"));
+  const work = join(base, "work");
+  await mkdir(work);
+  const endpoint = socketPathForPid(process.pid);
+  const hooks = await plugin.server({ directory: work, client: client([], "a") });
+  try {
+    hooks.event({
+      type: "permission.asked",
+      properties: { id: "perm_event", sessionID: "ses_event", permission: "edit" },
+    });
+    const listed = await request(endpoint, {
+      version: PROTOCOL_VERSION,
+      id: "l1",
+      op: "prompt-list",
+      sessionID: "ses_event",
+      directory: work,
+    });
+    assert.equal(listed.ok, true);
+    assert.equal((listed.permissions ?? []).length, 1);
+  } finally {
+    await hooks.dispose();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
 test("plugin shares one listener per process and cleans up at refcount zero", async () => {
-  const base = await mkdtemp(join(tmpdir(), "kill-switch-plugin-"));
+  const base = await mkdtemp(join(tmpdir(), "remote-stop-plugin-"));
   const dirA = join(base, "a");
   const dirB = join(base, "b");
   await mkdir(dirA);
