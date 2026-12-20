@@ -16,7 +16,8 @@ export type ModerationKind =
   | "task-alignment"
   | "todowrite"
   | "error"
-  | "handoff";
+  | "awaiting-user"
+  | "awaiting-operator";
 
 export function parsePromptIdentity(sessionID: string, raw: { agent?: unknown; model?: unknown }): PromptIdentity {
   const agent = raw.agent;

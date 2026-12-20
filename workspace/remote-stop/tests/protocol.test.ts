@@ -128,6 +128,20 @@ test("protocol rejects malformed requests with stable reasons", () => {
   }
 });
 
+test("protocol parses the session-activity request and rejects bad directories", () => {
+  assert.deepEqual(
+    parseRequest('{"version":1,"id":"s1","op":"session-activity","directory":"/tmp/work"}'),
+    {
+      ok: true,
+      request: { version: PROTOCOL_VERSION, id: "s1", op: "session-activity", directory: "/tmp/work" },
+    },
+  );
+  const relative = parseRequest('{"version":1,"id":"s2","op":"session-activity","directory":"work"}');
+  assert.equal(relative.ok, false);
+  const extra = parseRequest('{"version":1,"id":"s3","op":"session-activity","directory":"/tmp/work","sessionID":"ses_abc"}');
+  assert.equal(extra.ok, false);
+});
+
 test("response serialization enforces the response byte limit", () => {
   const response: StopResponse = {
     version: PROTOCOL_VERSION,

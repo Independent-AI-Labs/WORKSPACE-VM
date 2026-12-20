@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { OPERATOR_LINE } from "../src/prompt.ts";
 import { createInitialState, isValidState, normalizeRestoredState, transition } from "../src/fsm.ts";
 import { ESCALATION_LIMIT, type ModerationState, type TurnFact, type Verdict } from "../src/types.ts";
 
@@ -21,11 +22,11 @@ const turn: TurnFact = {
 };
 
 function verdict(decision: Verdict["decision"], reasonCode: Verdict["reasonCode"]): Verdict {
-  return { decision, reasonCode, reason: `${decision} ${reasonCode}` };
+  return { decision, reasonCode };
 }
 
 function verdictEvent(decision: Verdict["decision"], reasonCode: Verdict["reasonCode"], agentMode: "build" | "answer" = "build") {
-  return { type: "VERDICT" as const, verdict: verdict(decision, reasonCode), capture: { selector: "p/m", sessionID: null, attempts: 1, durationMs: 1, input: null, prompt: null, systemSha256: null }, originUserID: "u1", agentMode };
+  return { type: "VERDICT" as const, verdict: verdict(decision, reasonCode), capture: { selector: "p/m", attempts: 1, durationMs: 1, input: null, prompt: null, systemSha256: null }, originUserID: "u1", agentMode };
 }
 
 function observing(): ModerationState {
@@ -39,10 +40,10 @@ test("busy moves idle to observing", () => {
   assert.deepEqual(result.effects, [{ type: "WRITE_DECISION", decisionType: "status-busy" }]);
 });
 
-test("turn end loads context", () => {
+test("turn end loads context and writes no decision", () => {
   const result = transition(observing(), { type: "TURN_ENDED", turn });
   assert.equal(result.state.inflightAssistantID, "a1");
-  assert.ok(result.effects.some((effect) => effect.type === "LOAD_CONTEXT"));
+  assert.deepEqual(result.effects.map((effect) => effect.type), ["LOAD_CONTEXT"]);
 });
 
 test("valid context starts classification", () => {
@@ -55,8 +56,31 @@ test("answer mode does not override a blocker", () => {
   const answerTurn = { ...turn, agentMode: "answer" as const };
   const classifying = transition(observing(), { type: "CONTEXT_LOADED", turn: answerTurn, originUserID: "u1", todos: [] }).state;
   const result = transition(classifying, verdictEvent("AGENT_BLOCKED", "AWAITING_USER", "answer"));
-  assert.equal(result.state.blocker?.source, "agent-blocked");
+  assert.equal(result.state.blocker?.reason, "AWAITING_USER");
   assert.ok(result.effects.some((effect) => effect.type === "WRITE_TRACE"));
+});
+
+test("operator handoff carries its reason into the blocker, decision and toast", () => {
+  const classifying = transition(observing(), { type: "CONTEXT_LOADED", turn, originUserID: "u1", todos: [] }).state;
+  const result = transition(classifying, verdictEvent("AGENT_BLOCKED", "AWAITING_OPERATOR"));
+  assert.equal(result.state.blocker?.reason, "AWAITING_OPERATOR");
+  const write = result.effects.find((effect) => effect.type === "WRITE_DECISION");
+  assert.deepEqual(write?.type === "WRITE_DECISION" ? [write.decisionType, write.reason] : [], ["moderation-awaiting-operator", "AWAITING_OPERATOR"]);
+  assert.equal(result.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "operator-handoff"), true);
+  const user = transition(classifying, verdictEvent("AGENT_BLOCKED", "AWAITING_USER"));
+  const userWrite = user.effects.find((effect) => effect.type === "WRITE_DECISION");
+  assert.deepEqual(userWrite?.type === "WRITE_DECISION" ? [userWrite.decisionType, userWrite.reason] : [], ["moderation-awaiting-user", "AWAITING_USER"]);
+  assert.equal(user.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "awaiting-user"), true);
+});
+
+test("prior blocker sources restore as handoff reasons", () => {
+  const base = createInitialState();
+  const prior = { ...base, blocker: { source: "operator-handoff", originUserID: "u1" } };
+  assert.equal(isValidState(prior), true);
+  assert.equal(normalizeRestoredState(prior as unknown as ModerationState).blocker?.reason, "AWAITING_OPERATOR");
+  const priorUser = { ...base, blocker: { source: "agent-blocked", originUserID: "u1" } };
+  assert.equal(normalizeRestoredState(priorUser as unknown as ModerationState).blocker?.reason, "AWAITING_USER");
+  assert.equal(isValidState({ ...base, blocker: { reason: "AWAITING_NOBODY", originUserID: null } }), false);
 });
 
 test("escalation limit is 32 stalled verdicts", () => {
@@ -103,7 +127,7 @@ test("Task Alignment prompt_agent sends guidance and resets the count", () => {
   const send = result.effects.find((effect) => effect.type === "SEND_ALIGNMENT");
   assert.equal(send?.type === "SEND_ALIGNMENT" ? send.feedback : "", "Fix the parser and rerun the failing test.");
   assert.equal(send?.type === "SEND_ALIGNMENT" ? send.action : "", "prompt_agent");
-  const persisted = transition(result.state, { type: "ALIGNMENT_PERSISTED", agentMode: "build" });
+  const persisted = transition(result.state, { type: "PROMPT_PERSISTED", agentMode: "build", prompt: "alignment" });
   const verify = persisted.effects.find((effect) => effect.type === "VERIFY_PROMPT");
   assert.equal(verify?.type === "VERIFY_PROMPT" ? verify.expected : "", "Task Alignment:");
 });
@@ -119,8 +143,8 @@ test("Task Alignment show_user writes a passive trace and becomes idle", () => {
   assert.equal(result.state.phase, "IDLE");
   assert.equal(result.state.consecutiveNoProgressCount, 0);
   assert.equal(result.effects.some((effect) => effect.type === "SEND_ALIGNMENT"), false);
-  const trace = result.effects.find((effect) => effect.type === "WRITE_ALIGNMENT_TRACE");
-  assert.equal(trace?.type === "WRITE_ALIGNMENT_TRACE" ? trace.feedback : "", "The operator must provide the missing API key.");
+  const trace = result.effects.find((effect) => effect.type === "WRITE_TRACE");
+  assert.equal(trace?.type === "WRITE_TRACE" ? trace.alignment?.feedback : "", "The operator must provide the missing API key.");
 });
 
 test("work-remains rulings send one continuation and complete writes one trace", () => {
@@ -197,7 +221,7 @@ function loaded(extra: Partial<TurnFact> = {}): ModerationState {
 }
 
 function capture() {
-  return { selector: "p/m", sessionID: null, attempts: 1, durationMs: 1, input: null, prompt: null, systemSha256: null };
+  return { selector: "p/m", attempts: 1, durationMs: 1, input: null, prompt: null, systemSha256: null };
 }
 
 test("nonterminal wins over later flags", () => {
@@ -207,8 +231,12 @@ test("nonterminal wins over later flags", () => {
 
 test("root block writes a handoff and does not classify", () => {
   const result = transition(observing(), { type: "CONTEXT_LOADED", turn: { ...turn, rootBlocked: true }, originUserID: "u1", todos: [] });
-  assert.equal(result.state.blocker?.source, "operator-handoff");
+  assert.equal(result.state.blocker?.reason, "AWAITING_OPERATOR");
   assert.deepEqual(result.effects.map((effect) => effect.type), ["WRITE_DECISION", "WRITE_TRACE", "SHOW_TOAST"]);
+  assert.equal(result.effects.some((effect) => effect.type === "WRITE_DECISION" && effect.reason === "AWAITING_OPERATOR"), true);
+  const trace = result.effects.find((effect) => effect.type === "WRITE_TRACE");
+  assert.equal(trace?.type === "WRITE_TRACE" ? trace.line : "", OPERATOR_LINE);
+  assert.equal(result.effects.some((effect) => effect.type === "SHOW_TOAST" && effect.kind === "operator-handoff"), true);
   assert.equal(result.effects.some((effect) => effect.type === "CLASSIFY"), false);
 });
 
@@ -240,7 +268,7 @@ test("answer mode continuing carries the answer mode into the corrective effects
   const send = result.effects.find((effect) => effect.type === "SEND_CONTINUATION");
   assert.equal(send?.type === "SEND_CONTINUATION" ? send.agentMode : "", "answer");
   assert.equal(result.effects.some((effect) => effect.type === "WRITE_TRACE"), false);
-  const persisted = transition({ ...result.state, phase: "CONTINUING" }, { type: "CONTINUATION_PERSISTED", agentMode: "answer" });
+  const persisted = transition({ ...result.state, phase: "CONTINUING" }, { type: "PROMPT_PERSISTED", agentMode: "answer", prompt: "continuation" });
   const verify = persisted.effects.find((effect) => effect.type === "VERIFY_PROMPT");
   assert.equal(verify?.type === "VERIFY_PROMPT" ? verify.agentMode : "", "answer");
 });
@@ -258,7 +286,7 @@ test("new user cycle clears a blocker unless the branch matches", () => {
   assert.equal(cleared.state.blocker, null);
   assert.equal(cleared.state.realUserCycleID, "u2");
   const kept = transition(blocked, { type: "NEW_USER_CYCLE", originUserID: "u1", sameBranch: true });
-  assert.equal(kept.state.blocker?.source, "agent-blocked");
+  assert.equal(kept.state.blocker?.reason, "AWAITING_OPERATOR");
 });
 
 test("replay skip uses the eligibility name", () => {

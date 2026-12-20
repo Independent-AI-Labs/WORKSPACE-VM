@@ -1191,7 +1191,7 @@ the read-only `ops storage` report are authoritative.
 top-level scalars `fast:`/`backup:`; precedence env
 (`WS_FAST_DIR`/`WS_BACKUP_DIR`) → seam → default. WORKSPACE-VM
 `REQ-INSTALL-STORAGE.md` and `OPS-FAST-STORAGE.md` are superseded by the DATAOPS
-contracts and runbook.
+contracts and runbook (both pointer files deleted 2026-12-20; see git history).
 
 **Not in scope:** WORKSPACE-GATEWAY backup destinations (`GW_BACKUP_DIR`) stay
 gateway-owned, deliberately independent of the seam.

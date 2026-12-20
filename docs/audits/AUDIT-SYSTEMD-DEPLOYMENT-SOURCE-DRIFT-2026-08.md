@@ -3,7 +3,11 @@
 **Date:** 2026-08-16  
 **Scope:** System and user systemd units on `vm-ws`, their enablement state,
 and their authoritative provisioning sources  
-**Status:** Remediated; credential rotation pending
+**Status:** Remediated; credential rotation pending (unverified as of 2026-12-20)
+
+> **2026-12-20.** The Wiki tunnel token rotation is an operator action. It
+> cannot be confirmed from the agent account. Operator: confirm rotation and
+> close this audit.
 
 ## Executive Summary
 

@@ -1,4 +1,4 @@
-import type { AgentMode, AlignmentAction, ReasonCode, TodoFact, VerdictDecision } from "./types.ts";
+import type { AgentMode, AlignmentAction, HandoffReason, ReasonCode, ToastKind, TodoFact, VerdictDecision } from "./types.ts";
 
 export const MODERATOR_BREVITY_RULES = `BREVITY IS MANDATORY:
 - Use the fewest words possible. Be terse and direct.
@@ -161,6 +161,10 @@ export function continuationLine(mode: AgentMode): string {
 
 export function continuationNote(mode: AgentMode): string {
   return mode === "answer" ? ANSWER_CONTINUATION_NOTE : CONTINUATION_NOTE;
+}
+
+export function toastKind(reason: HandoffReason): ToastKind {
+  return reason === "AWAITING_OPERATOR" ? "operator-handoff" : "awaiting-user";
 }
 
 export function statusLine(verdict: { decision: VerdictDecision; reasonCode: ReasonCode }, mode: AgentMode): string {

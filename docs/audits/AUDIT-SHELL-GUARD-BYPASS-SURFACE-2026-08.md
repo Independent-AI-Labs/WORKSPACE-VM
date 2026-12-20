@@ -1,7 +1,24 @@
 # Shell Guard Bypass Surface Audit
 
 **Date:** 2026-08-14  
-**Status:** Open critical findings  
+**Status:** Partially remediated (re-verified 2026-12-20); remediation item 6 open  
+
+> **Re-verification 2026-12-20 (spot check, not exhaustive).** F1: root
+> `Makefile:21-28` and `projects/WORKSPACE-CI/templates/Makefile.consumer:19-20`
+> no longer select `/bin/bash.real`. F2: no `_shim` remains in `Makefile`.
+> F3: `install-shell-guard:123` and `uninstall-shell-guard:71` reference
+> `bash.real` only as an older install path to migrate. The sealed interpreter now
+> lives under `/usr/lib/workspace-guard/sealed/`. Still open: the euid-0
+> `AT_SECURE` exception remains in
+> `projects/WORKSPACE-GUARD/src/shell_guard/main.rs:438-446` (item 6).
+> F1 is still open in one project: `projects/WORLD-GENERATION/Makefile:27,38`
+> sets `SHELL` and `SCRIPT_BASH` to `/bin/bash.real` for root. The other F1
+> Makefiles (GUARD, CI, GATEWAY, PORTAL, STREAMS, DATAOPS,
+> RUST-ZK-COMPLIANCE-API) and the F3 scripts (`guard-operator.sh`,
+> `deploy-ci`, `bootstrap-rust`) no longer reference it. F4 is inverted:
+> `19-guard-operator-makefile.bats:246-263` now asserts the absence of
+> `/bin/bash.real`. Remaining references are test fixtures
+> (`Containerfile.test:26`, `tests/e2e/qemu_host_isolation.py:14`).
 **Scope:** All readable workspace source files with executable references to
 `/bin/bash.real`, generated Makefile templates, and tests that assert this
 execution model.

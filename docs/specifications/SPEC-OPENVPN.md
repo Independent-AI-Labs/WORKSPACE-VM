@@ -1,7 +1,7 @@
 # Specification: OpenVPN Client Automation
 
 **Document ID:** WS-SPEC-OPENVPN-v1.0
-**Status:** Draft
+**Status:** Active - implemented (`Makefile.vpn`, `workspace/cli/vpn_core.py`); openvpn binary not provisioned on this host (see `docs/TODO-REMEDIATION.md`)
 **Date:** 2026-07-11
 **Classification:** Internal - Enterprise
 **Requirements:** [REQ-OPENVPN](../requirements/REQ-OPENVPN.md)

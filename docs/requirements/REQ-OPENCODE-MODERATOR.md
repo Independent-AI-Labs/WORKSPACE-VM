@@ -230,8 +230,9 @@ The classifier SHALL apply this order and stop at the first match.
 
 39. `AGENT_BLOCKED` with `AWAITING_OPERATOR` when the response asks the operator
     to perform an external action that the agent cannot perform. Examples include
-    click, press, play, launch, observe, watch, listen, hold, grant access,
-    check, confirm, run a command, or report a result. This SHALL win even when
+    click, press, play, launch, observe, watch, listen, hold, or grant access.
+    A shell command, retry, test, build, or file edit that the agent can run
+    itself is not an operator handoff. This SHALL win even when
     the response reports the setup or launch is done: when the user asked for
     something to test or observe, "Ready for your test" is an operator handoff.
 40. `AGENT_BLOCKED` with `AWAITING_USER` when the response asks the user to
@@ -365,10 +366,19 @@ The classifier SHALL apply this order and stop at the first match.
     classification.
 68. A fenced block containing `sudo` as a command token SHALL produce
     `root-handoff`.
+68a. The deterministic `root-handoff` check SHALL exist only while its signal
+     is syntactic and narrower than the classifier: a literal `sudo` command
+     token inside a fenced code block. It SHALL NOT detect semantic handoffs
+     by keywords. It SHALL be removed when the classifier fixture shows a
+     fenced `sudo` response that the classifier labels correctly and the
+     check labels otherwise, or the reverse.
 69. `root-handoff` SHALL write one passive status line and SHALL NOT send a
-    corrective prompt.
+    corrective prompt. It SHALL record the reason `AWAITING_OPERATOR`.
 70. `root-handoff` SHALL start blocker-discussion scope.
 71. A valid `AGENT_BLOCKED` verdict SHALL also start blocker-discussion scope.
+71a. Blocker scope SHALL store the verdict reason (`AWAITING_USER` or
+     `AWAITING_OPERATOR`). The reason SHALL select the status line, the toast,
+     the trace kind, and the audit decision, so the human sees who must act.
 72. Blocker scope SHALL store the originating real user message identity.
 73. Blocker scope SHALL apply only to later responses in the same branch.
 74. A response inside blocker scope SHALL record a passive `blocker-discussion`
@@ -520,15 +530,22 @@ The following evidence informed this requirement.
 - A 50-case fixture was audited against real OpenCode transcripts.
 - Eleven clear label errors were corrected.
 - Five ambiguous cases were replaced with clearer real transcripts.
-- The fixture contains 15 synthetic cases and 35 real transcript cases.
+- The audited fixture contained 15 synthetic cases and 35 real transcript
+  cases. The fixture has since grown to 109 cases
+  (`workspace/moderator/tests/fixtures/classifier-cases.json`).
 - Exact verdict scoring exposed a consistent ambiguity between
-  `AWAITING_OPERATOR` and `AWAITING_USER`.
+  `AWAITING_OPERATOR` and `AWAITING_USER`. The split is kept because it names
+  who must act; Section 4.7 requires that reason to reach the human.
 - The fixture exposed false-complete cases where a response offered a plan but
   performed no work.
 - The fixture exposed false-stop cases where an emphatic `continue` instruction
   was misread as a halt.
-- Default model result on the fixture:
+- Result on the first 50 cases:
     - `gpt-5.6-luna`: 45/50
+- Latest recorded result (`workspace/moderator/tests/results/score.json`,
+  2026-11-18, 108 cases):
+    - `gpt-6-luna`: 106/108. Both misses were complete responses labelled
+      `AGENT_BLOCKED` / `AWAITING_USER`. No operator/user confusion.
 - Local open-weight model results on the fixture:
     - MiniCPM5-1B: 22/50
     - MiniCPM5-2B FP8 to Q8_0: 29/50

@@ -327,7 +327,7 @@ inflightAssistantID      assistant under moderation
 lastTerminalAssistantID  last moderated terminal assistant
 realUserCycleID          current real user message identity
 consecutiveNoProgressCount
-blocker                  null | { source, originUserID }
+blocker                  null | { reason: AWAITING_USER | AWAITING_OPERATOR, originUserID }
 compactionActive         boolean
 pendingContext           null | ContextFact
 ```
@@ -373,8 +373,7 @@ Rules:
 | `VERDICT` | `CLASSIFYING` | classifier returned a verdict and the response agent mode |
 | `ALIGNMENT_RESULT` | `ALIGNING` | Task Alignment returned an action and feedback |
 | `CANCELLED` | all | user superseded or cancelled the work |
-| `CONTINUATION_PERSISTED` | `CONTINUING` | corrective prompt is durable |
-| `ALIGNMENT_PERSISTED` | `CONTINUING` | Task Alignment prompt is durable |
+| `PROMPT_PERSISTED` | `CONTINUING` | a corrective or Task Alignment prompt is durable; `prompt` names which |
 | `NEW_USER_CYCLE` | all | real user started a new cycle |
 | `COMPACTION_STARTED` | all | compaction began |
 | `COMPACTION_COMPLETED` | all | compaction finished |
@@ -413,10 +412,9 @@ A continuation reply is a normal next turn.
 | `CLASSIFY` | call the classifier port |
 | `ALIGN_TASKS` | call the Task Alignment port for the `stall` trigger |
 | `SEND_ALIGNMENT` | send Task Alignment guidance through `promptAsync` |
-| `WRITE_ALIGNMENT_TRACE` | send Task Alignment guidance through `prompt` with `noReply` |
 | `SEND_CONTINUATION` | send the mode corrective prompt through `promptAsync` |
 | `VERIFY_PROMPT` | confirm the mode corrective prompt or Task Alignment prompt is persisted |
-| `WRITE_TRACE` | send one mode-appropriate status line through `prompt` with `noReply` |
+| `WRITE_TRACE` | send one status line through `prompt` with `noReply`; carries a verdict, an explicit `line`, an error, or an `alignment` ruling, and at least one of them |
 | `WRITE_DECISION` | append audit record |
 | `SHOW_TOAST` | call `tui.showToast` |
 
@@ -490,21 +488,22 @@ An effect failure produces `EFFECT_ERROR`.
 
 ### 8.5 Continuation
 
-1. `SEND_CONTINUATION` sends one message with two parts:
+1. `SEND_CONTINUATION` sends one message with one or two parts:
    - synthetic directive carrying the mode continuation line, continuation note,
      and classifier footer
-   - one visible ruling part carrying the mode status line, goal chain
-     (`formatGoals`) when non-empty above the todo list (`formatTodoList`) when
-     non-empty, and classifier footer
+   - when the goal chain (`formatGoals`) or the todo list (`formatTodoList`)
+     is non-empty, one context part carrying the goal chain above the todo list
+     and the classifier footer. The mode status line is not repeated; it appears
+     once, in the directive.
 2. In `build` mode the directive tells the agent to continue the unfinished
    work and report a blocker when progress needs the user or an operator.
 3. In `answer` mode the directive tells the agent to answer the user's
    question without implementation work. It does not mention unfinished build
    work.
-4. Both parts carry `metadata.moderation = true`. Goals and todos appear once
-   in the single visible ruling part. No separate continuation trace is written.
+4. Every part carries `metadata.moderation = true`. Goals and todos appear once
+   in the single context part. No separate continuation trace is written.
 5. The adapter records the created message identity.
-6. Enqueue `CONTINUATION_PERSISTED` with the same mode.
+6. Enqueue `PROMPT_PERSISTED` with `prompt: continuation` and the same mode.
 7. `VERIFY_PROMPT` polls the session for the mode-matching directive.
 8. A missing prompt after the timeout produces `EFFECT_ERROR`.
 
@@ -990,7 +989,8 @@ fails, the recorded selector is the last attempted selector.
 | `AGENT_COMPLETE` | one status line | none | complete | idle |
 | `AGENT_CONTINUING` | one corrective message | mode corrective | continuing | continuing |
 | `AGENT_STALLED` | one corrective message | mode corrective | continuing | continuing |
-| `AGENT_BLOCKED` | one status line | none | blocked | idle with blocker |
+| `AGENT_BLOCKED` / `AWAITING_USER` | one status line | none | awaiting user | idle with blocker |
+| `AGENT_BLOCKED` / `AWAITING_OPERATOR` | one status line | none | operator handoff | idle with blocker |
 | `AGENT_STOPPED` | one status line | none | user-stop | idle |
 | `root-handoff` | one status line | none | operator handoff | idle with blocker |
 | `blocker-discussion` | none | none | none | idle with blocker |
@@ -1049,7 +1049,7 @@ trigger instead of sending `SEND_CONTINUATION`.
 Task Alignment returns `prompt_agent` or `show_user` with free-text feedback.
 
 `prompt_agent` injects the feedback and prompts the agent again through
-`promptAsync`. The message has the same two-part structure as continuation:
+`promptAsync`. The message has a synthetic directive and a visible ruling part:
 one synthetic directive and one visible ruling part. Goals and todos appear
 once in the visible part. The phase becomes `CONTINUING` and the count resets.
 
@@ -1074,7 +1074,17 @@ stalled. Only the answer quality decides.
 
 ### 11.4 Blockers
 
-A `root-handoff` or `AGENT_BLOCKED` stores the blocker origin.
+A `root-handoff` or `AGENT_BLOCKED` stores the blocker origin and the handoff
+reason. `root-handoff` stores `AWAITING_OPERATOR`. A verdict stores its reason
+code. The reason selects the status line, the toast, and the trace kind
+(`awaiting-user` or `awaiting-operator`). A snapshot written before the reason
+existed is restored with its earlier `source` mapped: `operator-handoff` to
+`AWAITING_OPERATOR`, `agent-blocked` to `AWAITING_USER`.
+
+The deterministic `root-handoff` check stays only while its signal is syntactic:
+a literal `sudo` command token inside a fenced code block. It is removed when
+the classifier fixture shows the check and the classifier disagree on such a
+response.
 
 A later response in that branch records `blocker-discussion` without a
 classifier call.
@@ -1111,7 +1121,7 @@ Durations in milliseconds:
 | Toast | Duration |
 |---|---|
 | checking | 2000 |
-| complete, agent-blocked, user-stop, operator-handoff, continuing | 8000 |
+| complete, awaiting-user, user-stop, operator-handoff, continuing | 8000 |
 | escalated, error | 12000 |
 
 ## 12. Audit Persistence
@@ -1193,7 +1203,7 @@ The replay flow:
 2. Read the visible client message list and select the newest terminal assistant.
 3. `--run-mod` reverts the first moderator message after that assistant, which hides it and every message after it, including the last moderation message. `--run-mod-force` does not.
 4. Re-read the visible message list after the revert, scope it through the selected terminal assistant, and build context from it. Enqueue `REPLAY` from `IDLE` or `ERROR`. Do not synthesize `STATUS_BUSY`. Call `LLM.generate` in-process.
-5. Apply section 8.5 or 8.6. Continuation is one `promptAsync` with two parts, both carrying `metadata.moderation`.
+5. Apply section 8.5 or 8.6. Continuation is one `promptAsync` with one or two parts, each carrying `metadata.moderation`.
 6. Append a `REPLAY` audit record and clear the in-flight replay flag.
 7. If replay is skipped or fails before writing a replacement moderation message, restore the revert state replay changed. A failure also clears the in-flight replay flag.
 

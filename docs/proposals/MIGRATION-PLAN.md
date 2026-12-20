@@ -1,8 +1,13 @@
 # WORKSPACE-VM V3 - Complete Migration Plan
 
 **Document ID:** WORKSPACE-MIGRATION-V3-v1.1
-**Status:** Active - Phase 2 largely complete, Phase 3 in progress
-**Last Updated:** 2026-07-13
+**Status:** Historical - superseded by the REQ/SPEC trees (reclassified 2026-12-20)
+**Last Updated:** 2026-07-13 (banner 2026-10-23)
+
+> **Historical (2026-12-20).** Sections 1-12 describe the pre-V3 tree. Paths such
+> as `docs/specifications/SPEC-AGENT-CONTAINERS.md` and the claude/gemini/qwen
+> CLI modules no longer exist. Current behavior lives in `docs/requirements/`
+> and `docs/specifications/`.
 **Author:** WORKSPACE-VM Engineering
 
 > **Current state (2026-10-23):** Phase 1 (code deletions) complete. Phase 2 largely done (opencode, shell aliases, platform boot dirs, CI-owned Node/bootstrap). Phase 3 is implemented for Podman and baseline QEMU: `make vm` with dual backends, `make install-qemu`, full-ci QEMU provisioning, and authoritative guard E2E. Persistent QEMU parity is in progress: ACPI stop, data-preserving delete, rebuild, sync, snapshot, export, import, autostart, network, web UI, and config parity remain. Phases 4-6 are still incomplete. For operator onboarding use [`README.md`](../../README.md) and [`docs/README.md`](../README.md) rather than this plan's historical phase labels alone.

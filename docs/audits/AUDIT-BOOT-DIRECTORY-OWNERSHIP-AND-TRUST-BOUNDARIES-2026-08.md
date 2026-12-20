@@ -3,7 +3,15 @@
 **Date:** 2026-08-30  
 **Scope:** Checkout-local `.boot-*`, immutable `/opt/workspace-ci`, component
 installation, protected CI execution, and service runtime tooling  
-**Status:** Architecture recommendation; implementation pending
+**Status:** Architecture recommendation; partially implemented (re-verified 2026-12-20)
+
+> **Re-verification 2026-12-20 (spot check).** Domain 2 is in place:
+> `/opt/workspace-ci/.boot-linux` is `root:root` 0755, and boot composition via
+> `moon.yml::project.inherited_boot_dirs` is enforced by WORKSPACE-CI
+> `ci/check_boot_venv_layout.py` (REQ/SPEC-BOOT-LAYOUT). Not met: acceptance
+> criterion 8. The checkout `.boot-linux/bin` still holds many runtime tools
+> (for example `crun`, `netavark`, `qemu-system-x86_64`, `traefik`). Criteria
+> 1, 5, 6 and 7 were not re-checked.
 
 ## Executive Summary
 

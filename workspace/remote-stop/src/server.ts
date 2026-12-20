@@ -1,6 +1,7 @@
 import { isAbsolute, resolve } from "node:path";
 import type { RemoteStopClient } from "./actions.ts";
 import { classifyProcessKind } from "./process-kind.ts";
+import { ActivityStore } from "./activity-state.ts";
 import { PromptStore } from "./prompt-state.ts";
 import { currentUid, socketPathForPid } from "./stop-path.ts";
 import { startStopServer, type StopServer } from "./stop-server.ts";
@@ -24,6 +25,7 @@ export interface RemoteStopHooks {
 interface SharedState {
   server: StopServer;
   prompts: PromptStore;
+  activity: ActivityStore;
   refs: number;
   exitHandler: () => void;
 }
@@ -55,12 +57,14 @@ async function startProcessServer(): Promise<SharedState> {
   const uid = currentUid();
   const endpoint = socketPathForPid(pid);
   const prompts = new PromptStore();
+  const activity = new ActivityStore();
   const server = await startStopServer({
     endpoint,
     pid,
     uid,
     processKind: classifyProcessKind(),
     prompts,
+    activity,
     signalProcess: (target, signal) => {
       if (target !== process.pid) {
         throw new Error(`refusing to signal unexpected process ${target}`);
@@ -73,7 +77,7 @@ async function startProcessServer(): Promise<SharedState> {
     server.closeSync();
   };
   process.on("exit", exitHandler);
-  return { server, prompts, refs: 0, exitHandler };
+  return { server, prompts, activity, refs: 0, exitHandler };
 }
 
 async function getSharedState(): Promise<SharedState> {
@@ -110,6 +114,7 @@ async function registerInstance(input: RemoteStopInput): Promise<RemoteStopHooks
       if (disposed) return;
       disposed = true;
       state.prompts.clearDirectory(directory);
+      state.activity.clearDirectory(directory);
       state.server.unregister(token);
       state.refs -= 1;
       if (state.refs > 0) return;
@@ -125,6 +130,7 @@ async function registerInstance(input: RemoteStopInput): Promise<RemoteStopHooks
     event: (incoming) => {
       const event = incoming.event ?? incoming;
       if (typeof event.type !== "string") return;
+      state.activity.recordEvent(directory, { type: event.type, properties: event.properties });
       state.prompts.recordEvent(directory, { type: event.type, properties: event.properties });
     },
   };

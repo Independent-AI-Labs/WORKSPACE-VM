@@ -29,6 +29,12 @@ the required fix.
 - [ ] `.boot-linux/bin/openvpn` symlink missing (openvpn bootstrap component
       never ran on this machine). `workspace/cli/vpn_core.py` now requires it.
       Fix: operator runs the openvpn bootstrap component.
+      Re-checked 2026-12-20: still absent in the checkout and in
+      `/opt/workspace-ci/.boot-linux/bin`. Open question:
+      `find_openvpn_binary` (`vpn_core.py:53-58`) resolves the checkout boot
+      dir, while AGENTS.md says runtime binaries come from the deployed
+      `/opt/workspace-ci/<boot>/bin`. Decide which source is canonical
+      before installing.
 
 ## Test coverage gaps
 

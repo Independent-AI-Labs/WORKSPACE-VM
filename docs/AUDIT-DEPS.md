@@ -1,5 +1,14 @@
 # Dependency Audit
 
+**Date:** 2026-09-11
+**Status:** Open (re-verified 2026-12-20)
+
+> **Re-verification 2026-12-20.** `workspace/config/install-all.yaml` was
+> deleted in `bb8f34f` (2026-11-06); that finding is closed. Still open:
+> `bootstrap_component_defs.py:77,110` still models `requires`, and
+> `res/dependency-pins.yaml` does not exist. The other gaps were not
+> re-checked line by line.
+
 ## Scope
 
 This audit covers first-party files that participate in root `make install`,

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { assertFitsModeratorContext, buildCaseState, isContextLimitError } from "./context.ts";
 import type { GoalFact } from "./goals.ts";
-import type { ClassifierOutcome, ReasonCode, TodoFact, Verdict, VerdictDecision } from "./types.ts";
+import type { AgentMode, ClassifierOutcome, ReasonCode, TodoFact, Verdict, VerdictDecision } from "./types.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
 import { CLASSIFIER_SYSTEM_PROMPT } from "./prompt.ts";
@@ -22,7 +22,7 @@ export interface ClassifyInput {
   previousResponse: string;
   userMessages: readonly string[];
   toolActivity: readonly string[];
-  agentMode: "build" | "answer";
+  agentMode: AgentMode;
 }
 
 export async function classify(
@@ -76,7 +76,7 @@ export async function classify(
               failures.push(lastError);
               break;
             }
-            return { verdict: parsed.verdict, capture: { selector: name, sessionID: null, attempts, durationMs: Date.now() - startedAt, input: parsed.input, prompt, systemSha256: SYSTEM_SHA256, failures } };
+            return { verdict: parsed.verdict, capture: { selector: name, attempts, durationMs: Date.now() - startedAt, input: parsed.input, prompt, systemSha256: SYSTEM_SHA256, failures } };
           } catch (error) {
             lastError = error instanceof Error ? error.message : String(error);
             failures.push(`${name}: ${lastError}`);
@@ -110,14 +110,13 @@ export function parseToolInput(input: Record<string, unknown> | undefined): { ve
   if (typeof decision !== "string" || typeof reasonCode !== "string") return undefined;
   if (!isDecision(decision) || !isReason(reasonCode)) return undefined;
   if (!VALID[decision].includes(reasonCode)) return undefined;
-  return { verdict: { decision, reasonCode, reason: `Classifier decision ${decision} (${reasonCode}).` }, input };
+  return { verdict: { decision, reasonCode }, input };
 }
 
 function captureOutcome(selector: ModelSelector | undefined, attempts: number, startedAt: number, error: string, prompt: string | null, failures: string[]): ClassifierOutcome {
   return {
     capture: {
       selector: selector === undefined ? "" : `${selector.providerID}/${selector.modelID}`,
-      sessionID: null,
       attempts,
       durationMs: Date.now() - startedAt,
       input: null,

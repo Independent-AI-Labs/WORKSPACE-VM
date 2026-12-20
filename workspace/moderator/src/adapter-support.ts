@@ -1,7 +1,8 @@
 import { appendDecision, auditRecord, sessionDirectory } from "./audit.ts";
 import type { ContextRetryStatus } from "./classifier.ts";
+import { alignmentRuling, statusLine } from "./prompt.ts";
 import type { ToastBody } from "./toast-queue.ts";
-import type { ModerationEvent, ModerationState, ToastKind, TransitionResult } from "./types.ts";
+import type { AgentMode, AlignmentTrace, ModerationEvent, ModerationState, ToastKind, TransitionResult, Verdict } from "./types.ts";
 
 export function record(event: ModerationEvent, previous: ModerationState, result: TransitionResult, effectResults: unknown[]): Record<string, unknown> {
   const verdict = event.type === "VERDICT" ? event.verdict : null;
@@ -74,13 +75,29 @@ export function contextRetryToast(status: ContextRetryStatus, maxAttempts: numbe
   };
 }
 
+export function traceLine(
+  verdict: Verdict | undefined,
+  errorText: string | undefined,
+  lineOverride: string | undefined,
+  alignment: AlignmentTrace | undefined,
+  agentMode: AgentMode,
+  goalsText: string,
+  todosText: string,
+): string {
+  if (lineOverride !== undefined) return lineOverride;
+  if (errorText !== undefined) return `⚠️ Automated Moderation: ${errorText}`;
+  if (alignment !== undefined) return alignmentRuling("show_user", "stall", alignment.feedback, alignment.selector, goalsText, todosText);
+  if (verdict === undefined) throw new Error("moderator trace line requires a verdict");
+  return statusLine(verdict, agentMode);
+}
+
 export function toast(kind: ToastKind, errorText: string | null): ToastBody {
   const table: Record<ToastKind, ToastBody> = {
     checking: { title: "Moderator", message: "Checking the completed response.", variant: "info", duration: 2000 },
     complete: { title: "Moderator: complete", message: "Work completion verified.", variant: "success", duration: 8000 },
-    "agent-blocked": { title: "Moderator: blocked", message: "The agent is waiting for user or operator input.", variant: "warning", duration: 8000 },
+    "awaiting-user": { title: "Moderator: awaiting user", message: "The agent needs the user's answer before it can continue.", variant: "warning", duration: 8000 },
     "user-stop": { title: "Moderator: stop", message: "Automation stood down.", variant: "info", duration: 8000 },
-    "operator-handoff": { title: "Moderator: operator handoff", message: "A privileged command requires operator action.", variant: "warning", duration: 8000 },
+    "operator-handoff": { title: "Moderator: operator handoff", message: "The agent needs an operator action before it can continue.", variant: "warning", duration: 8000 },
     continuing: { title: "Moderator: continuing", message: "Prompting the agent to continue.", variant: "warning", duration: 8000 },
     aligning: { title: "Moderator: task alignment", message: "The no-progress limit was reached; checking task alignment.", variant: "warning", duration: 8000 },
     aligned: { title: "Moderator: task aligned", message: "Task Alignment guidance is ready.", variant: "info", duration: 8000 },

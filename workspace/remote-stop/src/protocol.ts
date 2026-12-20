@@ -12,6 +12,7 @@ export type StopOp =
   | "close"
   | "prompt-list"
   | "prompt-list-all"
+  | "session-activity"
   | "permission-reply"
   | "question-reply"
   | "question-reject";
@@ -41,7 +42,7 @@ export type StopRequest =
   | {
       version: typeof PROTOCOL_VERSION;
       id: string;
-      op: "prompt-list-all";
+      op: "prompt-list-all" | "session-activity";
       directory: string;
     }
   | {
@@ -85,6 +86,7 @@ export interface StopResponse {
   permissions?: unknown[];
   questions?: unknown[];
   rejectedQuestionIds?: string[];
+  sessions?: unknown[];
 }
 
 export interface RequestParseSuccess {
@@ -113,6 +115,7 @@ function isStopOp(value: unknown): value is StopOp {
     value === "close" ||
     value === "prompt-list" ||
     value === "prompt-list-all" ||
+    value === "session-activity" ||
     value === "permission-reply" ||
     value === "question-reply" ||
     value === "question-reject"
@@ -169,7 +172,7 @@ export function parseRequest(text: string): RequestParseResult {
     }
     return { ok: true, request: { version: PROTOCOL_VERSION, id: parsed.id, op: "ping" } };
   }
-  if (parsed.op === "prompt-list-all") {
+  if (parsed.op === "prompt-list-all" || parsed.op === "session-activity") {
     if (!hasExactKeys(parsed, ["version", "id", "op", "directory"])) {
       return failure("invalid_request", "request fields do not match the operation", id, op);
     }
@@ -186,7 +189,7 @@ export function parseRequest(text: string): RequestParseResult {
       request: {
         version: PROTOCOL_VERSION,
         id: parsed.id,
-        op: "prompt-list-all",
+        op: parsed.op,
         directory: parsed.directory,
       },
     };

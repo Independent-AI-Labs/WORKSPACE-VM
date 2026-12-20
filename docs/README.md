@@ -1,6 +1,6 @@
 # WORKSPACE-VM V3 - Documentation
 
-**Date:** 2026-10-23
+**Date:** 2026-12-20
 **Status:** Active index
 
 Active documentation for the WORKSPACE-VM V3 workspace. Pre-V3 docs have been
@@ -27,7 +27,8 @@ Start here for onboarding: [`../README.md`](../README.md)
 | [`requirements/REQ-INSTALLER.md`](requirements/REQ-INSTALLER.md) | Installer lifecycle, stage boundaries, auxiliary features (Active) |
 | [`requirements/REQ-LLAMA-SETUP-TUI.md`](requirements/REQ-LLAMA-SETUP-TUI.md) | `make llama-setup` unified llama/GPU setup wizard |
 | [`requirements/REQ-LLAMAFILE-MINICPM5-1B.md`](requirements/REQ-LLAMAFILE-MINICPM5-1B.md) | MiniCPM5-1B llamafile bundles (server + chat) |
-| [`requirements/REQ-OPENCODE-REMOTE-STOP.md`](requirements/REQ-OPENCODE-REMOTE-STOP.md) | OpenCode remote stop: plugin socket cancel, clean close, portal direct process termination (Draft) |
+| [`requirements/REQ-OPENCODE-REMOTE-STOP.md`](requirements/REQ-OPENCODE-REMOTE-STOP.md) | OpenCode remote stop: plugin socket cancel, clean close, portal direct process termination (Active) |
+| [`requirements/REQ-OPENCODE-DB-SHARDING.md`](requirements/REQ-OPENCODE-DB-SHARDING.md) | Per-repo OpenCode database sharding (Approved, implemented 2026-09-17) |
 | [`requirements/REQ-OPENCODE-MODERATOR.md`](requirements/REQ-OPENCODE-MODERATOR.md) | Single response moderator: in-process `LLM.generate`, adapter end-to-end transcripts, audit JSONL, user-note and operator-goal injection, TUI session ID (Active) |
 | [`requirements/REQ-OPENCODE-TODO-TIMER.md`](requirements/REQ-OPENCODE-TODO-TIMER.md) | OpenCode todo elapsed timer: persisted hourglass-diamond prefix, matching names, minute ticks, idle pause (Active) |
 | [`requirements/REQ-OPENVPN.md`](requirements/REQ-OPENVPN.md) | Host and VM OpenVPN client automation |
@@ -43,7 +44,7 @@ Start here for onboarding: [`../README.md`](../README.md)
 | [`specifications/SPEC-LLAMA-SETUP-TUI.md`](specifications/SPEC-LLAMA-SETUP-TUI.md) | Setup wizard phases, profiles, prereq scripts |
 | [`specifications/SPEC-LLAMAFILE-MINICPM5-1B.md`](specifications/SPEC-LLAMAFILE-MINICPM5-1B.md) | llamafile bundle format and CPU cosmocc build |
 | [`specifications/SPEC-OPENVPN.md`](specifications/SPEC-OPENVPN.md) | `make vpn-*` automation: bootstrap, host service, VM pipeline |
-| [`specifications/SPEC-OPENCODE-REMOTE-STOP.md`](specifications/SPEC-OPENCODE-REMOTE-STOP.md) | OpenCode remote stop plugin in `workspace/remote-stop/`: socket protocol, cancel/close, shared listener, portal escalation layers, security, tests (Draft) |
+| [`specifications/SPEC-OPENCODE-REMOTE-STOP.md`](specifications/SPEC-OPENCODE-REMOTE-STOP.md) | OpenCode remote stop plugin in `workspace/remote-stop/`: socket protocol, cancel/close, shared listener, portal escalation layers, security, tests (Active) |
 | [`specifications/SPEC-OPENCODE-MODERATOR.md`](specifications/SPEC-OPENCODE-MODERATOR.md) | Single moderator: in-process `LLM.generate`, adapter transcript end-to-end, FSM, audit JSONL, user-note and operator-goal injection (Active) |
 | [`specifications/SPEC-OPENCODE-TODO-TIMER.md`](specifications/SPEC-OPENCODE-TODO-TIMER.md) | Todo elapsed timer plugin: hourglass-diamond prefix, matching, minute ticks, idle rule, todo update endpoint, installer (Active) |
 | [`specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS.md`](specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS.md) | Temporary-root OpenCode, plugin, database, and live-provider test contract (Draft) |
@@ -59,7 +60,7 @@ Start here for onboarding: [`../README.md`](../README.md)
 
 | Document | Scope |
 |----------|-------|
-| [`proposals/MIGRATION-PLAN.md`](proposals/MIGRATION-PLAN.md) | V3 migration master plan (Active; see banner for current phase) |
+| [`proposals/MIGRATION-PLAN.md`](proposals/MIGRATION-PLAN.md) | V3 migration master plan (Historical; superseded by REQ/SPEC trees) |
 | [`proposals/MIGRATION-CLI-COMPONENTS-TO-DATAOPS.md`](proposals/MIGRATION-CLI-COMPONENTS-TO-DATAOPS.md) | CLI components move to WORKSPACE-DATAOPS (Executed 2026-06-01) |
 | [`proposals/REQ-AGENT-POLICY.md`](proposals/REQ-AGENT-POLICY.md) | Agent policy engine: named-rule YAML DSL, Bun execution, audit trail (Proposal - unbuilt) |
 | [`proposals/SPEC-AGENT-POLICY.md`](proposals/SPEC-AGENT-POLICY.md) | Policy engine implementation design: bash + yq pipeline, static plugin (Proposal - unbuilt) |
@@ -71,13 +72,39 @@ Start here for onboarding: [`../README.md`](../README.md)
 Documents marked **Proposal - unbuilt** were relocated here on 2026-12-04 after an
 audit traced their claims to the shipped tree and found no implementation. Each
 carries a banner naming the evidence. They are retained as design intent. The
-`requirements/` and `specifications/` trees describe shipped behavior.
+`requirements/` and `specifications/` trees describe shipped or in-progress
+behavior. Exceptions marked Draft: `REQ-A2A` (companion `SPEC-A2A` is an
+unbuilt proposal), `SPEC-ANDROID-WORKSPACE`, `SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS`,
+and `REQ-NATIVE-VM-PACKAGES`.
 
 ### audits/ - dated audit reports
 
 | Document | Scope |
 |----------|-------|
 | [`audits/GAP-ANALYSIS-A2A.md`](audits/GAP-ANALYSIS-A2A.md) | A2A codebase gap analysis against closed PR #10452 (Final, 2026-06-01) |
+| [`audits/AUDIT-SHELL-GUARD-BYPASS-SURFACE-2026-08.md`](audits/AUDIT-SHELL-GUARD-BYPASS-SURFACE-2026-08.md) | `/bin/bash.real` root bypass surface (Partially remediated) |
+| [`audits/AUDIT-SYSTEMD-DEPLOYMENT-SOURCE-DRIFT-2026-08.md`](audits/AUDIT-SYSTEMD-DEPLOYMENT-SOURCE-DRIFT-2026-08.md) | Systemd unit drift vs provisioning source (Remediated; rotation unverified) |
+| [`audits/AUDIT-BOOT-DIRECTORY-OWNERSHIP-AND-TRUST-BOUNDARIES-2026-08.md`](audits/AUDIT-BOOT-DIRECTORY-OWNERSHIP-AND-TRUST-BOUNDARIES-2026-08.md) | Boot-directory trust domains (Partially implemented) |
+| [`AUDIT-DEPS.md`](AUDIT-DEPS.md) | Dependency registries and hardcoded pins (Open) |
+
+Gateway audits formerly here moved to `projects/WORKSPACE-GATEWAY/docs/audits/`
+on 2026-12-20.
+
+### Trackers
+
+| Document | Scope |
+|----------|-------|
+| [`TODO-REMEDIATION.md`](TODO-REMEDIATION.md) | Deferred remediation items with execution evidence |
+
+### benchmarks/ - dated benchmark reports
+
+| Document | Scope |
+|----------|-------|
+| [`benchmarks/moderator-local-models.md`](benchmarks/moderator-local-models.md) | Local GGUF moderator probe (2026-11-05, historical prompt) |
+| [`benchmarks/moderator-opencode-nonreason.md`](benchmarks/moderator-opencode-nonreason.md) | Non-reasoning provider moderator scores (2026-11-05, historical prompt) |
+
+Generated note-injection reports live in `workspace/moderator/benchmarks/`
+(written by `workspace/moderator/tests/messages-inject.live.ts`).
 
 ### benchmarking/
 
@@ -102,5 +129,6 @@ for the benchmark itself.
 ## Archive
 
 V2-era documentation has been removed from the repo and is preserved in git
-history. Earlier Traefik/macOS handover notes: see
-[`../HANDOVER.md`](../HANDOVER.md) (superseded; pointer only).
+history. Pointer-only files (`HANDOVER.md`, `OPS-FAST-STORAGE.md`,
+`REQ-INSTALL-STORAGE.md`) were deleted 2026-12-20; storage docs live in
+WORKSPACE-DATAOPS.

@@ -123,6 +123,43 @@ export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: st
   });
 }
 
+export async function listSessionStatuses(
+  client: RemoteStopClient,
+  directory: string,
+  timeoutMs: number,
+): Promise<Record<string, string>> {
+  if (client.session.status !== undefined) {
+    const result = await withTimeout(
+      client.session.status({ query: { directory } }),
+      timeoutMs,
+      "session status",
+    );
+    return parseStatusMap(result);
+  }
+  const raw = await withTimeout(rawGet(client, "/session/status", directory), timeoutMs, "session status");
+  return parseStatusMap(raw);
+}
+
+function parseStatusMap(result: unknown): Record<string, string> {
+  const data =
+    typeof result === "object" && result !== null && "data" in result
+      ? (result as { data?: unknown }).data
+      : result;
+  if (typeof data !== "object" || data === null || Array.isArray(data)) return {};
+  const statuses: Record<string, string> = {};
+  for (const [sessionID, value] of Object.entries(data as Record<string, unknown>)) {
+    if (!/^ses_[A-Za-z0-9]+$/.test(sessionID)) continue;
+    const type =
+      typeof value === "string"
+        ? value
+        : typeof value === "object" && value !== null && "type" in value
+          ? (value as { type?: unknown }).type
+          : undefined;
+    if (typeof type === "string") statuses[sessionID] = type;
+  }
+  return statuses;
+}
+
 export async function abortSession(
   client: RemoteStopClient,
   sessionID: string,

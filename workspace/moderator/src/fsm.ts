@@ -1,7 +1,9 @@
 import type {
   AgentMode,
+  AlignmentTrace,
   DecisionType,
   Effect,
+  HandoffReason,
   ModerationEvent,
   ModerationState,
   Phase,
@@ -11,10 +13,11 @@ import type {
   Verdict,
 } from "./types.ts";
 import { ESCALATION_LIMIT } from "./types.ts";
-import { ALIGNMENT_DIRECTIVE_PREFIX } from "./prompt.ts";
+import { ALIGNMENT_DIRECTIVE_PREFIX, OPERATOR_LINE, toastKind } from "./prompt.ts";
 
 const PHASES: readonly Phase[] = ["IDLE", "OBSERVING", "CLASSIFYING", "ALIGNING", "CONTINUING", "ERROR"];
-const BLOCKER_SOURCES = ["operator-handoff", "agent-blocked"] as const;
+const HANDOFF_REASONS: readonly HandoffReason[] = ["AWAITING_USER", "AWAITING_OPERATOR"];
+const PRIOR_BLOCKER_SOURCES: Record<string, HandoffReason> = { "operator-handoff": "AWAITING_OPERATOR", "agent-blocked": "AWAITING_USER" };
 type EventType = ModerationEvent["type"];
 
 const EVENT_PHASES: Record<EventType, readonly Phase[]> = {
@@ -24,8 +27,7 @@ const EVENT_PHASES: Record<EventType, readonly Phase[]> = {
   VERDICT: ["CLASSIFYING"],
   ALIGNMENT_RESULT: ["ALIGNING"],
   CANCELLED: PHASES,
-  CONTINUATION_PERSISTED: ["CONTINUING"],
-  ALIGNMENT_PERSISTED: ["CONTINUING"],
+  PROMPT_PERSISTED: ["CONTINUING"],
   NEW_USER_CYCLE: PHASES,
   COMPACTION_STARTED: PHASES,
   COMPACTION_COMPLETED: PHASES,
@@ -70,8 +72,13 @@ export function normalizeRestoredState(state: ModerationState): ModerationState 
     lastTerminalAssistantID: state.phase === "CLASSIFYING" ? null : state.lastTerminalAssistantID,
     realUserCycleID: state.realUserCycleID,
     consecutiveNoProgressCount: state.consecutiveNoProgressCount,
-    blocker: state.blocker,
+    blocker: migrateBlocker(state.blocker),
   };
+}
+
+function migrateBlocker(blocker: ModerationState["blocker"]): ModerationState["blocker"] {
+  if (blocker === null || blocker.reason !== undefined) return blocker;
+  return { reason: PRIOR_BLOCKER_SOURCES[String((blocker as { source?: unknown }).source)] ?? "AWAITING_OPERATOR", originUserID: blocker.originUserID };
 }
 
 export function isValidState(input: unknown): input is ModerationState {
@@ -109,8 +116,9 @@ function dispatch(state: ModerationState, event: ModerationEvent, escalationLimi
       inflightAssistantID: null,
       pendingContext: null,
     }, [decision("cancelled", "cancelled")]);
-    case "CONTINUATION_PERSISTED": return result({ ...state, phase: "OBSERVING" }, [verifyPrompt(event.agentMode), decision("continuation-persisted")]);
-    case "ALIGNMENT_PERSISTED": return result({ ...state, phase: "OBSERVING" }, [verifyPrompt(event.agentMode, ALIGNMENT_DIRECTIVE_PREFIX), decision("alignment-persisted")]);
+    case "PROMPT_PERSISTED": return result({ ...state, phase: "OBSERVING" }, event.prompt === "alignment"
+      ? [verifyPrompt(event.agentMode, ALIGNMENT_DIRECTIVE_PREFIX), decision("alignment-persisted")]
+      : [verifyPrompt(event.agentMode), decision("continuation-persisted")]);
     case "NEW_USER_CYCLE": return onNewUserCycle(state, event.originUserID, event.sameBranch);
     case "COMPACTION_STARTED": return result(state.compactionActive ? state : { ...state, compactionActive: true }, [decision("compaction-started")]);
     case "COMPACTION_COMPLETED": return result({ ...state, compactionActive: false }, [decision("compaction-completed")]);
@@ -154,7 +162,7 @@ function onTurnEnded(state: ModerationState, turn: TurnFact): TransitionResult {
       agentMode: turn.agentMode,
       todosOpen: turn.todosOpen,
     },
-  }, [loadContext(), decision("status-busy")]);
+  }, [loadContext()]);
 }
 
 function onContextLoaded(state: ModerationState, turn: TurnFact, originUserID: string | null): TransitionResult {
@@ -164,8 +172,8 @@ function onContextLoaded(state: ModerationState, turn: TurnFact, originUserID: s
     return eligibilityResult({ ...next, phase: "IDLE", pendingContext: null }, "CONTEXT_LOADED", skip);
   }
   if (turn.rootBlocked) {
-    const blocker = { source: "operator-handoff" as const, originUserID: originUserID ?? next.realUserCycleID };
-    return result({ ...next, phase: "IDLE", blocker, pendingContext: null }, [decision("root-handoff"), trace(), toast("operator-handoff")]);
+    const blocker = { reason: "AWAITING_OPERATOR" as const, originUserID: originUserID ?? next.realUserCycleID };
+    return result({ ...next, phase: "IDLE", blocker, pendingContext: null }, [decision("root-handoff", blocker.reason), trace(undefined, undefined, { line: OPERATOR_LINE }), toast(toastKind(blocker.reason))]);
   }
   if (turn.blockerDiscussion) {
     return result({ ...next, phase: "IDLE", pendingContext: null }, [decision("blocker-discussion")]);
@@ -179,8 +187,15 @@ function onVerdict(state: ModerationState, verdict: Verdict, agentMode: AgentMod
     return result(terminal, [decision("moderation-complete"), trace(verdict, agentMode), toast("complete")]);
   }
   if (verdict.decision === "AGENT_BLOCKED") {
-    const blocker = { source: "agent-blocked" as const, originUserID: originUserID ?? state.realUserCycleID };
-    return result({ ...terminal, blocker }, [decision("moderation-agent-blocked"), trace(verdict, agentMode), toast("agent-blocked")]);
+    if (verdict.reasonCode !== "AWAITING_USER" && verdict.reasonCode !== "AWAITING_OPERATOR") {
+      throw new ModerationStateError(`blocked verdict carries reason '${verdict.reasonCode}'`);
+    }
+    const blocker = { reason: verdict.reasonCode, originUserID: originUserID ?? state.realUserCycleID };
+    return result({ ...terminal, blocker }, [
+      decision(verdict.reasonCode === "AWAITING_OPERATOR" ? "moderation-awaiting-operator" : "moderation-awaiting-user", blocker.reason),
+      trace(verdict, agentMode),
+      toast(toastKind(blocker.reason)),
+    ]);
   }
   if (verdict.decision === "AGENT_STOPPED") {
     return result(terminal, [decision("moderation-user-stop"), trace(verdict, agentMode), toast("user-stop")]);
@@ -189,7 +204,7 @@ function onVerdict(state: ModerationState, verdict: Verdict, agentMode: AgentMod
   if (count >= escalationLimit) {
     return result({ ...state, phase: "ALIGNING", consecutiveNoProgressCount: count }, [decision("moderation-aligning", "stall-limit"), toast("aligning"), alignTasks()]);
   }
-  return result({ ...state, phase: "CONTINUING", consecutiveNoProgressCount: count }, [decision("moderation-continue"), toast("continuing"), sendContinuation(verdict, agentMode)]);
+  return result({ ...state, phase: "CONTINUING", consecutiveNoProgressCount: count }, [decision("moderation-continue"), toast("continuing"), sendContinuation(agentMode)]);
 }
 
 function onAlignmentResult(
@@ -209,7 +224,7 @@ function onAlignmentResult(
   return result(terminalState(state), [
     decision("moderation-aligned-user", "show-user"),
     toast("aligned"),
-    writeAlignmentTrace(feedback, selector),
+    trace(undefined, undefined, { alignment: { feedback, selector } }),
   ]);
 }
 
@@ -273,12 +288,17 @@ function decision(decisionType: DecisionType, reason?: string): Effect {
   return reason === undefined ? { type: "WRITE_DECISION", decisionType } : { type: "WRITE_DECISION", decisionType, reason };
 }
 
-function trace(verdict?: Verdict, agentMode?: AgentMode, withTodos = false): Effect {
+function trace(verdict?: Verdict, agentMode?: AgentMode, extra: { line?: string; withTodos?: boolean; alignment?: AlignmentTrace } = {}): Effect {
+  if (verdict === undefined && extra.line === undefined && extra.alignment === undefined) {
+    throw new ModerationStateError("trace requires a verdict, a line, or an alignment ruling");
+  }
   return {
     type: "WRITE_TRACE",
     verdict,
     ...(agentMode === undefined ? {} : { agentMode }),
-    ...(withTodos ? { withTodos: true } : {}),
+    ...(extra.line === undefined ? {} : { line: extra.line }),
+    ...(extra.withTodos === true ? { withTodos: true } : {}),
+    ...(extra.alignment === undefined ? {} : { alignment: extra.alignment }),
   };
 }
 
@@ -290,10 +310,6 @@ function sendAlignment(feedback: string, selector: string, agentMode: AgentMode)
   return { type: "SEND_ALIGNMENT", action: "prompt_agent", feedback, selector, agentMode };
 }
 
-function writeAlignmentTrace(feedback: string, selector: string): Effect {
-  return { type: "WRITE_ALIGNMENT_TRACE", feedback, selector };
-}
-
 function toast(kind: ToastKind): Effect {
   return { type: "SHOW_TOAST", kind };
 }
@@ -302,8 +318,8 @@ function classify(): Effect {
   return { type: "CLASSIFY" };
 }
 
-function sendContinuation(verdict: Verdict, agentMode: AgentMode): Effect {
-  return { type: "SEND_CONTINUATION", verdict, agentMode };
+function sendContinuation(agentMode: AgentMode): Effect {
+  return { type: "SEND_CONTINUATION", agentMode };
 }
 
 function verifyPrompt(agentMode: AgentMode, expected?: string): Effect {
@@ -318,13 +334,16 @@ function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === "string";
 }
 
+function isHandoffReason(value: unknown): value is HandoffReason {
+  return typeof value === "string" && (HANDOFF_REASONS as readonly string[]).includes(value);
+}
+
 function isBlocker(value: unknown): value is ModerationState["blocker"] {
   if (value === null) return true;
   if (typeof value !== "object" || Array.isArray(value)) return false;
   const blocker = value as Record<string, unknown>;
-  return typeof blocker.source === "string"
-    && BLOCKER_SOURCES.includes(blocker.source as typeof BLOCKER_SOURCES[number])
-    && isNullableString(blocker.originUserID);
+  if (!isNullableString(blocker.originUserID)) return false;
+  return isHandoffReason(blocker.reason) || Object.hasOwn(PRIOR_BLOCKER_SOURCES, String(blocker.source));
 }
 
 function isContextFact(value: unknown): value is ModerationState["pendingContext"] {

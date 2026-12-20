@@ -1,7 +1,7 @@
 # VM Hypervisor Extension - Enterprise Requirements Specification
 
 **Document ID:** WS-REQ-VM-HYPERVISOR-v1.0
-**Status:** Draft
+**Status:** Active - partially implemented (`make vm*` targets, `workspace/cli/vm_*.py`); persistent QEMU parity gaps in [PERSISTENT-QEMU-VM](../guides/PERSISTENT-QEMU-VM.md)
 **Date:** 2026-10-23
 **Classification:** Internal - Enterprise
 **Specification:** [SPEC-VM-HYPERVISOR](../specifications/SPEC-VM-HYPERVISOR.md)

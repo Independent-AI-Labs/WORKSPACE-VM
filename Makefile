@@ -313,8 +313,6 @@ enforce-multi-server-limits: ## Enforce multi-server capacity limits: inotify/co
 install-diagnostics: ## Install + start the hang-evidence sampler user unit
 	install -D -m 755 scripts/setup/hang-evidence-sampler.sh \
 		"$(HOME)/.local/bin/hang-evidence-sampler.sh"
-	install -D -m 644 docs/OPS-FAST-STORAGE.md \
-		"$(HOME)/.local/share/workspace-vm/docs/OPS-FAST-STORAGE.md"
 	install -D -m 644 scripts/setup/hang-evidence-sampler.service \
 		"$(HOME)/.config/systemd/user/hang-evidence-sampler.service"
 	systemctl --user daemon-reload

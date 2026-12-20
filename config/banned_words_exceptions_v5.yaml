@@ -281,36 +281,6 @@ exceptions:
     review_date: '2026-12-04'
     removal: Remove when the audit is retired.
   - rule: comma-not-contrast
-    path: ^docs/audits/AUDIT-GATEWAY-PLUGIN-PIPELINE-2026-11\.md$
-    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
-    owner: workspace-vm
-    review_date: '2026-12-04'
-    removal: Remove when the audit is retired.
-  - rule: comma-not-contrast
-    path: ^docs/audits/AUDIT-GATEWAY-SCRIPTS-SECRETS-2026-11\.md$
-    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
-    owner: workspace-vm
-    review_date: '2026-12-04'
-    removal: Remove when the audit is retired.
-  - rule: this-is-not
-    path: ^docs/audits/AUDIT-GATEWAY-SCRIPTS-SECRETS-2026-11\.md$
-    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
-    owner: workspace-vm
-    review_date: '2026-12-04'
-    removal: Remove when the audit is retired.
-  - rule: comma-not-contrast
-    path: ^docs/audits/AUDIT-GATEWAY-SQL-DATA-STORES-2026-11\.md$
-    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
-    owner: workspace-vm
-    review_date: '2026-12-04'
-    removal: Remove when the audit is retired.
-  - rule: this-is-not
-    path: ^docs/audits/AUDIT-GATEWAY-SQL-DATA-STORES-2026-11\.md$
-    rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
-    owner: workspace-vm
-    review_date: '2026-12-04'
-    removal: Remove when the audit is retired.
-  - rule: comma-not-contrast
     path: ^docs/audits/GAP-ANALYSIS-A2A\.md$
     rationale: Dated audit records the reviewed tree verbatim, quoting the negative contrasts it captured as evidence at audit time.
     owner: workspace-vm

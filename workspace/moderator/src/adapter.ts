@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { appendDecision, persistState, restoreState, sessionDirectory } from "./audit.ts";
-import { contextRetryToast, failClosed, messageID, record, toast } from "./adapter-support.ts";
+import { contextRetryToast, failClosed, messageID, record, toast, traceLine } from "./adapter-support.ts";
 import { requireData } from "./client-read.ts";
 import { classify } from "./classifier.ts";
 import { runAlignment } from "./alignment.ts";
@@ -20,12 +20,13 @@ import {
   messagesThroughAssistant,
 } from "./context.ts";
 import { createInitialState, isValidState, normalizeRestoredState, transition } from "./fsm.ts";
-import { continuationLine, continuationNote, formatTodoList, OPERATOR_LINE, rulingText, statusLine, withContextBlock } from "./prompt.ts";
+import { alignmentRuling, continuationLine, continuationNote, formatTodoList, rulingText, withContextBlock } from "./prompt.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
 import { createToastQueue } from "./toast-queue.ts";
 import type {
   AgentMode,
+  AlignmentTrace,
   ClassifierCapture,
   ContextFact,
   Effect,
@@ -209,22 +210,17 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     if (effect.type === "CLASSIFY") return classifyContext(sessionID, session);
     if (effect.type === "ALIGN_TASKS") return alignContext(sessionID, session);
     if (effect.type === "WRITE_TRACE") {
-      await writeTrace(sessionID, session, effect.verdict, undefined, effect.agentMode, effect.line, effect.withTodos === true);
+      await writeTrace(sessionID, session, effect.verdict, undefined, effect.agentMode, effect.line, effect.withTodos === true, effect.alignment);
       return { type: "TRACE_PERSISTED" };
     }
     if (effect.type === "SEND_CONTINUATION") {
-      await sendContinuation(sessionID, session, effect.verdict, effect.agentMode);
-      return { type: "CONTINUATION_PERSISTED", agentMode: effect.agentMode };
+      await sendContinuation(sessionID, session, effect.agentMode);
+      return { type: "PROMPT_PERSISTED", agentMode: effect.agentMode, prompt: "continuation" };
     }
     if (effect.type === "SEND_ALIGNMENT") {
       const id = await deliverAlignment(input.client, sessionID, contextIdentity(session.context), "prompt_agent", "stall", effect.feedback, effect.selector, effect.agentMode, formatGoals(session.context?.goals ?? []), formatTodoList(session.context?.todos ?? []));
       if (id !== null) session.moderatorMessageIDs.add(id);
-      return { type: "ALIGNMENT_PERSISTED", agentMode: effect.agentMode };
-    }
-    if (effect.type === "WRITE_ALIGNMENT_TRACE") {
-      const id = await traceAlignment(input.client, sessionID, contextIdentity(session.context), "show_user", "stall", effect.feedback, effect.selector, formatGoals(session.context?.goals ?? []), formatTodoList(session.context?.todos ?? []));
-      if (id !== null) session.moderatorMessageIDs.add(id);
-      return { type: "TRACE_PERSISTED" };
+      return { type: "PROMPT_PERSISTED", agentMode: effect.agentMode, prompt: "alignment" };
     }
     if (effect.type === "VERIFY_PROMPT") {
       await verifyPrompt(sessionID, effect.agentMode, effect.expected);
@@ -319,21 +315,22 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     }
   };
 
-  const writeTrace = async (sessionID: string, session: Session, verdict: Verdict | undefined, errorText?: string, agentMode: AgentMode = "build", lineOverride?: string, withTodos = false): Promise<void> => {
-    const rawLine = lineOverride !== undefined
-      ? lineOverride
-      : errorText !== undefined
-        ? `⚠️ Automated Moderation: ${errorText}`
-        : verdict === undefined ? OPERATOR_LINE : statusLine(verdict, agentMode);
+  const writeTrace = async (sessionID: string, session: Session, verdict: Verdict | undefined, errorText?: string, agentMode: AgentMode = "build", lineOverride?: string, withTodos = false, alignment?: AlignmentTrace): Promise<void> => {
+    if (errorText === undefined && verdict === undefined && lineOverride === undefined && alignment === undefined) {
+      throw new Error("moderator trace requires a verdict, an error, a line, or an alignment ruling");
+    }
     const goalsText = formatGoals(session.context?.goals ?? []);
     const todosText = formatTodoList(session.context?.todos ?? []);
-    const line = withContextBlock(rawLine, goalsText, todosText, withTodos);
-    const text = rulingText(line, lineOverride !== undefined || verdict !== undefined ? session.lastSelector : "");
+    const rawLine = traceLine(verdict, errorText, lineOverride, alignment, agentMode, goalsText, todosText);
+    const line = withContextBlock(rawLine, goalsText, todosText, withTodos && alignment === undefined);
+    const text = rulingText(line, lineOverride !== undefined || verdict !== undefined ? session.lastSelector : alignment?.selector ?? "");
     const kind: ModerationKind = errorText !== undefined
       ? "error"
-      : verdict?.decision === "AGENT_BLOCKED"
-        ? "handoff"
-        : "completion";
+      : alignment !== undefined
+        ? "task-alignment"
+        : verdict?.decision === "AGENT_BLOCKED"
+          ? (verdict.reasonCode === "AWAITING_OPERATOR" ? "awaiting-operator" : "awaiting-user")
+          : "completion";
     const body = moderatorPromptBody(contextIdentity(session.context), {
       noReply: true,
       parts: [moderatorTextPart(text, kind)],
@@ -343,7 +340,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     if (typeof id === "string") session.moderatorMessageIDs.add(id);
   };
 
-  const sendContinuation = async (sessionID: string, session: Session, verdict: Verdict, agentMode: AgentMode): Promise<void> => {
+  const sendContinuation = async (sessionID: string, session: Session, agentMode: AgentMode): Promise<void> => {
     const existing = (await loadSessionView(input.client, sessionID)).messages;
     if (session.cancelled) throw new Error("moderator continuation cancelled");
     const assistant = newestModeratedAssistant(existing);
@@ -355,10 +352,10 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     const directive = `${rulingText(continuationLine(agentMode), session.lastSelector)}\n\n${continuationNote(agentMode)}`;
     const goalsText = formatGoals(session.context?.goals ?? []);
     const todosText = formatTodoList(session.context?.todos ?? []);
-    const visible = rulingText(withContextBlock(statusLine(verdict, agentMode), goalsText, todosText, true), session.lastSelector);
+    const contextText = withContextBlock("", goalsText, todosText, true).trim();
     const parts = [
       moderatorTextPart(directive, "continuation", { synthetic: true }),
-      moderatorTextPart(visible, "continuation"),
+      ...(contextText.length === 0 ? [] : [moderatorTextPart(rulingText(contextText, session.lastSelector), "continuation")]),
     ];
     const body = moderatorPromptBody(contextIdentity(session.context), { parts });
     const response = await input.client.session.promptAsync({ path: { id: sessionID }, body });

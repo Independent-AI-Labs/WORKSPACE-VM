@@ -1,5 +1,6 @@
 # SPEC: Llama / Hardware Setup TUI
 
+**Date:** 2026-07-17
 **Status:** Active
 **Type:** Specification
 **Requirements:** [REQ-LLAMA-SETUP-TUI](../requirements/REQ-LLAMA-SETUP-TUI.md)

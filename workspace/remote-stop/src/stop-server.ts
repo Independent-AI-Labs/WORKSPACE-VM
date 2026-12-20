@@ -8,11 +8,13 @@ import {
   errorMessage,
   errorReason,
   listProcessPrompts,
+  listSessionStatuses,
   rejectQuestion,
   replyPermission,
   replyQuestion,
   type RemoteStopClient,
 } from "./actions.ts";
+import { ActivityStore } from "./activity-state.ts";
 import { classifyProcessKind, type ProcessKind } from "./process-kind.ts";
 import { PromptStore } from "./prompt-state.ts";
 import {
@@ -43,6 +45,7 @@ export interface StopServerOptions {
   signalProcess?: (pid: number, signal: NodeJS.Signals) => void;
   log?: (message: string) => void;
   prompts?: PromptStore;
+  activity?: ActivityStore;
 }
 
 export interface HandledRequest {
@@ -186,6 +189,30 @@ export async function startStopServer(options: StopServerOptions): Promise<StopS
         },
       };
     }
+    if (request.op === "session-activity") {
+      try {
+        const statuses = await listSessionStatuses(instance.client, directory, timeoutMs);
+        const seen = (options.activity ?? new ActivityStore()).list(directory);
+        const sessions = new Map<string, { sessionID: string; lastEventAt: number; status?: string }>();
+        for (const session of seen) {
+          sessions.set(session.sessionID, {
+            sessionID: session.sessionID,
+            lastEventAt: session.lastEventAt,
+            ...(statuses[session.sessionID] === undefined ? {} : { status: statuses[session.sessionID] }),
+          });
+        }
+        for (const [sessionID, status] of Object.entries(statuses)) {
+          if (sessions.has(sessionID)) continue;
+          sessions.set(sessionID, { sessionID, lastEventAt: now(), status });
+        }
+        return { response: { ...base, ok: true, sessions: [...sessions.values()] } };
+      } catch (error) {
+        const reason = errorReason(error);
+        const message = errorMessage(error);
+        log(`session activity failed pid=${options.pid} reason=${reason}`);
+        return { response: { ...base, ok: false, reason, message } };
+      }
+    }
     if (request.op === "prompt-list-all") {
       try {
         const listed = await listProcessPrompts(instance.client, directory, timeoutMs);
@@ -294,6 +321,9 @@ export async function startStopServer(options: StopServerOptions): Promise<StopS
         log(`abort failed pid=${options.pid} session=${request.sessionID} reason=${reason}`);
         return { response: { ...base, ok: false, reason, message } };
       }
+    }
+    if (request.op !== "close") {
+      return { response: failure(options, request.id, request.op, "unknown_operation", "request operation is not supported") };
     }
     try {
       await closeInstance(instance.client, request.sessionID, directory, timeoutMs, now);

@@ -32,7 +32,7 @@ test("parser rejects a mismatched pair", () => {
   assert.equal(parseToolInput({ decision: "AGENT_COMPLETE", reason: "NO_PROGRESS" }), undefined);
 });
 
-test("classifier moves to the next selector and writes no session", async () => {
+test("classifier moves to the next selector", async () => {
   const calls: string[] = [];
   const generate: GenerateFn = async (call) => {
     calls.push(`${call.providerID}/${call.modelID}`);
@@ -45,7 +45,6 @@ test("classifier moves to the next selector and writes no session", async () => 
   ], input, generate);
   assert.equal(result.verdict?.decision, "AGENT_CONTINUING");
   assert.equal(result.capture.attempts, 2);
-  assert.equal(result.capture.sessionID, null);
   assert.deepEqual(calls, ["p/one", "p/two"]);
 });
 
@@ -93,7 +92,6 @@ test("classifier fails closed after every selector", async () => {
   const result = await classify([{ providerID: "p", modelID: "one" }, { providerID: "p", modelID: "two" }], input, generate);
   assert.equal(result.verdict, undefined);
   assert.equal(result.capture.selector, "p/two");
-  assert.equal(result.capture.sessionID, null);
   assert.ok(result.error);
 });
 

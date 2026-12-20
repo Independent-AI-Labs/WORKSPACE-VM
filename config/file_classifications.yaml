@@ -17,9 +17,6 @@ files:
   config/silent_swallow_exceptions.yaml:
     class: policy-definition
     owner: workspace-vm
-  scripts/results/cli-test.txt:
-    class: binary
-    owner: workspace-vm
   res/LOGO.png:
     class: binary
     owner: workspace-vm

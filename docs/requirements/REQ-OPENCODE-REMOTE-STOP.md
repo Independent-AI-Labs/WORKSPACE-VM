@@ -2,7 +2,7 @@
 
 **Document ID:** WS-REQ-OPENCODE-REMOTE-STOP-v1.0
 **Date:** 2026-12-19
-**Status:** Draft
+**Status:** Active - implemented in `workspace/remote-stop/` (`d4228ae`, `9a243c9`) and WORKSPACE-PORTAL `app/lib/oc/remote-stop.ts`
 **Type:** Requirements
 
 ## 1. Purpose

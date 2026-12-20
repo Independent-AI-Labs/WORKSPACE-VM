@@ -144,9 +144,9 @@ test("unfinished response sends one continuation message and no trace", async ()
   await run(value);
   assert.equal(value.continuations, 1);
   assert.equal(value.traces.length, 0);
-  assert.equal(value.continuationParts.length, 2);
+  assert.equal(value.continuationParts.length, 1);
+  assert.equal(value.continuationParts.filter((text) => text.includes("work appears unfinished")).length, 1);
   assert.equal(value.continuationParts.some((text) => text.includes("Classifier Decision (m)")), true);
-  assert.equal(value.continuationParts.some((text) => text.includes("work appears unfinished")), true);
 });
 
 test("work-remains continuation includes the current todo list once", async () => {
@@ -202,6 +202,17 @@ test("complete and empty-todo rulings omit the todo list", async () => {
   await run(continuing);
   assert.equal(continuing.traces.length, 0);
   assert.equal(continuing.continuationParts.some((text) => text.includes("Current todo list:")), false);
+});
+
+test("blocked reasons reach the trace text and trace kind", async () => {
+  const cases = [["AWAITING_OPERATOR", "awaiting-operator", "operator action required"], ["AWAITING_USER", "awaiting-user", "awaiting user input"]];
+  for (const [reason, kind, line] of cases) {
+    const value = memory("waiting", "AGENT_BLOCKED", reason as string);
+    await run(value);
+    assert.equal(value.traces.length, 1);
+    assert.equal(value.traces[0]?.includes(line as string), true);
+    assert.equal((value.promptBodies[0]?.parts as Array<{ metadata?: { moderationKind?: string } }>)[0]?.metadata?.moderationKind, kind);
+  }
 });
 
 test("answer mode continuation uses the answer directive", async () => {
@@ -342,7 +353,7 @@ test("replay hides every moderation message after the judged assistant", async (
   assert.equal(value.unreverts, 0);
   assert.equal(value.continuations, 1);
   assert.equal(value.traces.length, 0);
-  assert.equal(value.continuationParts.length, 2);
+  assert.equal(value.continuationParts.length, 1);
 });
 
 test("replay restores its revert when eligibility skips", async () => {
@@ -391,10 +402,7 @@ test("moderator messages preserve the active agent and model", async () => {
   assert.equal(complete.promptBodies[0]?.agent, "plan");
   assert.deepEqual(complete.promptBodies[0]?.model, { providerID: "p1", modelID: "m1" });
   assert.equal(complete.promptBodies[0]?.variant, "high");
-  assert.deepEqual(
-    (complete.promptBodies[0]?.parts as Array<{ metadata?: unknown }>)[0]?.metadata,
-    { moderation: true, moderationKind: "completion" },
-  );
+  assert.deepEqual((complete.promptBodies[0]?.parts as Array<{ metadata?: unknown }>)[0]?.metadata, { moderation: true, moderationKind: "completion" });
   const continuing = memory("more work remains", "AGENT_CONTINUING", "WORK_REMAINS");
   continuing.client.session.get = async () => ({ data: identity });
   await run(continuing);
@@ -402,13 +410,7 @@ test("moderator messages preserve the active agent and model", async () => {
   assert.equal(continuing.promptAsyncBodies[0]?.agent, "plan");
   assert.deepEqual(continuing.promptAsyncBodies[0]?.model, { providerID: "p1", modelID: "m1" });
   assert.equal(continuing.promptAsyncBodies[0]?.variant, "high");
-  assert.deepEqual(
-    (continuing.promptAsyncBodies[0]?.parts as Array<{ metadata?: unknown }>).map((part) => part.metadata),
-    [
-      { moderation: true, moderationKind: "continuation" },
-      { moderation: true, moderationKind: "continuation" },
-    ],
-  );
+  assert.deepEqual((continuing.promptAsyncBodies[0]?.parts as Array<{ metadata?: unknown }>)[0]?.metadata, { moderation: true, moderationKind: "continuation" });
 });
 
 test("stall limit runs Task Alignment and prompts the agent with feedback", async () => {
@@ -450,13 +452,8 @@ test("stall limit runs Task Alignment and prompts the agent with feedback", asyn
     assert.equal(value.continuationParts.find((text) => text.includes("Task Alignment:"))?.includes("Current todo list:"), false);
     assert.equal(value.promptAsyncBodies[0]?.agent, "build");
     assert.deepEqual(value.promptAsyncBodies[0]?.model, { providerID: "p", modelID: "m" });
-    assert.deepEqual(
-      (value.promptAsyncBodies[0]?.parts as Array<{ metadata?: unknown }>).map((part) => part.metadata),
-      [
-        { moderation: true, moderationKind: "task-alignment" },
-        { moderation: true, moderationKind: "task-alignment" },
-      ],
-    );
+    const tag = { moderation: true, moderationKind: "task-alignment" };
+    assert.deepEqual((value.promptAsyncBodies[0]?.parts as Array<{ metadata?: unknown }>).map((part) => part.metadata), [tag, tag]);
   } finally {
     if (oldState === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = oldState;
@@ -497,10 +494,7 @@ test("stall limit show_user writes one passive Task Alignment trace", async () =
     assert.equal(value.traces[0]?.includes("Task Alignment Decision (m)"), true);
     assert.equal(value.promptBodies[0]?.agent, "build");
     assert.deepEqual(value.promptBodies[0]?.model, { providerID: "p", modelID: "m" });
-    assert.deepEqual(
-      (value.promptBodies[0]?.parts as Array<{ metadata?: unknown }>)[0]?.metadata,
-      { moderation: true, moderationKind: "task-alignment" },
-    );
+    assert.deepEqual((value.promptBodies[0]?.parts as Array<{ metadata?: unknown }>)[0]?.metadata, { moderation: true, moderationKind: "task-alignment" });
   } finally {
     if (oldState === undefined) delete process.env.XDG_STATE_HOME;
     else process.env.XDG_STATE_HOME = oldState;

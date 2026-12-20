@@ -25,9 +25,13 @@ function request(endpoint: string, payload: Record<string, unknown>): Promise<St
   });
 }
 
-function client(events: string[], name: string): RemoteStopClient {
+function client(events: string[], name: string, statuses: Record<string, unknown> = {}): RemoteStopClient {
   return {
     session: {
+      status: async (input) => {
+        events.push(`${name}:status:${input.query.directory}`);
+        return { data: statuses };
+      },
       abort: async (input) => {
         events.push(`${name}:abort:${input.path.id}:${input.query.directory}`);
         return { data: true };
@@ -62,6 +66,45 @@ test("plugin event hook records pending prompts for the socket", async () => {
     });
     assert.equal(listed.ok, true);
     assert.equal((listed.permissions ?? []).length, 1);
+  } finally {
+    await hooks.dispose();
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test("plugin reports the sessions a process really works on, not its command line", async () => {
+  const base = await mkdtemp(join(tmpdir(), "remote-stop-activity-"));
+  const work = join(base, "work");
+  await mkdir(work);
+  const endpoint = socketPathForPid(process.pid);
+  const hooks = await plugin.server({
+    directory: work,
+    client: client([], "a", { ses_new: { type: "busy" } }),
+  });
+  try {
+    // The TUI was started with `-s ses_old` and later switched to `ses_new`.
+    hooks.event({ type: "message.part.updated", properties: { sessionID: "ses_old", part: { id: "prt_1" } } });
+    hooks.event({ type: "message.updated", properties: { info: { sessionID: "ses_new" } } });
+    hooks.event({ type: "message.part.updated", properties: { part: { id: "prt_x" } } });
+    const listed = await request(endpoint, {
+      version: PROTOCOL_VERSION,
+      id: "s1",
+      op: "session-activity",
+      directory: work,
+    });
+    assert.equal(listed.ok, true);
+    const sessions = listed.sessions as Array<{ sessionID: string; status?: string }>;
+    assert.deepEqual(
+      sessions.map((session) => [session.sessionID, session.status ?? null]).sort(),
+      [["ses_new", "busy"], ["ses_old", null]],
+    );
+    const otherDirectory = await request(endpoint, {
+      version: PROTOCOL_VERSION,
+      id: "s2",
+      op: "session-activity",
+      directory: base,
+    });
+    assert.equal(otherDirectory.reason, "not_registered");
   } finally {
     await hooks.dispose();
     await rm(base, { recursive: true, force: true });
