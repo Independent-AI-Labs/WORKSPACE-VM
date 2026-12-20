@@ -795,6 +795,13 @@ A demand about reporting is not a halt. "Do not report until it is done" and
 A reporting demand with a named next action is continuing. Without one it is
 stalled.
 
+Commits and pushes are system-managed. The moderator MUST NOT require, advise,
+enforce, or judge commit or push work. It ignores staged, uncommitted,
+committed, and pushed status, and git commit or push commands, when deciding
+completion, remaining work, next actions, or handoffs. Commit or push status is
+never remaining work, completion by itself, an operator handoff, or the agent's
+next substantive action.
+
 Goals are operator requirements. Read the goal chain broad to specific; a more
 specific goal narrows a broader goal on conflict. Before complete, check every
 applicable goal. The response must satisfy each required goal outcome, check, or
@@ -1491,6 +1498,15 @@ Outcomes:
   capability: do not reply (the UI asks as usual), write a transcript trace
   (`moderator could not classify path access as safe; awaiting user decision`),
   show a warning toast, append audit.
+- Manual user approval: a `permission.replied` event with `reply` `once` or
+  `always` for a tracked `external_directory` request the moderator did not
+  auto-approve writes a transcript trace
+  (`path access approved by user; approved N pattern(s)`), formatted through
+  `rulingText(line, "")` as `System Decision`, and appends a
+  `PERMISSION_REPLIED` audit record. The server tracks pending request ids and
+  marks auto-approved ids from the path batch callback so moderator approvals
+  never produce a duplicate manual trace. Rejections and untracked ids produce
+  no additional trace.
 
 Path moderation is independent of the completion FSM; it does not change
 completion phases or continuation.
@@ -1623,6 +1639,13 @@ Alignment treats them as removable and MUST NOT require the agent to keep them
 in the proposed todo list. The validation focuses on open and active todos,
 the current objective, truthful completion evidence for newly completed items,
 and concrete next steps.
+
+Commits and pushes are system-managed and outside Task Alignment. The prompt
+MUST forbid requiring, blocking on, advising, enforcing, or commenting on
+commits, pushes, staging, or git commands. Commit-only todos are ignored:
+dropping or changing them is always allowed. Mixed todos are judged only on
+their substantive work, and block or stall feedback MUST omit commit, push,
+staging, and git instructions.
 
 #### Deterministic Auto-Allow
 

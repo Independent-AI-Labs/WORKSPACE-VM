@@ -243,10 +243,32 @@ test("server event hook routes external_directory permission to path moderation"
   const root = await mkdtemp(join(tmpdir(), "moderator-path-"));
   process.env.XDG_STATE_HOME = join(root, "state");
   const hooks = buildHooks({ client: value.client, generate: async () => ({ toolInput: { decision: "SAFE", reason: "tmp" } }) }, undefined, selectors);
-  hooks.event({ type: "permission.asked", properties: { id: "per_9", sessionID: "s9", permission: "external_directory", patterns: ["/tmp/x/*"] } });
+  await hooks.event({ type: "permission.asked", properties: { id: "per_9", sessionID: "s9", permission: "external_directory", patterns: ["/tmp/x/*"] } });
   await new Promise((resolve) => { setTimeout(resolve, 600); });
   assert.deepEqual(value.replies, [{ permissionID: "per_9", response: "once" }]);
   assert.equal(value.traces[0]?.includes("path access classified safe"), true);
+});
+
+test("manual user approval writes a moderator system decision", async () => {
+  const value = harness();
+  const root = await mkdtemp(join(tmpdir(), "moderator-path-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  const hooks = buildHooks({ client: value.client, generate: async () => ({ toolInput: { decision: "UNDETERMINED", reason: "unclear" } }) }, undefined, selectors);
+  await hooks.event({ type: "permission.asked", properties: { id: "per_manual", sessionID: "s_manual", permission: "external_directory", patterns: ["/some/other/*"] } });
+  await new Promise((resolve) => { setTimeout(resolve, 600); });
+  await hooks.event({ type: "permission.replied", properties: { sessionID: "s_manual", requestID: "per_manual", reply: "once" } });
+  assert.equal(value.traces.some((text) => text.includes("path access approved by user; approved 1 pattern(s)")), true);
+});
+
+test("moderator auto-approval does not write a manual approval trace", async () => {
+  const value = harness();
+  const root = await mkdtemp(join(tmpdir(), "moderator-path-"));
+  process.env.XDG_STATE_HOME = join(root, "state");
+  const hooks = buildHooks({ client: value.client, generate: async () => ({ toolInput: { decision: "SAFE", reason: "tmp" } }) }, undefined, selectors);
+  await hooks.event({ type: "permission.asked", properties: { id: "per_auto", sessionID: "s_auto", permission: "external_directory", patterns: ["/tmp/x/*"] } });
+  await new Promise((resolve) => { setTimeout(resolve, 600); });
+  await hooks.event({ type: "permission.replied", properties: { sessionID: "s_auto", requestID: "per_auto", reply: "once" } });
+  assert.equal(value.traces.some((text) => text.includes("path access approved by user")), false);
 });
 
 test("safe directories yaml loads a user-controlled list", async () => {

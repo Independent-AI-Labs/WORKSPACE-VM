@@ -407,6 +407,16 @@ status-moderator: ## Show response moderator release status and drift
 uninstall-moderator: ## Remove the installed response moderator release
 	bash workspace/scripts/install-moderator uninstall
 
+.PHONY: install-todo-timer verify-todo-timer status-todo-timer uninstall-todo-timer
+install-todo-timer: ## Install the OpenCode todo elapsed timer plugin release
+	bash workspace/scripts/install-todo-timer install
+verify-todo-timer: ## Verify the active todo elapsed timer plugin release
+	bash workspace/scripts/install-todo-timer verify
+status-todo-timer: ## Show todo elapsed timer plugin release status and drift
+	bash workspace/scripts/install-todo-timer status
+uninstall-todo-timer: ## Remove the installed todo elapsed timer plugin release
+	bash workspace/scripts/install-todo-timer uninstall
+
 .PHONY: install-remote-stop verify-remote-stop status-remote-stop uninstall-remote-stop
 install-remote-stop: ## Install the OpenCode remote stop plugin release
 	bash workspace/scripts/install-remote-stop install
@@ -571,13 +581,17 @@ check-hooks: ensure-repos ## Preview generated hooks (dry-run)
 test: ## Run tests (delegates to moon for caching)
 	$(MOON) run workspace:test
 
-.PHONY: test-opencode-extensions test-moderator test-remote-stop
+.PHONY: test-opencode-extensions test-moderator test-remote-stop test-todo-timer
 test-opencode-extensions: ## Run OpenCode TypeScript plugin tests
 	cd workspace/moderator && npm run typecheck && npm test && npm run build
 	cd workspace/remote-stop && npm run typecheck && npm test && npm run build
+	cd workspace/todo-timer && npm run typecheck && npm test && npm run build
 
 test-moderator: ## Run response moderator TypeScript tests
 	cd workspace/moderator && npm run typecheck && npm test && npm run build
+
+test-todo-timer: ## Run todo elapsed timer TypeScript tests
+	cd workspace/todo-timer && npm run typecheck && npm test && npm run build
 
 test-remote-stop: ## Run OpenCode remote stop TypeScript tests
 	cd workspace/remote-stop && npm run typecheck && npm test && npm run build

@@ -1,0 +1,168 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+WORKSPACE_ROOT="$PWD"
+while [[ "$WORKSPACE_ROOT" != "/" && ! -f "$WORKSPACE_ROOT/pyproject.toml" ]]; do
+    WORKSPACE_ROOT="$(dirname "$WORKSPACE_ROOT")"
+done
+[[ -f "$WORKSPACE_ROOT/pyproject.toml" ]] || {
+    printf 'install-todo-timer: cannot locate workspace root from %s\n' "$PWD" >&2
+    exit 1
+}
+
+TIMER_DIR="${WORKSPACE_ROOT}/workspace/todo-timer"
+SOURCE_DIST="${TIMER_DIR}/dist"
+CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}/opencode"
+PLUGIN_DIR="${CONFIG_ROOT}/plugins"
+STATE_DIR="${PLUGIN_DIR}/.todo-timer"
+RELEASES_DIR="${STATE_DIR}/releases"
+CURRENT_LINK="${STATE_DIR}/current"
+ENTRY_LINK="${PLUGIN_DIR}/todo-timer.js"
+
+fail() {
+    printf 'install-todo-timer: %s\n' "$*" >&2
+    exit 1
+}
+
+require_tools() {
+    local resolved
+    resolved="$(command -v npm)" || fail "npm is required"
+    [[ -x "$resolved" ]] || fail "npm is not executable"
+    resolved="$(command -v node)" || fail "node is required"
+    [[ -x "$resolved" ]] || fail "node is not executable"
+}
+
+build_bundle() {
+    printf 'install-todo-timer: installing dependencies\n'
+    local output
+    if ! output="$( cd "$TIMER_DIR" && npm ci --ignore-scripts )"; then
+        printf '%s\n' "$output" >&2
+        fail "failed to install todo-timer dependencies"
+    fi
+    printf 'install-todo-timer: building the todo-timer plugin\n'
+    if ! output="$( cd "$TIMER_DIR" && npm run build )"; then
+        printf '%s\n' "$output" >&2
+        fail "failed to build the todo-timer plugin"
+    fi
+    [[ -f "${SOURCE_DIST}/server.js" ]] || fail "todo-timer server bundle was not produced"
+}
+
+validate_current() {
+    [[ -L "$CURRENT_LINK" ]] || fail "no active todo-timer release"
+    local release
+    release="$(readlink -f "$CURRENT_LINK")" || fail "active todo-timer release target is invalid"
+    [[ -d "$release" && "$release" == "$RELEASES_DIR"/* ]] || fail "active todo-timer release escapes the releases directory"
+}
+
+verify_entry() {
+    [[ -L "$ENTRY_LINK" ]] || fail "todo-timer entry is missing: ${ENTRY_LINK}"
+    local expected actual
+    expected="$(readlink -f "${CURRENT_LINK}/server.js")" || fail "todo-timer release entry is invalid"
+    actual="$(readlink -f "$ENTRY_LINK")" || fail "todo-timer plugin entry target is invalid: ${ENTRY_LINK}"
+    [[ "$actual" == "$expected" ]] || fail "todo-timer plugin entry does not resolve to the current release: ${ENTRY_LINK}"
+}
+
+verify_release() {
+    local release="$1"
+    [[ -f "${release}/server.js" ]] || fail "todo-timer server bundle missing from release"
+    [[ -f "${release}/plugin.js" ]] || fail "todo-timer plugin module missing from release"
+    [[ -f "${release}/timer.js" ]] || fail "todo-timer timer module missing from release"
+    [[ -f "${release}/package.json" ]] || fail "todo-timer package metadata missing from release"
+    node --input-type=module -e '
+const mod = await import(process.argv[1]);
+if (mod.default?.id !== "workspace-todo-timer") process.exit(1);
+' "${release}/server.js" || fail "todo-timer release does not export the expected plugin"
+}
+
+install() {
+    require_tools
+    build_bundle
+    if [[ -L "$CURRENT_LINK" ]]; then
+        validate_current
+    fi
+    if [[ -e "$ENTRY_LINK" || -L "$ENTRY_LINK" ]]; then
+        [[ -L "$ENTRY_LINK" ]] || fail "refusing to replace a non-todo-timer entry: ${ENTRY_LINK}"
+        verify_entry
+    fi
+    mkdir -p "$RELEASES_DIR" "$PLUGIN_DIR"
+    local stage release_id release
+    stage="$(mktemp -d "${RELEASES_DIR}/.stage-XXXXXX")"
+    trap 'rm -rf "$stage"' EXIT
+    cp -R "${SOURCE_DIST}/." "$stage/"
+    cp "${TIMER_DIR}/package.json" "${stage}/package.json"
+    release_id="$(cksum "${stage}"/*.js "${stage}/package.json" | cksum | cut -d ' ' -f 1)"
+    release="${RELEASES_DIR}/${release_id}"
+    if [[ -d "$release" ]]; then
+        rm -rf "$stage"
+    else
+        verify_release "$stage"
+        mv "$stage" "$release"
+    fi
+    verify_release "$release"
+    ln -s "releases/${release_id}" "${STATE_DIR}/.current-${release_id}"
+    mv -Tf "${STATE_DIR}/.current-${release_id}" "$CURRENT_LINK"
+    ln -s ".todo-timer/current/server.js" "${PLUGIN_DIR}/.entry-${release_id}.js"
+    mv -Tf "${PLUGIN_DIR}/.entry-${release_id}.js" "$ENTRY_LINK"
+    trap - EXIT
+    printf 'installed todo-timer release: %s\n' "$release_id"
+    printf 'destination: %s\n' "$release"
+    printf 'entry: %s\n' "$ENTRY_LINK"
+    printf 'restart OpenCode to load the active todo-timer plugin\n'
+}
+
+verify() {
+    require_tools
+    validate_current
+    verify_entry
+    local release
+    release="$(readlink -f "$CURRENT_LINK")"
+    verify_release "$release"
+    if [[ -f "${SOURCE_DIST}/server.js" ]]; then
+        local file
+        for file in "${SOURCE_DIST}"/*.js; do
+            cmp "$file" "${release}/$(basename "$file")"
+        done
+        cmp "${TIMER_DIR}/package.json" "${release}/package.json"
+    fi
+    printf 'verified active todo-timer release: %s\n' "$release"
+}
+
+status() {
+    validate_current
+    local release
+    release="$(readlink -f "$CURRENT_LINK")"
+    printf 'active release: %s\n' "$release"
+    printf 'entry: %s\n' "$ENTRY_LINK"
+    if [[ ! -f "${SOURCE_DIST}/server.js" ]]; then
+        printf 'source drift: detected\n'
+        return
+    fi
+    local file drift="none"
+    for file in "${SOURCE_DIST}"/*.js; do
+        if ! cmp -s "$file" "${release}/$(basename "$file")"; then
+            drift="detected"
+        fi
+    done
+    if ! cmp -s "${TIMER_DIR}/package.json" "${release}/package.json"; then
+        drift="detected"
+    fi
+    printf 'source drift: %s\n' "$drift"
+}
+
+uninstall() {
+    if [[ -e "$ENTRY_LINK" || -L "$ENTRY_LINK" ]]; then
+        [[ -L "$ENTRY_LINK" ]] || fail "refusing to remove a non-todo-timer entry: ${ENTRY_LINK}"
+        verify_entry
+        rm "$ENTRY_LINK"
+    fi
+    rm -rf "$STATE_DIR"
+    printf 'uninstalled todo-timer; restart OpenCode to unload it\n'
+}
+
+case "${1:-install}" in
+    install) install ;;
+    verify) verify ;;
+    status) status ;;
+    uninstall) uninstall ;;
+    *) fail "usage: $0 {install|verify|status|uninstall}" ;;
+esac

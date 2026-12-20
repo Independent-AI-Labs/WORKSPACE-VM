@@ -20,13 +20,14 @@ export interface PathQueueInput {
   generate?: GenerateFn;
   goalsRoot?: string;
   config?: ModeratorConfig;
+  onAutoApprove?: (permissionIDs: readonly string[]) => void;
 }
 
 export function queuePathAccess(input: PathQueueInput): void {
   const config = input.config ?? DEFAULT_MODERATOR_CONFIG;
   const sessionID = input.request.sessionID;
   if (typeof sessionID !== "string") {
-    moderatePathAccessBatch({ client: input.client, requests: [input.request], selectors: input.selectors, generate: input.generate, goalsRoot: input.goalsRoot, config }).catch((error: unknown) => {
+    moderatePathAccessBatch({ client: input.client, requests: [input.request], selectors: input.selectors, generate: input.generate, goalsRoot: input.goalsRoot, config, onAutoApprove: input.onAutoApprove }).catch((error: unknown) => {
       console.error(`moderator path access error: ${String(error)}`);
     });
     return;
@@ -45,7 +46,7 @@ function flush(sessionID: string, input: PathQueueInput): void {
   const bucket = buckets.get(sessionID);
   if (bucket === undefined) return;
   buckets.delete(sessionID);
-  moderatePathAccessBatch({ client: input.client, requests: bucket.requests, selectors: input.selectors, generate: input.generate, goalsRoot: input.goalsRoot, config: input.config }).catch((error: unknown) => {
+  moderatePathAccessBatch({ client: input.client, requests: bucket.requests, selectors: input.selectors, generate: input.generate, goalsRoot: input.goalsRoot, config: input.config, onAutoApprove: input.onAutoApprove }).catch((error: unknown) => {
     console.error(`moderator path access error: ${String(error)}`);
   });
 }

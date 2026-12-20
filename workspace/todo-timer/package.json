@@ -1,0 +1,23 @@
+{
+  "name": "todo-timer",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./server": "./dist/server.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc --project tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "bash scripts/test.sh"
+  },
+  "dependencies": {
+    "@opencode-ai/plugin": "1.17.11"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.7.0"
+  }
+}

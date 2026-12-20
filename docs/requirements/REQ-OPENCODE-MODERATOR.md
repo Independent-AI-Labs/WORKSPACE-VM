@@ -756,6 +756,12 @@ The moderator is accepted when all of these are true.
      carried out by a root process rather than the agent. The current in-agent plugin
      and its agent-owned state directory are an interim implementation until
      that root-owned moderation service exists.
+213a. When the user manually approves a path-access request that the moderator
+     left undetermined, the moderator SHALL write a bounded `System Decision`
+     transcript trace stating that the user approved the path access. The trace
+     SHALL include the approved pattern count and SHALL be recorded only for
+     user replies to requests the moderator did not auto-approve. The moderator
+     SHALL also append a `PERMISSION_REPLIED` audit decision.
 
 ## 15. Operator Goals
 

@@ -174,8 +174,9 @@ export async function moderatePathAccess(input: {
   generate?: GenerateFn;
   goalsRoot?: string;
   config?: ModeratorConfig;
+  onAutoApprove?: (permissionIDs: readonly string[]) => void;
 }): Promise<void> {
-  await moderatePathAccessBatch({ client: input.client, requests: [input.request], selectors: input.selectors, generate: input.generate, goalsRoot: input.goalsRoot, config: input.config });
+  await moderatePathAccessBatch({ client: input.client, requests: [input.request], selectors: input.selectors, generate: input.generate, goalsRoot: input.goalsRoot, config: input.config, onAutoApprove: input.onAutoApprove });
 }
 
 export async function moderatePathAccessBatch(input: {
@@ -185,6 +186,7 @@ export async function moderatePathAccessBatch(input: {
   generate?: GenerateFn;
   goalsRoot?: string;
   config?: ModeratorConfig;
+  onAutoApprove?: (permissionIDs: readonly string[]) => void;
 }): Promise<void> {
   const config = input.config ?? DEFAULT_MODERATOR_CONFIG;
   pruneDecided(config.pathAccess.dedupTtlMs);
@@ -221,6 +223,7 @@ async function runPathBatch(
     generate?: GenerateFn;
     goalsRoot?: string;
     config?: ModeratorConfig;
+    onAutoApprove?: (permissionIDs: readonly string[]) => void;
   },
   sessionID: string,
   accepted: Array<{ id: string; patterns: readonly string[] }>,
@@ -276,7 +279,9 @@ async function runPathBatch(
   }
   const approved: string[] = [];
   if (decision === "SAFE" && reply !== undefined) {
-    for (const entry of [...cached, ...pending]) {
+    const approving = [...cached, ...pending];
+    input.onAutoApprove?.(approving.map((entry) => entry.id));
+    for (const entry of approving) {
       try {
         await reply.call(client, { path: { id: sessionID, permissionID: entry.id }, body: { response: "once" } });
         approved.push(entry.id);

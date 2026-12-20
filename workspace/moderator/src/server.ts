@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createModeratorAdapter, type ModeratorClient, type OpenCodeEvent } from "./adapter.ts";
 import { guardTodoWrite } from "./alignment-hook.ts";
+import { appendDecision, sessionDirectory } from "./audit.ts";
 import { requireData } from "./client-read.ts";
 import type { GenerateFn, GenerateToolsFn } from "./generate.ts";
 import { DEFAULT_GOALS_ROOT, formatGoals, loadGoalChain } from "./goals.ts";
@@ -10,6 +11,9 @@ import { DEFAULT_MODERATOR_CONFIG, readModeratorConfig, type ModeratorConfig } f
 import type { ModelSelector } from "./model-select.ts";
 import type { PathRequest } from "./path-access.ts";
 import { queuePathAccess } from "./path-batch.ts";
+import { rulingText } from "./prompt.ts";
+import { moderatorPromptBody, moderatorTextPart } from "./prompt-identity.ts";
+import { loadSessionView } from "./session-data.ts";
 import { injectUserNote, readUserNote, type MessagesTransformOutput, type TransformMessage } from "./user-note.ts";
 
 export interface ModeratorInput {
@@ -53,7 +57,7 @@ async function readOptionsFile(): Promise<ModeratorOptions> {
 }
 
 export interface ModeratorHooks {
-  event: (incoming: { event?: { type: string; properties?: Record<string, unknown> }; type?: string; properties?: Record<string, unknown> }) => void;
+  event: (incoming: { event?: { type: string; properties?: Record<string, unknown> }; type?: string; properties?: Record<string, unknown> }) => Promise<void>;
   "experimental.chat.messages.transform": (incoming: Record<string, never>, output: MessagesTransformOutput) => Promise<void>;
   "experimental.session.compacting": (input: { sessionID?: string }) => Promise<void>;
   "experimental.compaction.autocontinue": (input: { sessionID?: string }) => Promise<void>;
@@ -66,15 +70,35 @@ export function buildHooks(input: ModeratorInput, note: string | undefined, mode
 }
 
 function hooksFromAdapter(adapter: ReturnType<typeof createModeratorAdapter>, note: string | undefined, input: ModeratorInput, config: ModeratorConfig): ModeratorHooks {
+  const pathRequests = new Map<string, { sessionID: string; patterns: readonly string[]; auto: boolean }>();
   return {
-    event: (incoming) => {
+    event: async (incoming) => {
       const event = incoming.event ?? incoming;
       if (event.type === undefined) return;
       if (event.type === "permission.asked") {
         const request = (event.properties ?? {}) as PathRequest;
         if (request.permission === "external_directory") {
-          queuePathAccess({ client: input.client, request, selectors: config.models, generate: input.generate, goalsRoot: input.goalsRoot ?? DEFAULT_GOALS_ROOT, config });
+          if (typeof request.id === "string" && typeof request.sessionID === "string") {
+            pathRequests.set(request.id, { sessionID: request.sessionID, patterns: [...(request.patterns ?? [])], auto: false });
+          }
+          queuePathAccess({
+            client: input.client,
+            request,
+            selectors: config.models,
+            generate: input.generate,
+            goalsRoot: input.goalsRoot ?? DEFAULT_GOALS_ROOT,
+            config,
+            onAutoApprove: (permissionIDs) => {
+              for (const permissionID of permissionIDs) {
+                const entry = pathRequests.get(permissionID);
+                if (entry !== undefined) entry.auto = true;
+              }
+            },
+          });
         }
+      }
+      if (event.type === "permission.replied") {
+        await handlePermissionReplied(input.client, event.properties ?? {}, pathRequests);
       }
       adapter.event({ type: event.type, properties: event.properties as OpenCodeEvent["properties"] });
     },
@@ -98,6 +122,57 @@ function hooksFromAdapter(adapter: ReturnType<typeof createModeratorAdapter>, no
       });
     },
   };
+}
+
+async function handlePermissionReplied(
+  client: ModeratorClient,
+  properties: Record<string, unknown>,
+  pathRequests: Map<string, { sessionID: string; patterns: readonly string[]; auto: boolean }>,
+): Promise<void> {
+  const requestID = properties.requestID;
+  if (typeof requestID !== "string") return;
+  const entry = pathRequests.get(requestID);
+  if (entry === undefined) return;
+  pathRequests.delete(requestID);
+  if (entry.auto) return;
+  const reply = properties.reply;
+  if (reply !== "once" && reply !== "always") return;
+  await recordManualPathApproval(client, entry.sessionID, requestID, entry.patterns, reply);
+}
+
+async function recordManualPathApproval(
+  client: ModeratorClient,
+  sessionID: string,
+  requestID: string,
+  patterns: readonly string[],
+  reply: "once" | "always",
+): Promise<void> {
+  const view = await loadSessionView(client, sessionID);
+  const line = `✅ Automated Moderation: path access approved by user; approved ${patterns.length} pattern(s).`;
+  const body = moderatorPromptBody(view.identity, {
+    noReply: true,
+    parts: [moderatorTextPart(rulingText(line, ""), "path-access")],
+  });
+  await client.session.prompt({ path: { id: sessionID }, body });
+  await appendDecision(sessionDirectory(sessionID), {
+    timestamp: new Date().toISOString(),
+    schemaVersion: 1,
+    sessionID,
+    assistantID: null,
+    event: "PERMISSION_REPLIED",
+    decision: "path-access-user-approved",
+    reason: "user approved path access",
+    previousPhase: "IDLE",
+    nextPhase: "IDLE",
+    ignored: false,
+    verdict: null,
+    capture: { selector: "user", patterns, permissionIDs: [requestID], approvedIDs: [requestID], reply },
+    error: null,
+    effects: [],
+    effectResults: [],
+    previousState: null,
+    stateSnapshot: null,
+  });
 }
 
 async function injectGoalReminders(client: ModeratorClient, root: string, messages: readonly TransformMessage[], maxGoalBytes: number): Promise<void> {

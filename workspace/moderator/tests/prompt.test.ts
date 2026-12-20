@@ -48,9 +48,21 @@ test("ruling footer names the classifier selector", () => {
 });
 
 test("operator handoff excludes commands the agent can run itself", () => {
-  assert.match(CLASSIFIER_SYSTEM_PROMPT, /shell command, git commit, retry, test, build, or file edit that the agent can run itself is not an operator handoff/);
-  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Retry: git commit -F msg\." -> AGENT_CONTINUING \/ WORK_REMAINS/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /shell command, retry, test, build, or file edit that the agent can run itself is not an operator handoff/);
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /"Ready for your test" after launching is an operator handoff, not complete/);
+});
+
+test("moderator treats commits and pushes as system-managed work", () => {
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Commits and pushes are handled deterministically by the system/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Never require, advise, enforce, or judge commit or push work/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Ignore staged, uncommitted, committed, and pushed status/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /Commit or push status is never remaining work, completion by itself, an operator handoff, or the agent's next substantive action/);
+  assert.equal(CLASSIFIER_SYSTEM_PROMPT.includes("git commit -F msg"), false);
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /Commits and pushes are handled deterministically by the system/);
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /Never require, block on, advise, enforce, or give feedback about commits, pushes, staging, or git commands/);
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /Dropping or changing commit-only todos is always allowed/);
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /Never block because commit-only todos were dropped or changed/);
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /with no commit, push, staging, or git instructions/);
 });
 
 test("classifier prompt judges answer mode only on the answer", () => {
@@ -99,7 +111,7 @@ test("Task Alignment does not require keeping completed todos from earlier phase
   assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /Completed todos from earlier work or earlier phases are historical/);
   assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /Do NOT require them to remain in the proposed list/);
   assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /do NOT block just because completed items disappeared/);
-  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /drops an open or in_progress task/);
+  assert.match(TASK_ALIGNMENT_SYSTEM_PROMPT, /drops an open or in_progress non-commit task/);
 });
 
 test("classifier and Task Alignment prompts require aggressive brevity", () => {
