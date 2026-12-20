@@ -1,13 +1,14 @@
-# REQ-OPENCODE-REMOTE-STOP: OpenCode Remote Stop
+# REQ-OPENCODE-AGENT-CONTROL-BRIDGE: OpenCode Agent Control Bridge
 
-**Document ID:** WS-REQ-OPENCODE-REMOTE-STOP-v1.0
+**Document ID:** WS-REQ-OPENCODE-AGENT-CONTROL-BRIDGE-v1.0
 **Date:** 2026-12-19
-**Status:** Active - implemented in `workspace/remote-stop/` (`d4228ae`, `9a243c9`) and WORKSPACE-PORTAL `app/lib/oc/remote-stop.ts`
+**Status:** Active - implemented in `workspace/agent-control-bridge/` (`d4228ae`, `9a243c9`) and WORKSPACE-PORTAL `app/lib/oc/agent-control-bridge.ts`
 **Type:** Requirements
 
 ## 1. Purpose
 
-Define a remote stop for OpenCode sessions.
+Define an agent control bridge for OpenCode sessions: abort, clean close,
+permission and question replies, and the prompt bridge, over one local socket.
 
 The switch SHALL stop an active OpenCode run from the WORKSPACE-PORTAL
 conversation UI, even when the OpenCode client is a plain TUI process with no
@@ -29,7 +30,7 @@ timed out, or unable to stop the run.
 
 ### In scope
 
-- A first-party OpenCode plugin package at `workspace/remote-stop/` in
+- A first-party OpenCode plugin package at `workspace/agent-control-bridge/` in
   WORKSPACE-VM.
 - A per-process Unix domain socket owned by the plugin.
 - Session cancel and clean close operations delivered over that socket.
@@ -53,7 +54,7 @@ timed out, or unable to stop the run.
 
 ## 3. Terms
 
-- **Plugin**: the `workspace/remote-stop` OpenCode server plugin.
+- **Plugin**: the `workspace/agent-control-bridge` OpenCode server plugin.
 - **Socket endpoint**: the Unix domain socket bound by one OpenCode process.
 - **Process instance**: one OpenCode server plugin context for one working
   directory.
@@ -71,7 +72,7 @@ timed out, or unable to stop the run.
 ### 4.1 Ownership And Loading
 
 1. All OpenCode plugin source logic SHALL live in WORKSPACE-VM.
-2. The plugin package SHALL live at `workspace/remote-stop/`.
+2. The plugin package SHALL live at `workspace/agent-control-bridge/`.
 3. The plugin SHALL expose one OpenCode server plugin entry point.
 4. The plugin SHALL load for every OpenCode CLI process that loads global
    plugins, including TUI and headless server processes.
@@ -89,8 +90,8 @@ timed out, or unable to stop the run.
 11. The plugin SHALL listen on a Unix domain socket. It SHALL NOT listen on TCP.
 12. The socket path SHALL be unique per OpenCode process and include the PID.
 13. The socket directory SHALL be:
-    - `$XDG_RUNTIME_DIR/workspace-oc-stop/` when `XDG_RUNTIME_DIR` is set;
-    - `/tmp/workspace-oc-stop-<uid>/` when `XDG_RUNTIME_DIR` is unset.
+    - `$XDG_RUNTIME_DIR/workspace-agent-control-bridge/` when `XDG_RUNTIME_DIR` is set;
+    - `/tmp/workspace-agent-control-bridge-<uid>/` when `XDG_RUNTIME_DIR` is unset.
 14. The socket file SHALL be `<socket-dir>/<pid>.sock`.
 15. The socket directory SHALL be owned by the current user with mode `0700`.
 16. The socket file SHALL be owned by the current user with mode `0600`.
@@ -379,7 +380,7 @@ The requirement is accepted when:
 ## 8. Migration And Compatibility
 
 - Existing OpenCode configurations continue to load other plugins.
-- The remote-stop plugin is additive and does not change model routing,
+- The agent-control-bridge plugin is additive and does not change model routing,
   moderation, or session persistence.
 - Plain TUI sessions with no HTTP port are supported.
 - TUI sessions started with an external server port remain supported.

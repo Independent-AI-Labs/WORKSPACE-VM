@@ -1,25 +1,26 @@
-import { isAbsolute, resolve } from "node:path";
-import type { RemoteStopClient } from "./actions.ts";
-import { classifyProcessKind } from "./process-kind.ts";
+import { dirname, isAbsolute, resolve } from "node:path";
+import type { AgentControlClient } from "./actions.ts";
 import { ActivityStore } from "./activity-state.ts";
+import { createPluginLog } from "./plugin-log.ts";
+import { classifyProcessKind } from "./process-kind.ts";
 import { PromptStore } from "./prompt-state.ts";
 import { currentUid, socketPathForPid } from "./stop-path.ts";
 import { startStopServer, type StopServer } from "./stop-server.ts";
 
-export interface RemoteStopInput {
+export interface AgentControlInput {
   directory: string;
-  client: RemoteStopClient;
+  client: AgentControlClient;
 }
 
-export interface RemoteStopEvent {
+export interface AgentControlEvent {
   event?: { type?: unknown; properties?: unknown };
   type?: unknown;
   properties?: unknown;
 }
 
-export interface RemoteStopHooks {
+export interface AgentControlHooks {
   dispose: () => Promise<void>;
-  event: (incoming: RemoteStopEvent) => void;
+  event: (incoming: AgentControlEvent) => void;
 }
 
 interface SharedState {
@@ -36,7 +37,7 @@ interface GlobalSlot {
   closing?: Promise<void>;
 }
 
-const GLOBAL_KEY = Symbol.for("workspace.opencode.remote-stop");
+const GLOBAL_KEY = Symbol.for("workspace.opencode.agent-control-bridge");
 
 function globalSlot(): GlobalSlot {
   const existing = Reflect.get(globalThis, GLOBAL_KEY);
@@ -48,14 +49,11 @@ function globalSlot(): GlobalSlot {
   return slot;
 }
 
-function defaultLog(message: string): void {
-  console.error(`[workspace-remote-stop] ${message}`);
-}
-
 async function startProcessServer(): Promise<SharedState> {
   const pid = process.pid;
   const uid = currentUid();
   const endpoint = socketPathForPid(pid);
+  const pluginLog = createPluginLog(dirname(endpoint));
   const prompts = new PromptStore();
   const activity = new ActivityStore();
   const server = await startStopServer({
@@ -71,8 +69,9 @@ async function startProcessServer(): Promise<SharedState> {
       }
       process.kill(target, signal);
     },
-    log: defaultLog,
+    log: pluginLog.log,
   });
+  pluginLog.check();
   const exitHandler = (): void => {
     server.closeSync();
   };
@@ -100,9 +99,9 @@ async function getSharedState(): Promise<SharedState> {
   return slot.starting;
 }
 
-async function registerInstance(input: RemoteStopInput): Promise<RemoteStopHooks> {
+async function registerInstance(input: AgentControlInput): Promise<AgentControlHooks> {
   if (!isAbsolute(input.directory)) {
-    throw new Error(`remote-stop requires an absolute directory: ${input.directory}`);
+    throw new Error(`agent-control-bridge requires an absolute directory: ${input.directory}`);
   }
   const directory = resolve(input.directory);
   const state = await getSharedState();
@@ -137,6 +136,6 @@ async function registerInstance(input: RemoteStopInput): Promise<RemoteStopHooks
 }
 
 export default {
-  id: "workspace-remote-stop",
+  id: "workspace-agent-control-bridge",
   server: registerInstance,
 };

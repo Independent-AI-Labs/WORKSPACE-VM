@@ -415,15 +415,15 @@ status-todo-timer: ## Show todo elapsed timer plugin release status and drift
 uninstall-todo-timer: ## Remove the installed todo elapsed timer plugin release
 	bash workspace/scripts/install-todo-timer uninstall
 
-.PHONY: install-remote-stop verify-remote-stop status-remote-stop uninstall-remote-stop
-install-remote-stop: ## Install the OpenCode remote stop plugin release
-	bash workspace/scripts/install-remote-stop install
-verify-remote-stop: ## Verify the active remote stop plugin release
-	bash workspace/scripts/install-remote-stop verify
-status-remote-stop: ## Show remote stop plugin release status and drift
-	bash workspace/scripts/install-remote-stop status
-uninstall-remote-stop: ## Remove the installed remote stop plugin release
-	bash workspace/scripts/install-remote-stop uninstall
+.PHONY: install-agent-control-bridge verify-agent-control-bridge status-agent-control-bridge uninstall-agent-control-bridge
+install-agent-control-bridge: ## Install the OpenCode agent control bridge plugin release
+	bash workspace/scripts/install-agent-control-bridge install
+verify-agent-control-bridge: ## Verify the active agent control bridge plugin release
+	bash workspace/scripts/install-agent-control-bridge verify
+status-agent-control-bridge: ## Show agent control bridge plugin release status and drift
+	bash workspace/scripts/install-agent-control-bridge status
+uninstall-agent-control-bridge: ## Remove the installed agent control bridge plugin release
+	bash workspace/scripts/install-agent-control-bridge uninstall
 
 # =============================================================================
 # VM Management
@@ -579,10 +579,10 @@ check-hooks: ensure-repos ## Preview generated hooks (dry-run)
 test: ## Run tests (delegates to moon for caching)
 	$(MOON) run workspace:test
 
-.PHONY: test-opencode-extensions test-moderator test-remote-stop test-todo-timer
+.PHONY: test-opencode-extensions test-moderator test-agent-control-bridge test-todo-timer
 test-opencode-extensions: ## Run OpenCode TypeScript plugin tests
 	cd workspace/moderator && npm run typecheck && npm test && npm run build
-	cd workspace/remote-stop && npm run typecheck && npm test && npm run build
+	cd workspace/agent-control-bridge && npm run typecheck && npm test && npm run build
 	cd workspace/todo-timer && npm run typecheck && npm test && npm run build
 
 test-moderator: ## Run response moderator TypeScript tests
@@ -591,8 +591,8 @@ test-moderator: ## Run response moderator TypeScript tests
 test-todo-timer: ## Run todo elapsed timer TypeScript tests
 	cd workspace/todo-timer && npm run typecheck && npm test && npm run build
 
-test-remote-stop: ## Run OpenCode remote stop TypeScript tests
-	cd workspace/remote-stop && npm run typecheck && npm test && npm run build
+test-agent-control-bridge: ## Run OpenCode agent control bridge TypeScript tests
+	cd workspace/agent-control-bridge && npm run typecheck && npm test && npm run build
 
 .PHONY: test-e2e
 test-e2e: ## Run end-to-end VM integration tests

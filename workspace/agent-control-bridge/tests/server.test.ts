@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RemoteStopClient } from "../src/actions.ts";
+import type { AgentControlClient } from "../src/actions.ts";
 import { PROTOCOL_VERSION, type StopResponse } from "../src/protocol.ts";
 import plugin from "../src/server.ts";
 import { socketPathForPid } from "../src/stop-path.ts";
@@ -25,7 +25,7 @@ function request(endpoint: string, payload: Record<string, unknown>): Promise<St
   });
 }
 
-function client(events: string[], name: string, statuses: Record<string, unknown> = {}): RemoteStopClient {
+function client(events: string[], name: string, statuses: Record<string, unknown> = {}): AgentControlClient {
   return {
     session: {
       status: async (input) => {
@@ -47,7 +47,7 @@ function client(events: string[], name: string, statuses: Record<string, unknown
 }
 
 test("plugin event hook records pending prompts for the socket", async () => {
-  const base = await mkdtemp(join(tmpdir(), "remote-stop-prompts-event-"));
+  const base = await mkdtemp(join(tmpdir(), "agent-control-bridge-prompts-event-"));
   const work = join(base, "work");
   await mkdir(work);
   const endpoint = socketPathForPid(process.pid);
@@ -73,7 +73,7 @@ test("plugin event hook records pending prompts for the socket", async () => {
 });
 
 test("plugin reports the sessions a process really works on, not its command line", async () => {
-  const base = await mkdtemp(join(tmpdir(), "remote-stop-activity-"));
+  const base = await mkdtemp(join(tmpdir(), "agent-control-bridge-activity-"));
   const work = join(base, "work");
   await mkdir(work);
   const endpoint = socketPathForPid(process.pid);
@@ -112,7 +112,7 @@ test("plugin reports the sessions a process really works on, not its command lin
 });
 
 test("plugin shares one listener per process and cleans up at refcount zero", async () => {
-  const base = await mkdtemp(join(tmpdir(), "remote-stop-plugin-"));
+  const base = await mkdtemp(join(tmpdir(), "agent-control-bridge-plugin-"));
   const dirA = join(base, "a");
   const dirB = join(base, "b");
   await mkdir(dirA);

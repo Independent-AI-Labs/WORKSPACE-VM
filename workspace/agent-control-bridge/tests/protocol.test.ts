@@ -11,16 +11,16 @@ import {
 import { socketDirectory, socketPathForPid } from "../src/stop-path.ts";
 
 test("socket path uses XDG_RUNTIME_DIR when set", () => {
-  assert.equal(socketDirectory({ XDG_RUNTIME_DIR: "/run/user/1000" }, 1000), "/run/user/1000/workspace-oc-stop");
+  assert.equal(socketDirectory({ XDG_RUNTIME_DIR: "/run/user/1000" }, 1000), "/run/user/1000/workspace-agent-control-bridge");
   assert.equal(
     socketPathForPid(275842, { XDG_RUNTIME_DIR: "/run/user/1000" }, 1000),
-    "/run/user/1000/workspace-oc-stop/275842.sock",
+    "/run/user/1000/workspace-agent-control-bridge/275842.sock",
   );
 });
 
 test("socket path uses the uid directory when XDG_RUNTIME_DIR is unset", () => {
-  assert.equal(socketDirectory({}, 1000), "/tmp/workspace-oc-stop-1000");
-  assert.equal(socketPathForPid(12, {}, 1000), "/tmp/workspace-oc-stop-1000/12.sock");
+  assert.equal(socketDirectory({}, 1000), "/tmp/workspace-agent-control-bridge-1000");
+  assert.equal(socketPathForPid(12, {}, 1000), "/tmp/workspace-agent-control-bridge-1000/12.sock");
 });
 
 test("socket path rejects invalid pids", () => {

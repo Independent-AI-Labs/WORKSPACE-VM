@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { RemoteStopClient } from "../src/actions.ts";
+import type { AgentControlClient } from "../src/actions.ts";
 import { PromptStore } from "../src/prompt-state.ts";
 import { PROTOCOL_VERSION, type StopResponse } from "../src/protocol.ts";
 import { currentUid } from "../src/stop-path.ts";
@@ -28,7 +28,7 @@ function request(endpoint: string, payload: Record<string, unknown>): Promise<St
   });
 }
 
-function bridgeClient(events: string[]): RemoteStopClient {
+function bridgeClient(events: string[]): AgentControlClient {
   return {
     session: {
       abort: async () => ({ data: true }),
@@ -125,7 +125,7 @@ test("prompt store normalizes v2 permission events", () => {
 });
 
 test("socket lists and dispatches pending permission and question prompts", async () => {
-  const base = await mkdtemp(join(tmpdir(), "remote-stop-prompts-"));
+  const base = await mkdtemp(join(tmpdir(), "agent-control-bridge-prompts-"));
   const work = join(base, "work");
   await mkdir(work);
   const events: string[] = [];
@@ -206,7 +206,7 @@ test("socket lists and dispatches pending permission and question prompts", asyn
 });
 
 test("socket reports prompt list sdk errors", async () => {
-  const base = await mkdtemp(join(tmpdir(), "remote-stop-prompts-fail-"));
+  const base = await mkdtemp(join(tmpdir(), "agent-control-bridge-prompts-fail-"));
   const work = join(base, "work");
   await mkdir(work);
   const endpoint = join(base, `${PID + 1}.sock`);

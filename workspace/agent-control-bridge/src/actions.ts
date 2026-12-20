@@ -11,7 +11,7 @@ interface RawTransport {
   }): Promise<unknown>;
 }
 
-export interface RemoteStopClient {
+export interface AgentControlClient {
   session: {
     abort(input: {
       path: { id: string };
@@ -55,7 +55,7 @@ export interface RemoteStopClient {
 }
 
 async function rawGet(
-  client: RemoteStopClient,
+  client: AgentControlClient,
   url: string,
   directory: string,
 ): Promise<unknown> {
@@ -65,7 +65,7 @@ async function rawGet(
 }
 
 async function rawPost(
-  client: RemoteStopClient,
+  client: AgentControlClient,
   input: {
     url: string;
     path?: Record<string, string>;
@@ -124,7 +124,7 @@ export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: st
 }
 
 export async function listSessionStatuses(
-  client: RemoteStopClient,
+  client: AgentControlClient,
   directory: string,
   timeoutMs: number,
 ): Promise<Record<string, string>> {
@@ -161,7 +161,7 @@ function parseStatusMap(result: unknown): Record<string, string> {
 }
 
 export async function abortSession(
-  client: RemoteStopClient,
+  client: AgentControlClient,
   sessionID: string,
   directory: string,
   timeoutMs: number,
@@ -174,7 +174,7 @@ export async function abortSession(
 }
 
 export async function disposeInstance(
-  client: RemoteStopClient,
+  client: AgentControlClient,
   directory: string,
   timeoutMs: number,
 ): Promise<void> {
@@ -186,18 +186,19 @@ export async function disposeInstance(
 }
 
 export async function closeInstance(
-  client: RemoteStopClient,
+  client: AgentControlClient,
   sessionID: string,
   directory: string,
   timeoutMs: number,
   now: () => number = Date.now,
+  log: (message: string) => void = () => {},
 ): Promise<void> {
   const deadline = now() + timeoutMs;
   const abortBudget = Math.min(750, Math.max(1, remainingMs(deadline, now)));
   try {
     await abortSession(client, sessionID, directory, abortBudget);
-  } catch {
-    console.error("[workspace-remote-stop] close abort attempt did not complete");
+  } catch (error) {
+    log(`close abort attempt did not complete session=${sessionID} reason=${errorMessage(error)}`);
   }
   const disposeBudget = Math.max(1, remainingMs(deadline, now));
   await disposeInstance(client, directory, disposeBudget);
@@ -211,7 +212,7 @@ function unwrapData(value: unknown): unknown {
 }
 
 export async function listProcessPrompts(
-  client: RemoteStopClient,
+  client: AgentControlClient,
   directory: string,
   timeoutMs: number,
 ): Promise<ProcessPromptLists> {
@@ -236,7 +237,7 @@ export async function listProcessPrompts(
 }
 
 export async function replyPermission(
-  client: RemoteStopClient,
+  client: AgentControlClient,
   requestID: string,
   directory: string,
   reply: string,
@@ -280,7 +281,7 @@ export async function replyPermission(
 }
 
 export async function replyQuestion(
-  client: RemoteStopClient,
+  client: AgentControlClient,
   requestID: string,
   directory: string,
   answers: unknown,
@@ -314,7 +315,7 @@ export async function replyQuestion(
 }
 
 export async function rejectQuestion(
-  client: RemoteStopClient,
+  client: AgentControlClient,
   requestID: string,
   directory: string,
   timeoutMs: number,

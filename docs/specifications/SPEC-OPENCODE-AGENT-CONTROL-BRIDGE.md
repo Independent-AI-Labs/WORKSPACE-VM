@@ -1,17 +1,17 @@
-# SPEC-OPENCODE-REMOTE-STOP: OpenCode Remote Stop
+# SPEC-OPENCODE-AGENT-CONTROL-BRIDGE: OpenCode Agent Control Bridge
 
-**Document ID:** WS-SPEC-OPENCODE-REMOTE-STOP-v1.0
+**Document ID:** WS-SPEC-OPENCODE-AGENT-CONTROL-BRIDGE-v1.0
 **Date:** 2026-12-19
-**Status:** Active - implemented in `workspace/remote-stop/` (`d4228ae`, `9a243c9`) and WORKSPACE-PORTAL `app/lib/oc/remote-stop.ts`
+**Status:** Active - implemented in `workspace/agent-control-bridge/` (`d4228ae`, `9a243c9`) and WORKSPACE-PORTAL `app/lib/oc/agent-control-bridge.ts`
 **Type:** Specification
 
 ## 1. Purpose
 
-Describe the implementation of the OpenCode remote-stop plugin and the portal
+Describe the implementation of the OpenCode agent-control-bridge plugin and the portal
 three-layer stop path.
 
 This specification implements
-[REQ-OPENCODE-REMOTE-STOP](../requirements/REQ-OPENCODE-REMOTE-STOP.md).
+[REQ-OPENCODE-AGENT-CONTROL-BRIDGE](../requirements/REQ-OPENCODE-AGENT-CONTROL-BRIDGE.md).
 
 The driver is the observed plain TUI topology:
 
@@ -21,7 +21,7 @@ The driver is the observed plain TUI topology:
 - There is no listening HTTP port for the portal to call.
 - The portal currently has no reliable stop control for this process.
 
-The remote stop plugin uses a local Unix socket owned by an OpenCode plugin. The portal
+The agent control bridge plugin uses a local Unix socket owned by an OpenCode plugin. The portal
 uses that socket for Layer 1 and Layer 2. The portal keeps Layer 3 independent
 of OpenCode and the plugin.
 
@@ -32,7 +32,7 @@ Create the plugin package in WORKSPACE-VM beside the moderator package:
 ```text
 WORKSPACE-VM/
   workspace/
-    remote-stop/
+    agent-control-bridge/
       package.json
       tsconfig.json
       tsconfig.build.json
@@ -51,12 +51,12 @@ WORKSPACE-VM/
       scripts/
         test.sh
     scripts/
-      install-remote-stop
+      install-agent-control-bridge
   docs/
     requirements/
-      REQ-OPENCODE-REMOTE-STOP.md
+      REQ-OPENCODE-AGENT-CONTROL-BRIDGE.md
     specifications/
-      SPEC-OPENCODE-REMOTE-STOP.md
+      SPEC-OPENCODE-AGENT-CONTROL-BRIDGE.md
 ```
 
 Plugin logic stays in WORKSPACE-VM. The portal contains only:
@@ -71,25 +71,25 @@ Portal files to add or update:
 
 ```text
 projects/WORKSPACE-PORTAL/
-  app/lib/oc/remote-stop.ts
-  app/lib/oc/remote-stop-socket.ts
-  app/lib/oc/remote-stop-process.ts
+  app/lib/oc/agent-control-bridge.ts
+  app/lib/oc/agent-control-bridge-socket.ts
+  app/lib/oc/agent-control-bridge-process.ts
   app/lib/oc/live-sync.ts
   app/lib/oc/proxy.ts
   app/api/oc/proxy/[source]/[db]/[[...path]]/route.ts
-  tests/oc-remote-stop.test.ts
-  tests/oc-remote-stop-socket.test.ts
-  tests/oc-remote-stop-process.test.ts
+  tests/oc-agent-control-bridge.test.ts
+  tests/oc-agent-control-bridge-socket.test.ts
+  tests/oc-agent-control-bridge-process.test.ts
 ```
 
 ## 3. Plugin Entry Point
 
-`workspace/remote-stop/src/server.ts` exports:
+`workspace/agent-control-bridge/src/server.ts` exports:
 
 ```ts
 export default {
-  id: "workspace-remote-stop",
-  server: async (input: RemoteStopInput): Promise<RemoteStopHooks> => {
+  id: "workspace-agent-control-bridge",
+  server: async (input: AgentControlInput): Promise<AgentControlHooks> => {
     const handle = await registerInstance(input);
     return {
       dispose: async () => {
@@ -100,15 +100,15 @@ export default {
 };
 ```
 
-`RemoteStopInput` is a structural subset of the OpenCode plugin input:
+`AgentControlInput` is a structural subset of the OpenCode plugin input:
 
 ```ts
-interface RemoteStopInput {
+interface AgentControlInput {
   directory: string;
-  client: RemoteStopClient;
+  client: AgentControlClient;
 }
 
-interface RemoteStopClient {
+interface AgentControlClient {
   session: {
     abort(input: {
       path: { id: string };
@@ -140,13 +140,13 @@ message transforms.
 The socket directory is:
 
 ```text
-${XDG_RUNTIME_DIR}/workspace-oc-stop/
+${XDG_RUNTIME_DIR}/workspace-agent-control-bridge/
 ```
 
 when `XDG_RUNTIME_DIR` is non-empty. Otherwise it is:
 
 ```text
-/tmp/workspace-oc-stop-${uid}/
+/tmp/workspace-agent-control-bridge-${uid}/
 ```
 
 The endpoint path is:
@@ -180,7 +180,7 @@ The plugin SHALL NOT bind over a live socket. A live socket check uses a short
 The listener lives in process-global state. The global key is:
 
 ```ts
-Symbol.for("workspace.opencode.remote-stop")
+Symbol.for("workspace.opencode.agent-control-bridge")
 ```
 
 The global state contains:
@@ -197,7 +197,7 @@ interface GlobalState {
 
 interface RegisteredInstance {
   directory: string;
-  client: RemoteStopClient;
+  client: AgentControlClient;
 }
 ```
 
@@ -381,7 +381,7 @@ disposal and report `processClosed: false`.
 
 ## 6. Portal Socket Client
 
-`app/lib/oc/remote-stop-socket.ts` exports:
+`app/lib/oc/agent-control-bridge-socket.ts` exports:
 
 ```ts
 interface StopSocketTarget {
@@ -427,10 +427,10 @@ runtime-dir rule as the plugin.
 
 ## 7. Portal Orchestration
 
-`app/lib/oc/remote-stop.ts` exports the coordinator used by the proxy route:
+`app/lib/oc/agent-control-bridge.ts` exports the coordinator used by the proxy route:
 
 ```ts
-interface RemoteStopInput {
+interface AgentControlInput {
   source: string;
   db: string;
   sessionID: string;
@@ -443,7 +443,7 @@ interface RemoteStopInput {
   audit?: StopAuditSink;
 }
 
-interface RemoteStopResult {
+interface AgentControlResult {
   ok: boolean;
   layer: 1 | 2 | 3 | null;
   pids: number[];
@@ -573,13 +573,13 @@ The interceptor:
    process-scan state.
 3. Use the normal upstream path when no external process matches and the
    session belongs to a portal-owned server.
-4. Run the remote-stop coordinator when external processes match.
+4. Run the agent-control-bridge coordinator when external processes match.
 5. Return body `true` with status 200 on success.
 6. Return status 500 with a small JSON error when every layer fails.
 7. Emit a synthetic `message.updated` or status event through each attached live
    stream so the stop control clears without waiting for the next poll.
 
-The portal-owned serve PID is never passed to the remote-stop coordinator.
+The portal-owned serve PID is never passed to the agent-control-bridge coordinator.
 
 ## 8. Process Validation
 
@@ -681,7 +681,7 @@ This ordering prevents a poll response from racing ahead of the idle event.
 
 ## 10. Installation
 
-`workspace/scripts/install-remote-stop` follows
+`workspace/scripts/install-agent-control-bridge` follows
 `workspace/scripts/install-moderator`:
 
 Actions:
@@ -691,14 +691,14 @@ Actions:
 - `status`: print release path, entry path, target, and socket directory;
 - `verify`: confirm the discovery entry resolves to the active release and
   imports the plugin identifier;
-- `uninstall`: remove only remote-stop links and active release pointers.
+- `uninstall`: remove only agent-control-bridge links and active release pointers.
 
 Installed layout:
 
 ```text
-~/.config/opencode/plugins/.remote-stop/releases/<release-id>/  release directory
-~/.config/opencode/plugins/.remote-stop/current                 active release link
-~/.config/opencode/plugins/remote-stop.js                       discovery entry link
+~/.config/opencode/plugins/.agent-control-bridge/releases/<release-id>/  release directory
+~/.config/opencode/plugins/.agent-control-bridge/current                 active release link
+~/.config/opencode/plugins/agent-control-bridge.js                       discovery entry link
 ```
 
 The discovery entry resolves to the active release `server.js`. OpenCode
@@ -819,7 +819,7 @@ startup.
 
 ## 14. Resolved Decisions
 
-- Plugin source lives in WORKSPACE-VM at `workspace/remote-stop/`.
+- Plugin source lives in WORKSPACE-VM at `workspace/agent-control-bridge/`.
 - Portal contains no OpenCode plugin code.
 - One Unix socket per OpenCode process.
 - Protocol is newline-delimited JSON with one request per connection.

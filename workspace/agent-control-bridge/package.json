@@ -1,5 +1,5 @@
 {
-  "name": "remote-stop",
+  "name": "agent-control-bridge",
   "version": "0.0.0",
   "type": "module",
   "exports": {

@@ -12,11 +12,12 @@ import {
   rejectQuestion,
   replyPermission,
   replyQuestion,
-  type RemoteStopClient,
+  type AgentControlClient,
 } from "./actions.ts";
 import { ActivityStore } from "./activity-state.ts";
 import { classifyProcessKind, type ProcessKind } from "./process-kind.ts";
 import { PromptStore } from "./prompt-state.ts";
+import { createPluginLog } from "./plugin-log.ts";
 import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   MAX_REQUEST_BYTES,
@@ -31,7 +32,7 @@ import {
 
 export interface RegisteredInstance {
   directory: string;
-  client: RemoteStopClient;
+  client: AgentControlClient;
 }
 
 export interface StopServerOptions {
@@ -60,10 +61,6 @@ export interface StopServer {
   instanceCount(): number;
   close(): Promise<void>;
   closeSync(): void;
-}
-
-function defaultLog(message: string): void {
-  console.error(`[workspace-remote-stop] ${message}`);
 }
 
 function errorCode(error: unknown): string | undefined {
@@ -95,16 +92,16 @@ function probeLiveSocket(endpoint: string, timeoutMs: number): Promise<boolean> 
 
 async function prepareEndpoint(options: StopServerOptions, log: (message: string) => void): Promise<void> {
   if (basename(options.endpoint) !== `${options.pid}.sock`) {
-    throw new Error("remote-stop socket name must match the process id");
+    throw new Error("agent-control-bridge socket name must match the process id");
   }
   const directory = dirname(options.endpoint);
   await mkdir(directory, { mode: 0o700, recursive: true });
   const directoryStat = await lstat(directory);
   if (!directoryStat.isDirectory()) {
-    throw new Error(`remote-stop socket directory is not a directory: ${directory}`);
+    throw new Error(`agent-control-bridge socket directory is not a directory: ${directory}`);
   }
   if (directoryStat.uid !== options.uid) {
-    throw new Error(`remote-stop socket directory is owned by uid ${directoryStat.uid}`);
+    throw new Error(`agent-control-bridge socket directory is owned by uid ${directoryStat.uid}`);
   }
   if ((directoryStat.mode & 0o777) !== 0o700) {
     await chmod(directory, 0o700);
@@ -112,13 +109,13 @@ async function prepareEndpoint(options: StopServerOptions, log: (message: string
   try {
     const existing = await lstat(options.endpoint);
     if (existing.uid !== options.uid) {
-      throw new Error(`remote-stop socket is owned by uid ${existing.uid}`);
+      throw new Error(`agent-control-bridge socket is owned by uid ${existing.uid}`);
     }
     if (!existing.isSocket()) {
-      throw new Error(`remote-stop endpoint is not a socket: ${options.endpoint}`);
+      throw new Error(`agent-control-bridge endpoint is not a socket: ${options.endpoint}`);
     }
     if (await probeLiveSocket(options.endpoint, 200)) {
-      throw new Error(`remote-stop socket is already live: ${options.endpoint}`);
+      throw new Error(`agent-control-bridge socket is already live: ${options.endpoint}`);
     }
     await unlink(options.endpoint);
     log(`removed stale socket ${options.endpoint}`);
@@ -147,7 +144,8 @@ function failure(
 }
 
 export async function startStopServer(options: StopServerOptions): Promise<StopServer> {
-  const log = options.log ?? defaultLog;
+  const pluginLog = createPluginLog(dirname(options.endpoint));
+  const log = options.log ?? pluginLog.log;
   const timeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
   const closeSignalDelayMs = options.closeSignalDelayMs ?? 25;
   const signalProcess = options.signalProcess ?? ((pid, signal) => process.kill(pid, signal));
@@ -326,7 +324,7 @@ export async function startStopServer(options: StopServerOptions): Promise<StopS
       return { response: failure(options, request.id, request.op, "unknown_operation", "request operation is not supported") };
     }
     try {
-      await closeInstance(instance.client, request.sessionID, directory, timeoutMs, now);
+      await closeInstance(instance.client, request.sessionID, directory, timeoutMs, now, log);
     } catch (error) {
       const reason = errorReason(error);
       const message = errorMessage(error);

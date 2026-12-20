@@ -27,7 +27,7 @@ Start here for onboarding: [`../README.md`](../README.md)
 | [`requirements/REQ-INSTALLER.md`](requirements/REQ-INSTALLER.md) | Installer lifecycle, stage boundaries, auxiliary features (Active) |
 | [`requirements/REQ-LLAMA-SETUP-TUI.md`](requirements/REQ-LLAMA-SETUP-TUI.md) | `make llama-setup` unified llama/GPU setup wizard |
 | [`requirements/REQ-LLAMAFILE-MINICPM5-1B.md`](requirements/REQ-LLAMAFILE-MINICPM5-1B.md) | MiniCPM5-1B llamafile bundles (server + chat) |
-| [`requirements/REQ-OPENCODE-REMOTE-STOP.md`](requirements/REQ-OPENCODE-REMOTE-STOP.md) | OpenCode remote stop: plugin socket cancel, clean close, portal direct process termination (Active) |
+| [`requirements/REQ-OPENCODE-AGENT-CONTROL-BRIDGE.md`](requirements/REQ-OPENCODE-AGENT-CONTROL-BRIDGE.md) | OpenCode agent control bridge: plugin socket abort, clean close, permission and question replies, prompt bridge, portal direct process termination (Active) |
 | [`requirements/REQ-OPENCODE-DB-SHARDING.md`](requirements/REQ-OPENCODE-DB-SHARDING.md) | Per-repo OpenCode database sharding (Approved, implemented 2026-09-17) |
 | [`requirements/REQ-OPENCODE-MODERATOR.md`](requirements/REQ-OPENCODE-MODERATOR.md) | Single response moderator: in-process `LLM.generate`, adapter end-to-end transcripts, audit JSONL, user-note and operator-goal injection, TUI session ID (Active) |
 | [`requirements/REQ-OPENCODE-TODO-TIMER.md`](requirements/REQ-OPENCODE-TODO-TIMER.md) | OpenCode todo elapsed timer: persisted hourglass-diamond prefix, matching names, minute ticks, idle pause (Active) |
@@ -44,7 +44,7 @@ Start here for onboarding: [`../README.md`](../README.md)
 | [`specifications/SPEC-LLAMA-SETUP-TUI.md`](specifications/SPEC-LLAMA-SETUP-TUI.md) | Setup wizard phases, profiles, prereq scripts |
 | [`specifications/SPEC-LLAMAFILE-MINICPM5-1B.md`](specifications/SPEC-LLAMAFILE-MINICPM5-1B.md) | llamafile bundle format and CPU cosmocc build |
 | [`specifications/SPEC-OPENVPN.md`](specifications/SPEC-OPENVPN.md) | `make vpn-*` automation: bootstrap, host service, VM pipeline |
-| [`specifications/SPEC-OPENCODE-REMOTE-STOP.md`](specifications/SPEC-OPENCODE-REMOTE-STOP.md) | OpenCode remote stop plugin in `workspace/remote-stop/`: socket protocol, cancel/close, shared listener, portal escalation layers, security, tests (Active) |
+| [`specifications/SPEC-OPENCODE-AGENT-CONTROL-BRIDGE.md`](specifications/SPEC-OPENCODE-AGENT-CONTROL-BRIDGE.md) | OpenCode agent control bridge plugin in `workspace/agent-control-bridge/`: socket protocol, abort/close, permission and question replies, prompt bridge, shared listener, portal escalation layers, security, tests (Active) |
 | [`specifications/SPEC-OPENCODE-MODERATOR.md`](specifications/SPEC-OPENCODE-MODERATOR.md) | Single moderator: in-process `LLM.generate`, adapter transcript end-to-end, FSM, audit JSONL, user-note and operator-goal injection (Active) |
 | [`specifications/SPEC-OPENCODE-TODO-TIMER.md`](specifications/SPEC-OPENCODE-TODO-TIMER.md) | Todo elapsed timer plugin: hourglass-diamond prefix, matching, minute ticks, idle rule, todo update endpoint, installer (Active) |
 | [`specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS.md`](specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS.md) | Temporary-root OpenCode, plugin, database, and live-provider test contract (Draft) |

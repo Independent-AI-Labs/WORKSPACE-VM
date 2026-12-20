@@ -10,10 +10,10 @@ import {
   replyPermission,
   replyQuestion,
   withTimeout,
-  type RemoteStopClient,
+  type AgentControlClient,
 } from "../src/actions.ts";
 
-function client(): RemoteStopClient {
+function client(): AgentControlClient {
   return {
     session: {
       abort: async () => ({ data: true }),

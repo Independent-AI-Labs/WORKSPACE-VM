@@ -6,21 +6,21 @@ while [[ "$WORKSPACE_ROOT" != "/" && ! -f "$WORKSPACE_ROOT/pyproject.toml" ]]; d
     WORKSPACE_ROOT="$(dirname "$WORKSPACE_ROOT")"
 done
 [[ -f "$WORKSPACE_ROOT/pyproject.toml" ]] || {
-    printf 'install-remote-stop: cannot locate workspace root from %s\n' "$PWD" >&2
+    printf 'install-agent-control-bridge: cannot locate workspace root from %s\n' "$PWD" >&2
     exit 1
 }
 
-STOP_DIR="${WORKSPACE_ROOT}/workspace/remote-stop"
-SOURCE_DIST="${STOP_DIR}/dist"
+BRIDGE_DIR="${WORKSPACE_ROOT}/workspace/agent-control-bridge"
+SOURCE_DIST="${BRIDGE_DIR}/dist"
 CONFIG_ROOT="${XDG_CONFIG_HOME:-${HOME}/.config}/opencode"
 PLUGIN_DIR="${CONFIG_ROOT}/plugins"
-STATE_DIR="${PLUGIN_DIR}/.remote-stop"
+STATE_DIR="${PLUGIN_DIR}/.agent-control-bridge"
 RELEASES_DIR="${STATE_DIR}/releases"
 CURRENT_LINK="${STATE_DIR}/current"
-ENTRY_LINK="${PLUGIN_DIR}/remote-stop.js"
+ENTRY_LINK="${PLUGIN_DIR}/agent-control-bridge.js"
 
 fail() {
-    printf 'install-remote-stop: %s\n' "$*" >&2
+    printf 'install-agent-control-bridge: %s\n' "$*" >&2
     exit 1
 }
 
@@ -33,45 +33,45 @@ require_tools() {
 }
 
 build_bundle() {
-    printf 'install-remote-stop: installing dependencies\n'
+    printf 'install-agent-control-bridge: installing dependencies\n'
     local output
-    if ! output="$( cd "$STOP_DIR" && npm ci --ignore-scripts )"; then
+    if ! output="$( cd "$BRIDGE_DIR" && npm ci --ignore-scripts )"; then
         printf '%s\n' "$output" >&2
-        fail "failed to install remote-stop dependencies"
+        fail "failed to install agent-control-bridge dependencies"
     fi
-    printf 'install-remote-stop: building the remote-stop plugin\n'
-    if ! output="$( cd "$STOP_DIR" && npm run build )"; then
+    printf 'install-agent-control-bridge: building the agent-control-bridge plugin\n'
+    if ! output="$( cd "$BRIDGE_DIR" && npm run build )"; then
         printf '%s\n' "$output" >&2
-        fail "failed to build the remote-stop plugin"
+        fail "failed to build the agent-control-bridge plugin"
     fi
-    [[ -f "${SOURCE_DIST}/server.js" ]] || fail "remote-stop server bundle was not produced"
+    [[ -f "${SOURCE_DIST}/server.js" ]] || fail "agent-control-bridge server bundle was not produced"
 }
 
 validate_current() {
-    [[ -L "$CURRENT_LINK" ]] || fail "no active remote-stop release"
+    [[ -L "$CURRENT_LINK" ]] || fail "no active agent-control-bridge release"
     local release
-    release="$(readlink -f "$CURRENT_LINK")" || fail "active remote-stop release target is invalid"
-    [[ -d "$release" && "$release" == "$RELEASES_DIR"/* ]] || fail "active remote-stop release escapes the releases directory"
+    release="$(readlink -f "$CURRENT_LINK")" || fail "active agent-control-bridge release target is invalid"
+    [[ -d "$release" && "$release" == "$RELEASES_DIR"/* ]] || fail "active agent-control-bridge release escapes the releases directory"
 }
 
 verify_entry() {
-    [[ -L "$ENTRY_LINK" ]] || fail "remote-stop entry is missing: ${ENTRY_LINK}"
+    [[ -L "$ENTRY_LINK" ]] || fail "agent-control-bridge entry is missing: ${ENTRY_LINK}"
     local expected actual
-    expected="$(readlink -f "${CURRENT_LINK}/server.js")" || fail "remote-stop release entry is invalid"
-    actual="$(readlink -f "$ENTRY_LINK")" || fail "remote-stop plugin entry target is invalid: ${ENTRY_LINK}"
-    [[ "$actual" == "$expected" ]] || fail "remote-stop plugin entry does not resolve to the current release: ${ENTRY_LINK}"
+    expected="$(readlink -f "${CURRENT_LINK}/server.js")" || fail "agent-control-bridge release entry is invalid"
+    actual="$(readlink -f "$ENTRY_LINK")" || fail "agent-control-bridge plugin entry target is invalid: ${ENTRY_LINK}"
+    [[ "$actual" == "$expected" ]] || fail "agent-control-bridge plugin entry does not resolve to the current release: ${ENTRY_LINK}"
 }
 
 verify_release() {
     local release="$1"
-    [[ -f "${release}/server.js" ]] || fail "remote-stop server bundle missing from release"
-    [[ -f "${release}/protocol.js" ]] || fail "remote-stop protocol module missing from release"
-    [[ -f "${release}/stop-server.js" ]] || fail "remote-stop socket server module missing from release"
-    [[ -f "${release}/package.json" ]] || fail "remote-stop package metadata missing from release"
+    [[ -f "${release}/server.js" ]] || fail "agent-control-bridge server bundle missing from release"
+    [[ -f "${release}/protocol.js" ]] || fail "agent-control-bridge protocol module missing from release"
+    [[ -f "${release}/stop-server.js" ]] || fail "agent-control-bridge socket server module missing from release"
+    [[ -f "${release}/package.json" ]] || fail "agent-control-bridge package metadata missing from release"
     node --input-type=module -e '
 const mod = await import(process.argv[1]);
-if (mod.default?.id !== "workspace-remote-stop") process.exit(1);
-' "${release}/server.js" || fail "remote-stop release does not export the expected plugin"
+if (mod.default?.id !== "workspace-agent-control-bridge") process.exit(1);
+' "${release}/server.js" || fail "agent-control-bridge release does not export the expected plugin"
 }
 
 install() {
@@ -81,7 +81,7 @@ install() {
         validate_current
     fi
     if [[ -e "$ENTRY_LINK" || -L "$ENTRY_LINK" ]]; then
-        [[ -L "$ENTRY_LINK" ]] || fail "refusing to replace a non-remote-stop entry: ${ENTRY_LINK}"
+        [[ -L "$ENTRY_LINK" ]] || fail "refusing to replace a non-agent-control-bridge entry: ${ENTRY_LINK}"
         verify_entry
     fi
     mkdir -p "$RELEASES_DIR" "$PLUGIN_DIR"
@@ -89,7 +89,7 @@ install() {
     stage="$(mktemp -d "${RELEASES_DIR}/.stage-XXXXXX")"
     trap 'rm -rf "$stage"' EXIT
     cp -R "${SOURCE_DIST}/." "$stage/"
-    cp "${STOP_DIR}/package.json" "${stage}/package.json"
+    cp "${BRIDGE_DIR}/package.json" "${stage}/package.json"
     release_id="$(cksum "${stage}"/*.js "${stage}/package.json" | cksum | cut -d ' ' -f 1)"
     release="${RELEASES_DIR}/${release_id}"
     if [[ -d "$release" ]]; then
@@ -101,13 +101,13 @@ install() {
     verify_release "$release"
     ln -s "releases/${release_id}" "${STATE_DIR}/.current-${release_id}"
     mv -Tf "${STATE_DIR}/.current-${release_id}" "$CURRENT_LINK"
-    ln -s ".remote-stop/current/server.js" "${PLUGIN_DIR}/.entry-${release_id}.js"
+    ln -s ".agent-control-bridge/current/server.js" "${PLUGIN_DIR}/.entry-${release_id}.js"
     mv -Tf "${PLUGIN_DIR}/.entry-${release_id}.js" "$ENTRY_LINK"
     trap - EXIT
-    printf 'installed remote-stop release: %s\n' "$release_id"
+    printf 'installed agent-control-bridge release: %s\n' "$release_id"
     printf 'destination: %s\n' "$release"
     printf 'entry: %s\n' "$ENTRY_LINK"
-    printf 'restart OpenCode to load the active remote-stop plugin\n'
+    printf 'restart OpenCode to load the active agent-control-bridge plugin\n'
 }
 
 verify() {
@@ -122,9 +122,9 @@ verify() {
         for file in "${SOURCE_DIST}"/*.js; do
             cmp "$file" "${release}/$(basename "$file")"
         done
-        cmp "${STOP_DIR}/package.json" "${release}/package.json"
+        cmp "${BRIDGE_DIR}/package.json" "${release}/package.json"
     fi
-    printf 'verified active remote-stop release: %s\n' "$release"
+    printf 'verified active agent-control-bridge release: %s\n' "$release"
 }
 
 status() {
@@ -133,9 +133,9 @@ status() {
     release="$(readlink -f "$CURRENT_LINK")"
     runtime="${XDG_RUNTIME_DIR:-}"
     if [[ -n "$runtime" ]]; then
-        socket_dir="${runtime}/workspace-oc-stop"
+        socket_dir="${runtime}/workspace-agent-control-bridge"
     else
-        socket_dir="/tmp/workspace-oc-stop-$(id -u)"
+        socket_dir="/tmp/workspace-agent-control-bridge-$(id -u)"
     fi
     printf 'active release: %s\n' "$release"
     printf 'entry: %s\n' "$ENTRY_LINK"
@@ -150,7 +150,7 @@ status() {
             drift="detected"
         fi
     done
-    if ! cmp -s "${STOP_DIR}/package.json" "${release}/package.json"; then
+    if ! cmp -s "${BRIDGE_DIR}/package.json" "${release}/package.json"; then
         drift="detected"
     fi
     printf 'source drift: %s\n' "$drift"
@@ -158,12 +158,12 @@ status() {
 
 uninstall() {
     if [[ -e "$ENTRY_LINK" || -L "$ENTRY_LINK" ]]; then
-        [[ -L "$ENTRY_LINK" ]] || fail "refusing to remove a non-remote-stop entry: ${ENTRY_LINK}"
+        [[ -L "$ENTRY_LINK" ]] || fail "refusing to remove a non-agent-control-bridge entry: ${ENTRY_LINK}"
         verify_entry
         rm "$ENTRY_LINK"
     fi
     rm -rf "$STATE_DIR"
-    printf 'uninstalled remote-stop; restart OpenCode to unload it\n'
+    printf 'uninstalled agent-control-bridge; restart OpenCode to unload it\n'
 }
 
 case "${1:-install}" in
