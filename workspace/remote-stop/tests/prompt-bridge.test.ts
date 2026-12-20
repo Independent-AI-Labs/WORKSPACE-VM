@@ -90,6 +90,40 @@ test("prompt store tracks events and replaces stale session entries", () => {
   assert.equal(replaced.permissions.length, 0);
 });
 
+test("prompt store normalizes v2 permission events", () => {
+  const store = new PromptStore();
+  store.recordEvent("/work", {
+    type: "permission.v2.asked",
+    properties: {
+      id: "perm_v2",
+      sessionID: "ses_v2",
+      action: "external_directory",
+      resources: ["/work/*"],
+      save: ["/work/*"],
+    },
+  });
+  store.recordEvent("/work", {
+    type: "question.v2.asked",
+    properties: { id: "q_v2", sessionID: "ses_v2", questions: [{ question: "ok?" }] },
+  });
+  const listed = store.list("/work", "ses_v2");
+  assert.equal(listed.permissions.length, 1);
+  assert.equal(listed.permissions[0]?.permission, "external_directory");
+  assert.deepEqual(listed.permissions[0]?.patterns, ["/work/*"]);
+  assert.deepEqual(listed.permissions[0]?.always, ["/work/*"]);
+  assert.equal(listed.questions.length, 1);
+  store.recordEvent("/work", {
+    type: "permission.v2.replied",
+    properties: { id: "perm_v2", sessionID: "ses_v2", requestID: "perm_v2", reply: "once" },
+  });
+  assert.equal(store.list("/work", "ses_v2").permissions.length, 0);
+  store.recordEvent("/work", {
+    type: "question.v2.rejected",
+    properties: { id: "q_v2", sessionID: "ses_v2", requestID: "q_v2" },
+  });
+  assert.deepEqual(store.list("/work", "ses_v2").rejectedQuestionIds, ["q_v2"]);
+});
+
 test("socket lists and dispatches pending permission and question prompts", async () => {
   const base = await mkdtemp(join(tmpdir(), "remote-stop-prompts-"));
   const work = join(base, "work");

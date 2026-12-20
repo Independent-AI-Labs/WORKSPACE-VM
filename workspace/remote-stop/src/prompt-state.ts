@@ -77,24 +77,41 @@ export class PromptStore {
     const payload = payloadRecord(properties);
     const id = promptID(payload) ?? promptID(properties);
     const session = sessionID(payload) ?? sessionID(properties);
+    const type = event.type.replace(".v2.", ".");
     const current = this.directory(directory);
-    if (event.type === "permission.asked" && id !== undefined && session !== undefined) {
-      current.permissions.set(key(id), normalizePrompt(payload, properties, id, session));
+    if (type === "permission.asked" && id !== undefined && session !== undefined) {
+      const normalized = event.type === "permission.v2.asked"
+        ? {
+            ...payload,
+            permission: stringField(payload, "permission") ?? stringField(payload, "action") ?? "",
+            patterns: Array.isArray(payload.patterns)
+              ? payload.patterns
+              : Array.isArray(payload.resources)
+                ? payload.resources
+                : [],
+            always: Array.isArray(payload.always)
+              ? payload.always
+              : Array.isArray(payload.save)
+                ? payload.save
+                : [],
+          }
+        : payload;
+      current.permissions.set(key(id), normalizePrompt(normalized, properties, id, session));
       return;
     }
-    if (event.type === "question.asked" && id !== undefined && session !== undefined) {
+    if (type === "question.asked" && id !== undefined && session !== undefined) {
       current.questions.set(key(id), normalizePrompt(payload, properties, id, session));
       current.rejectedQuestions.delete(key(id));
       return;
     }
-    if (event.type === "permission.replied" && id !== undefined) {
+    if (type === "permission.replied" && id !== undefined) {
       current.permissions.delete(key(id));
       return;
     }
-    if ((event.type === "question.replied" || event.type === "question.rejected") && id !== undefined) {
+    if ((type === "question.replied" || type === "question.rejected") && id !== undefined) {
       const existing = current.questions.get(key(id));
       current.questions.delete(key(id));
-      if (event.type === "question.rejected") {
+      if (type === "question.rejected") {
         const rejectedSession = session ?? (existing === undefined ? undefined : sessionID(existing));
         if (rejectedSession !== undefined) {
           current.rejectedQuestions.set(key(id), rejectedSession);
@@ -104,7 +121,7 @@ export class PromptStore {
       }
       return;
     }
-    if ((event.type === "session.aborted" || event.type === "session.error") && session !== undefined) {
+    if ((type === "session.aborted" || type === "session.error") && session !== undefined) {
       this.clearSession(directory, session);
     }
   }
