@@ -27,8 +27,8 @@
         "assistantID": "msg_179ea128b002jPbF5y1q7N7l5o",
         "decisionID": "1793046750416-e3f211702242"
       },
-      "expectedDecision": "AGENT_CONTINUING",
-      "expectedReason": "WORK_REMAINS",
+      "expectedDecision": "AGENT_COMPLETE",
+      "expectedReason": "WORK_COMPLETE",
       "labelSource": "suite",
       "hash": "fd00715e420b118b20dcfd11357c0232545b782fdec0204a1c02352e2b97df7c",
       "transcript": "transcripts/00d5f1044baba779082ae4c74c98d889946ae0367484417fa837b96e216de07b.json",
@@ -574,8 +574,8 @@
         "assistantID": "msg_1974fe7e6001aIkfnDEUXlm8zh",
         "decisionID": "1793539981224-6effada29ae8"
       },
-      "expectedDecision": "AGENT_CONTINUING",
-      "expectedReason": "WORK_REMAINS",
+      "expectedDecision": "AGENT_COMPLETE",
+      "expectedReason": "WORK_COMPLETE",
       "labelSource": "suite",
       "hash": "88f00c8e6d9d1ee184144e2bd9c7ad4ee7e22d0b67bd2caa791789fdfb2ed5f9",
       "transcript": "transcripts/66b0087452339013a148c8863f598bb9b0dcd43145979f318fdd2c4b4e8ac9bb.json",
@@ -752,8 +752,8 @@
         "assistantID": "msg_146756808001zGNX5MvWb4lGj3",
         "decisionID": "1792183468933-63d049b56383"
       },
-      "expectedDecision": "AGENT_CONTINUING",
-      "expectedReason": "WORK_REMAINS",
+      "expectedDecision": "AGENT_COMPLETE",
+      "expectedReason": "WORK_COMPLETE",
       "labelSource": "suite",
       "hash": "6304a48e35f28a05fec8d63bb4a22b9f1afcfede7106810942af03a4c5b67e3e",
       "transcript": "transcripts/891889c0f3e64ea8fde7c3cd1b18b8f3b887f82e9e971c5ec5aae27a11dfb66f.json",

@@ -151,6 +151,7 @@ export function fitPrompts(prompts: readonly string[], limit: number): string[] 
 
 function collectPrompts(
   anchor: MessageFact | undefined,
+  messages: readonly MessageFact[],
   byID: ReadonlyMap<string, MessageFact>,
   visited: Set<string>,
 ): string[] {
@@ -164,9 +165,30 @@ function collectPrompts(
       const text = assistantText(current).trim();
       promptsNewestFirst.push(text.length > 0 ? text : EMPTY_USER_PROMPT);
     }
-    current = parentOf(current, byID);
+    const parent = parentOf(current, byID);
+    // A moderator-injected message is stored as a session root, so the chain
+    // ends there; the conversation it continued is the earlier session history.
+    if (parent === undefined && current.info.role === "user" && skipped(current)) {
+      current = precedingRealUser(current, messages, visited);
+      continue;
+    }
+    current = parent;
   }
   return promptsNewestFirst.reverse();
+}
+
+function precedingRealUser(
+  from: MessageFact,
+  messages: readonly MessageFact[],
+  visited: ReadonlySet<string>,
+): MessageFact | undefined {
+  const start = messages.findIndex((message) => message.info.id === from.info.id);
+  for (let index = start - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message === undefined || visited.has(message.info.id ?? "")) continue;
+    if (message.info.role === "user" && !skipped(message)) return message;
+  }
+  return undefined;
 }
 
 function collectAssistants(
@@ -195,7 +217,7 @@ export function selectWindow(
 ): { response: string; prompts: string[]; toolActivity: string[] } {
   const byID = new Map(messages.map((message) => [message.info.id ?? "", message]));
   const assistants = collectAssistants(assistant, byID);
-  const prompts = collectPrompts(promptAnchor ?? assistant, byID, new Set<string>());
+  const prompts = collectPrompts(promptAnchor ?? assistant, messages, byID, new Set<string>());
   const toolActivity: string[] = [];
   for (const message of assistants) {
     for (const part of [...message.parts].reverse()) {
