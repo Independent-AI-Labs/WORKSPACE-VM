@@ -13,9 +13,8 @@ oc_wrapper_session_arg() {
 oc_wrapper_ensure_router() {
     local opencode="$1"
     local node_bin
-    node_bin="$(dirname "$opencode")/node"
-    if [[ ! -x "$node_bin" ]]; then
-        printf 'oc: node must live beside opencode at %s\n' "$node_bin" >&2
+    if ! node_bin="$(command -v node)"; then
+        printf 'oc: node is required to run the session router\n' >&2
         return 1
     fi
     local db="${OPENCODE_DB:-opencode.db}"
