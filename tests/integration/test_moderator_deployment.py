@@ -27,6 +27,9 @@ def test_moderator_installer_owns_the_single_plugin():
     assert "assert_no_agentci" in installer
     assert "options.json" in installer
     assert "userNote" in installer
+    assert 'TUI_LINK="${TUI_DIR}/moderator-tui.js"' in installer
+    assert 'OLD_TUI_LINK="${PLUGIN_DIR}/moderator-tui.js"' in installer
+    assert '"$OLD_TUI_LINK" remove' in installer
 
 
 def test_moderator_user_note_exists():

@@ -19,11 +19,13 @@ CONFIG_FILE="${CONFIG_ROOT}/moderator/config.json"
 PRIOR_MODELS_FILE="${CONFIG_ROOT}/moderator/models.json"
 SAFE_FILE="${CONFIG_ROOT}/moderator/safe-directories.yaml"
 PLUGIN_DIR="${CONFIG_ROOT}/plugins"
+TUI_DIR="${CONFIG_ROOT}/tui-plugins"
 STATE_DIR="${PLUGIN_DIR}/.moderator"
 RELEASES_DIR="${STATE_DIR}/releases"
 CURRENT_LINK="${STATE_DIR}/current"
 SERVER_LINK="${PLUGIN_DIR}/moderator.js"
-TUI_LINK="${PLUGIN_DIR}/moderator-tui.js"
+TUI_LINK="${TUI_DIR}/moderator-tui.js"
+OLD_TUI_LINK="${PLUGIN_DIR}/moderator-tui.js"
 
 fail() {
     printf 'install-moderator: %s\n' "$*" >&2
@@ -135,6 +137,11 @@ install() {
         [[ -L "$TUI_LINK" ]] || fail "refusing to replace a non-moderator entry: ${TUI_LINK}"
         verify_entry "$TUI_LINK" moderator-tui.js
     fi
+    if [[ -e "$OLD_TUI_LINK" || -L "$OLD_TUI_LINK" ]]; then
+        [[ -L "$OLD_TUI_LINK" ]] || fail "refusing to remove a non-moderator entry: ${OLD_TUI_LINK}"
+        verify_entry "$OLD_TUI_LINK" moderator-tui.js
+        rm "$OLD_TUI_LINK"
+    fi
     mkdir -p "$RELEASES_DIR"
     local stage release_id release
     stage="$(mktemp -d "${RELEASES_DIR}/.stage-XXXXXX")"
@@ -156,9 +163,12 @@ install() {
     mkdir -p "$PLUGIN_DIR"
     ln -s ".moderator/current/moderator.js" "${PLUGIN_DIR}/.entry-${release_id}.js"
     mv -Tf "${PLUGIN_DIR}/.entry-${release_id}.js" "$SERVER_LINK"
-    ln -s ".moderator/current/moderator-tui.js" "${PLUGIN_DIR}/.entry-tui-${release_id}.js"
-    mv -Tf "${PLUGIN_DIR}/.entry-tui-${release_id}.js" "$TUI_LINK"
+    mkdir -p "$TUI_DIR"
+    ln -s "../plugins/.moderator/current/moderator-tui.js" "${TUI_DIR}/.entry-tui-${release_id}.js"
+    mv -Tf "${TUI_DIR}/.entry-tui-${release_id}.js" "$TUI_LINK"
     mkdir -p "$CONFIG_ROOT"
+    node "${WORKSPACE_ROOT}/workspace/scripts/moderator_tui_config.mjs" "$TUI_CONFIG" "$OLD_TUI_LINK" remove \
+        || fail "failed to migrate moderator TUI plugin in ${TUI_CONFIG}"
     node "${WORKSPACE_ROOT}/workspace/scripts/moderator_tui_config.mjs" "$TUI_CONFIG" "$TUI_LINK" ensure \
         || fail "failed to register moderator TUI plugin in ${TUI_CONFIG}"
     trap - EXIT
@@ -229,9 +239,16 @@ uninstall() {
         verify_entry "$TUI_LINK" moderator-tui.js
         rm "$TUI_LINK"
     fi
+    if [[ -e "$OLD_TUI_LINK" || -L "$OLD_TUI_LINK" ]]; then
+        [[ -L "$OLD_TUI_LINK" ]] || fail "refusing to remove a non-moderator entry: ${OLD_TUI_LINK}"
+        verify_entry "$OLD_TUI_LINK" moderator-tui.js
+        rm "$OLD_TUI_LINK"
+    fi
     if [[ -f "$TUI_CONFIG" ]]; then
         node "${WORKSPACE_ROOT}/workspace/scripts/moderator_tui_config.mjs" "$TUI_CONFIG" "$TUI_LINK" remove \
             || fail "failed to remove moderator TUI plugin from ${TUI_CONFIG}"
+        node "${WORKSPACE_ROOT}/workspace/scripts/moderator_tui_config.mjs" "$TUI_CONFIG" "$OLD_TUI_LINK" remove \
+            || fail "failed to remove old moderator TUI plugin from ${TUI_CONFIG}"
     fi
     rm -rf "$STATE_DIR"
     printf 'uninstalled moderator; restart OpenCode to unload it\n'

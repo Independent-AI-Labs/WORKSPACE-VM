@@ -1525,7 +1525,11 @@ completion phases or continuation.
 
 The installer registers the absolute `moderator-tui.js` path in
 `$XDG_CONFIG_HOME/opencode/tui.json`. TUI plugins have no directory
-auto-discovery; without this entry the TUI plugin never loads.
+auto-discovery; without this entry the TUI plugin never loads. The TUI bundle
+lives under `$XDG_CONFIG_HOME/opencode/tui-plugins/` because OpenCode loads
+files directly under `plugin/` and `plugins/` as server plugins; a TUI bundle
+there is imported by the server, which has no Solid runtime. The installer
+removes an old `plugins/moderator-tui.js` link and its `tui.json` entry.
 
 The TUI plugin registers the `sidebar_title` host slot. It does not register a
 second `sidebar_content` section and does not replace `session_prompt`,
