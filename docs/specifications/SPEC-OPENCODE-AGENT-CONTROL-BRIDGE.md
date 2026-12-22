@@ -2,8 +2,14 @@
 
 **Document ID:** WS-SPEC-OPENCODE-AGENT-CONTROL-BRIDGE-v1.0
 **Date:** 2026-12-19
-**Status:** Active - implemented in `workspace/agent-control-bridge/` (`d4228ae`, `9a243c9`) and WORKSPACE-PORTAL `app/lib/oc/agent-control-bridge.ts`
+**Status:** Superseded by [SPEC-OPENCODE-SESSION-OWNERS](SPEC-OPENCODE-SESSION-OWNERS.md) - bare-TUI support only
 **Type:** Specification
+
+> Superseded 2026-12-21. The target implementation is
+> [SPEC-OPENCODE-SESSION-OWNERS](SPEC-OPENCODE-SESSION-OWNERS.md): detached
+> per-session `opencode serve` owners, a native HTTP/SSE session router, and
+> TUI attach. Socket abort/close escalation and prompt bridge code are
+> deprecated and must not gain new features.
 
 ## 1. Purpose
 

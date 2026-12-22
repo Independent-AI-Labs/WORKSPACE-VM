@@ -55,12 +55,29 @@ def test_credentials_api_rejected(
 
 def test_web_ui_writes_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     scripts: list[str] = []
+    copied: list[tuple[Path, str]] = []
     monkeypatch.setattr(gc, "_ssh", lambda _p, _k, script: scripts.append(script))
+    monkeypatch.setattr(
+        gc,
+        "_copy_file",
+        lambda _p, _k, source, destination: copied.append((source, destination)),
+    )
     (tmp_path / "password").write_text("secret\n")
     cfg = _config(tmp_path, web_ui=True)
     gc.apply_guest_config(cfg, tmp_path, ssh_port=55222)
     assert "opencode.service" in "\n".join(scripts)
     assert "OPENCODE_SERVER_PASSWORD=secret" in "\n".join(scripts)
+    assert "oc-session-router.mjs serve --db opencode.db" in "\n".join(scripts)
+    assert "bin/opencode web" not in "\n".join(scripts)
+    assert copied == [
+        (
+            gc.find_workspace_root()
+            / "workspace"
+            / "scripts"
+            / "oc-session-router.mjs",
+            "/opt/workspace/workspace/scripts/oc-session-router.mjs",
+        )
+    ]
 
 
 def test_openvpn_writes_service(

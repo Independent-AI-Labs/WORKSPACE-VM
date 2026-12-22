@@ -11,6 +11,8 @@ interface RawTransport {
   }): Promise<unknown>;
 }
 
+export type PromptApiVersion = 1 | 2;
+
 export interface AgentControlClient {
   session: {
     abort(input: {
@@ -29,7 +31,7 @@ export interface AgentControlClient {
   permission?: {
     list?(input: { query: { directory: string } }): Promise<unknown>;
     reply?(input: {
-      path: { id: string };
+      path: { requestID: string };
       query: { directory: string };
       body: { reply: string };
     }): Promise<unknown>;
@@ -42,12 +44,12 @@ export interface AgentControlClient {
   question?: {
     list?(input: { query: { directory: string } }): Promise<unknown>;
     reply?(input: {
-      path: { id: string };
+      path: { requestID: string };
       query: { directory: string };
       body: { answers: unknown };
     }): Promise<unknown>;
     reject?(input: {
-      path: { id: string };
+      path: { requestID: string };
       query: { directory: string };
     }): Promise<unknown>;
   };
@@ -243,11 +245,33 @@ export async function replyPermission(
   reply: string,
   timeoutMs: number,
   sessionID?: string,
+  version: PromptApiVersion = 1,
 ): Promise<void> {
+  if (client._client?.post !== undefined) {
+    const request =
+      version === 2
+        ? rawPost(client, {
+            url: "/api/session/{sessionID}/permission/{requestID}/reply",
+            path: { sessionID: requireSession(sessionID, "permission reply"), requestID },
+            query: { directory },
+            body: { reply },
+          })
+        : rawPost(client, {
+            url: "/permission/{requestID}/reply",
+            path: { requestID },
+            query: { directory },
+            body: { reply },
+          });
+    await withTimeout(request, timeoutMs, "permission reply");
+    return;
+  }
+  if (version === 2) {
+    throw new Error("plugin client has no raw post operation for v2 permission reply");
+  }
   if (client.permission?.reply !== undefined) {
     await withTimeout(
       client.permission.reply({
-        path: { id: requestID },
+        path: { requestID },
         query: { directory },
         body: { reply },
       }),
@@ -256,28 +280,29 @@ export async function replyPermission(
     );
     return;
   }
-  const v1 = client.permission?.postSessionIdPermissionsPermissionId;
-  const raw = client._client?.post;
-  if (v1 === undefined && raw === undefined) {
+  const sessionPermissionReply = client.permission?.postSessionIdPermissionsPermissionId;
+  if (sessionPermissionReply === undefined) {
     throw new Error("plugin client has no permission reply operation");
   }
   if (sessionID === undefined) {
     throw new Error("permission reply requires a session id");
   }
-  const request =
-    v1 !== undefined
-      ? v1({
-          path: { id: sessionID, permissionID: requestID },
-          query: { directory },
-          body: { response: reply },
-        })
-      : rawPost(client, {
-          url: "/session/{id}/permissions/{permissionID}",
-          path: { id: sessionID, permissionID: requestID },
-          query: { directory },
-          body: { response: reply },
-        });
-  await withTimeout(request, timeoutMs, "permission reply");
+  await withTimeout(
+    sessionPermissionReply({
+      path: { id: sessionID, permissionID: requestID },
+      query: { directory },
+      body: { response: reply },
+    }),
+    timeoutMs,
+    "permission reply",
+  );
+}
+
+function requireSession(sessionID: string | undefined, label: string): string {
+  if (sessionID === undefined || sessionID.length === 0) {
+    throw new Error(`${label} requires a session id`);
+  }
+  return sessionID;
 }
 
 export async function replyQuestion(
@@ -286,11 +311,34 @@ export async function replyQuestion(
   directory: string,
   answers: unknown,
   timeoutMs: number,
+  sessionID?: string,
+  version: PromptApiVersion = 1,
 ): Promise<void> {
+  if (client._client?.post !== undefined) {
+    const request =
+      version === 2
+        ? rawPost(client, {
+            url: "/api/session/{sessionID}/question/{requestID}/reply",
+            path: { sessionID: requireSession(sessionID, "question reply"), requestID },
+            query: { directory },
+            body: { answers },
+          })
+        : rawPost(client, {
+            url: "/question/{requestID}/reply",
+            path: { requestID },
+            query: { directory },
+            body: { answers },
+          });
+    await withTimeout(request, timeoutMs, "question reply");
+    return;
+  }
+  if (version === 2) {
+    throw new Error("plugin client has no raw post operation for v2 question reply");
+  }
   if (client.question?.reply !== undefined) {
     await withTimeout(
       client.question.reply({
-        path: { id: requestID },
+        path: { requestID },
         query: { directory },
         body: { answers },
       }),
@@ -299,19 +347,7 @@ export async function replyQuestion(
     );
     return;
   }
-  if (client._client?.post === undefined) {
-    throw new Error("plugin client has no question reply operation");
-  }
-  await withTimeout(
-    rawPost(client, {
-      url: "/question/{requestID}/reply",
-      path: { requestID },
-      query: { directory },
-      body: { answers },
-    }),
-    timeoutMs,
-    "question reply",
-  );
+  throw new Error("plugin client has no question reply operation");
 }
 
 export async function rejectQuestion(
@@ -319,11 +355,32 @@ export async function rejectQuestion(
   requestID: string,
   directory: string,
   timeoutMs: number,
+  sessionID?: string,
+  version: PromptApiVersion = 1,
 ): Promise<void> {
+  if (client._client?.post !== undefined) {
+    const request =
+      version === 2
+        ? rawPost(client, {
+            url: "/api/session/{sessionID}/question/{requestID}/reject",
+            path: { sessionID: requireSession(sessionID, "question reject"), requestID },
+            query: { directory },
+          })
+        : rawPost(client, {
+            url: "/question/{requestID}/reject",
+            path: { requestID },
+            query: { directory },
+          });
+    await withTimeout(request, timeoutMs, "question reject");
+    return;
+  }
+  if (version === 2) {
+    throw new Error("plugin client has no raw post operation for v2 question reject");
+  }
   if (client.question?.reject !== undefined) {
     await withTimeout(
       client.question.reject({
-        path: { id: requestID },
+        path: { requestID },
         query: { directory },
       }),
       timeoutMs,
@@ -331,18 +388,7 @@ export async function rejectQuestion(
     );
     return;
   }
-  if (client._client?.post === undefined) {
-    throw new Error("plugin client has no question reject operation");
-  }
-  await withTimeout(
-    rawPost(client, {
-      url: "/question/{requestID}/reject",
-      path: { requestID },
-      query: { directory },
-    }),
-    timeoutMs,
-    "question reject",
-  );
+  throw new Error("plugin client has no question reject operation");
 }
 
 export function errorReason(error: unknown): StopErrorReason {

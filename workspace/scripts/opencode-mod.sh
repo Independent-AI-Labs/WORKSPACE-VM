@@ -11,7 +11,7 @@ oc_wrapper_set_mod() {
 }
 
 oc_wrapper_run_mod() {
-    local sid="$1" force="$2" opencode="$3"
+    local sid="$1" force="$2" opencode="$3" original_pwd="$4"
     unset AGENTCI_RUN_MOD AGENTCI_RUN_MOD_SESSION AGENTCI_RUN_MOD_FORCE
     export AGENTCI_RUN_MOD=1
     export AGENTCI_RUN_MOD_SESSION="$sid"
@@ -21,12 +21,14 @@ oc_wrapper_run_mod() {
     else
         printf '[oc] run-mod: replaying the last moderation decision for %s\n' "$sid" >&2
     fi
-    exec "$opencode" --session "$sid"
+    local router_url
+    router_url="$(oc_wrapper_ensure_router "$opencode")"
+    exec "$opencode" attach "$router_url" --dir "$original_pwd" --session "$sid"
 }
 
 oc_wrapper_finish_run_mod() {
-    local force="$1" opencode="$2" resume_sid="$3"
-    shift 3
+    local force="$1" opencode="$2" original_pwd="$3" resume_sid="$4"
+    shift 4
     local run_mod_sid="" _run_mod_arg
     for _run_mod_arg in "$@"; do
         if [[ "$_run_mod_arg" =~ ^ses_[A-Za-z0-9]+$ ]]; then
@@ -37,7 +39,7 @@ oc_wrapper_finish_run_mod() {
         fi
     done
     if [[ -n "$run_mod_sid" ]]; then
-        oc_wrapper_run_mod "$run_mod_sid" "$force" "$opencode"
+        oc_wrapper_run_mod "$run_mod_sid" "$force" "$opencode" "$original_pwd"
         return $?
     fi
     if [[ -z "$resume_sid" ]]; then
@@ -47,5 +49,5 @@ oc_wrapper_finish_run_mod() {
         echo "oc: --run-mod requires a session id" >&2
         return 2
     fi
-    oc_wrapper_run_mod "$resume_sid" "$force" "$opencode"
+    oc_wrapper_run_mod "$resume_sid" "$force" "$opencode" "$original_pwd"
 }

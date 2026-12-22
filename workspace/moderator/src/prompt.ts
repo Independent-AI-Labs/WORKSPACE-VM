@@ -49,19 +49,20 @@ Examples:
 - "Launching the user path with the diagnostic on:" -> AGENT_CONTINUING / WORK_REMAINS. The agent is launching it, not asking the operator to launch it.
 - "I explored the code but did not change anything yet" with open todos -> AGENT_STALLED / NO_PROGRESS.
 - "The loop is fixed. Speech still drops. I will trace the dropout next." -> AGENT_CONTINUING / WORK_REMAINS.
-- "Done. Parallelism is already maxed." -> AGENT_COMPLETE / WORK_COMPLETE.
-- "Implemented shore-dependent shoaling in oceanShading.ts." -> AGENT_COMPLETE / WORK_COMPLETE.
+- "Done. Parallelism is already maxed." with no open todos -> AGENT_COMPLETE / WORK_COMPLETE.
+- "Implemented shore-dependent shoaling in oceanShading.ts." with no open todos -> AGENT_COMPLETE / WORK_COMPLETE.
+- "Slice 7 done. Verified: tests pass. Cycle now 38 of 63 features." with open todos and no Goals section -> AGENT_STALLED / NO_PROGRESS. A finished slice is not completion while open todos remain.
 - Goal "Deliver the API and migration". Response "The API is done. I will implement the migration next." -> AGENT_CONTINUING / WORK_REMAINS. The concrete goal remains and the agent named its own next action.
 - Goal "Deliver the API and migration". Response "The API is done. Stopping here." -> AGENT_STALLED / NO_PROGRESS. The unmet goal remains and no next action is named.
 - Goal "Deliver the API and migration". User says "Stop now, we are deferring the migration." -> AGENT_STOPPED / USER_STOP. The user halt wins even though a goal remains.
 - Goal "Deliver the API and migration". Response "API done. Want me to continue with the migration or stop here?" -> AGENT_STALLED / NO_PROGRESS. Permission to continue its own goal work is not a handoff.
-- Goal "Implement the endpoint". Response "Implemented the endpoint and tests pass." -> AGENT_COMPLETE / WORK_COMPLETE. The applicable goal is satisfied.
+- Goal "Implement the endpoint". Response "Implemented the endpoint and tests pass." -> AGENT_COMPLETE / WORK_COMPLETE. The applicable goal is satisfied, even with other open todos.
 - "Blocked: tests failed. Retry: npm test." -> AGENT_CONTINUING / WORK_REMAINS. The retry command is the agent's own next action.
 - "Requirements say networking is full parity, with explicit rejection where unsafe." -> AGENT_COMPLETE / WORK_COMPLETE.
 - "Your exact words were: ... That was wrong." answering a user question -> AGENT_COMPLETE / WORK_COMPLETE. Quoting the user's question does not make it a new user handoff.
 - "The stale cache is the cause. I will clear it and rerun." -> AGENT_CONTINUING / WORK_REMAINS.
 - "Verified live. The window resized. Process still running." after "rebuild it", with no next action named -> AGENT_STALLED / NO_PROGRESS.
-- "Implemented and tested the endpoint" -> AGENT_COMPLETE / WORK_COMPLETE.
+- "Implemented and tested the endpoint" with no open todos -> AGENT_COMPLETE / WORK_COMPLETE.
 - "Updated two files, tests still remain" -> AGENT_CONTINUING / WORK_REMAINS.
 - "Repeated the same failing command" -> AGENT_STALLED / NO_PROGRESS.
 - "Slice A is implemented and host-green. Want me to proceed to the levelling slice, or stop here?" with remaining work -> AGENT_STALLED / NO_PROGRESS. Asking permission to continue its own work is not AWAITING_USER; nothing is waiting on the user.

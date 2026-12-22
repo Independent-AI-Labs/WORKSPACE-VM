@@ -46,10 +46,10 @@ test("v1 client prompt operations use raw transport fallback", async () => {
   assert.deepEqual(calls[1], { method: "get", url: "/question", query: { directory: "/tmp/work" } });
   assert.deepEqual(calls[2], {
     method: "post",
-    url: "/session/{id}/permissions/{permissionID}",
-    path: { id: "ses_abc", permissionID: "perm_1" },
+    url: "/permission/{requestID}/reply",
+    path: { requestID: "perm_1" },
     query: { directory: "/tmp/work" },
-    body: { response: "once" },
+    body: { reply: "once" },
     headers: { "Content-Type": "application/json" },
   });
   assert.deepEqual(calls[3], {
@@ -67,6 +67,88 @@ test("v1 client prompt operations use raw transport fallback", async () => {
     query: { directory: "/tmp/work" },
     headers: { "Content-Type": "application/json" },
   });
+});
+
+test("v2 prompt replies use session-scoped endpoints", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const base = client();
+  base._client = {
+    post: async (input) => {
+      calls.push({ method: "post", ...input });
+      return { data: true };
+    },
+  };
+  await replyPermission(base, "perm_2", "/tmp/work", "always", 100, "ses_2", 2);
+  await replyQuestion(base, "que_2", "/tmp/work", [["no"]], 100, "ses_2", 2);
+  await rejectQuestion(base, "que_2", "/tmp/work", 100, "ses_2", 2);
+  assert.deepEqual(calls, [
+    {
+      method: "post",
+      url: "/api/session/{sessionID}/permission/{requestID}/reply",
+      path: { sessionID: "ses_2", requestID: "perm_2" },
+      query: { directory: "/tmp/work" },
+      body: { reply: "always" },
+      headers: { "Content-Type": "application/json" },
+    },
+    {
+      method: "post",
+      url: "/api/session/{sessionID}/question/{requestID}/reply",
+      path: { sessionID: "ses_2", requestID: "que_2" },
+      query: { directory: "/tmp/work" },
+      body: { answers: [["no"]] },
+      headers: { "Content-Type": "application/json" },
+    },
+    {
+      method: "post",
+      url: "/api/session/{sessionID}/question/{requestID}/reject",
+      path: { sessionID: "ses_2", requestID: "que_2" },
+      query: { directory: "/tmp/work" },
+      headers: { "Content-Type": "application/json" },
+    },
+  ]);
+});
+
+test("sdk prompt replies pass requestID in the path", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  const base = client();
+  base.permission = {
+    reply: async (input) => {
+      calls.push({ op: "permission", ...input });
+      return { data: true };
+    },
+  };
+  base.question = {
+    reply: async (input) => {
+      calls.push({ op: "question-reply", ...input });
+      return { data: true };
+    },
+    reject: async (input) => {
+      calls.push({ op: "question-reject", ...input });
+      return { data: true };
+    },
+  };
+  await replyPermission(base, "perm_1", "/tmp/work", "once", 100, "ses_abc");
+  await replyQuestion(base, "que_1", "/tmp/work", [["yes"]], 100);
+  await rejectQuestion(base, "que_1", "/tmp/work", 100);
+  assert.deepEqual(calls, [
+    {
+      op: "permission",
+      path: { requestID: "perm_1" },
+      query: { directory: "/tmp/work" },
+      body: { reply: "once" },
+    },
+    {
+      op: "question-reply",
+      path: { requestID: "que_1" },
+      query: { directory: "/tmp/work" },
+      body: { answers: [["yes"]] },
+    },
+    {
+      op: "question-reject",
+      path: { requestID: "que_1" },
+      query: { directory: "/tmp/work" },
+    },
+  ]);
 });
 
 test("withTimeout rejects with a stop timeout error", async () => {

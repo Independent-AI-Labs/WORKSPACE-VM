@@ -42,7 +42,7 @@ function bridgeClient(events: string[]): AgentControlClient {
         return { data: [{ id: "perm_1", sessionID: "ses_prompt", permission: "question" }] };
       },
       reply: async (input) => {
-        events.push(`permission-reply:${input.path.id}:${input.query.directory}:${input.body.reply}`);
+        events.push(`permission-reply:${input.path.requestID}:${input.query.directory}:${input.body.reply}`);
         return { data: true };
       },
     },
@@ -52,11 +52,11 @@ function bridgeClient(events: string[]): AgentControlClient {
         return { data: [{ id: "q_1", sessionID: "ses_prompt", questions: [] }] };
       },
       reply: async (input) => {
-        events.push(`question-reply:${input.path.id}:${JSON.stringify(input.body.answers)}`);
+        events.push(`question-reply:${input.path.requestID}:${JSON.stringify(input.body.answers)}`);
         return { data: true };
       },
       reject: async (input) => {
-        events.push(`question-reject:${input.path.id}:${input.query.directory}`);
+        events.push(`question-reject:${input.path.requestID}:${input.query.directory}`);
         return { data: true };
       },
     },
@@ -112,6 +112,11 @@ test("prompt store normalizes v2 permission events", () => {
   assert.deepEqual(listed.permissions[0]?.patterns, ["/work/*"]);
   assert.deepEqual(listed.permissions[0]?.always, ["/work/*"]);
   assert.equal(listed.questions.length, 1);
+  assert.equal(store.versionOf("/work", "perm_v2"), 2);
+  assert.equal(store.versionOf("/work", "q_v2"), 2);
+  const afterList = store.replaceAllList("/work", [], []);
+  assert.equal(afterList.permissions.length, 1);
+  assert.equal(afterList.questions.length, 1);
   store.recordEvent("/work", {
     type: "permission.v2.replied",
     properties: { id: "perm_v2", sessionID: "ses_v2", requestID: "perm_v2", reply: "once" },

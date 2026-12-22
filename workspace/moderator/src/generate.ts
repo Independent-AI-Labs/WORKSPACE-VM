@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { join } from "node:path";
 import { readOpenCodeConfig } from "./config.ts";
 import type { ReasoningEffort } from "./moderator-config.ts";
 
@@ -84,9 +84,13 @@ export function classificationHeaders(
   };
 }
 
-const here = dirname(fileURLToPath(import.meta.url));
-const workspaceRoot = process.env.WORKSPACE_ROOT;
-const llmRoot = workspaceRoot ? join(workspaceRoot, "projects/opencode/packages/llm") : join(here, "../../../projects/opencode/packages/llm");
+function llmRoot(): string {
+  const workspaceRoot = process.env.WORKSPACE_ROOT;
+  if (workspaceRoot === undefined || workspaceRoot.length === 0) {
+    throw new Error("moderator requires WORKSPACE_ROOT to locate projects/opencode/packages/llm; export WORKSPACE_ROOT to the workspace root in the OpenCode environment");
+  }
+  return join(workspaceRoot, "projects/opencode/packages/llm");
+}
 
 export async function generateWithLLM(call: GenerateCall): Promise<GenerateResult> {
   if (call.signal?.aborted === true) throw new Error("moderator classification was cancelled");
@@ -200,12 +204,13 @@ interface LlmApi {
 }
 
 async function loadApi(): Promise<LlmApi> {
-  const require = createRequire(join(llmRoot, "package.json"));
+  const root = llmRoot();
+  const require = createRequire(join(root, "package.json"));
   const effect = await import(pathToFileURL(require.resolve("effect")).href);
-  const llm = await import(pathToFileURL(join(llmRoot, "src/index.ts")).href);
-  const compatible = await import(pathToFileURL(join(llmRoot, "src/protocols/openai-compatible-chat.ts")).href);
-  const auth = await import(pathToFileURL(join(llmRoot, "src/route/auth.ts")).href);
-  const executor = await import(pathToFileURL(join(llmRoot, "src/route/executor.ts")).href);
+  const llm = await import(pathToFileURL(join(root, "src/index.ts")).href);
+  const compatible = await import(pathToFileURL(join(root, "src/protocols/openai-compatible-chat.ts")).href);
+  const auth = await import(pathToFileURL(join(root, "src/route/auth.ts")).href);
+  const executor = await import(pathToFileURL(join(root, "src/route/executor.ts")).href);
   return {
     Effect: effect.Effect,
     LLM: llm.LLM,

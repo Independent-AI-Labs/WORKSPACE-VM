@@ -1,6 +1,6 @@
 import { rm } from "node:fs/promises";
 import { appendDecision, persistState, restoreState, sessionDirectory } from "./audit.ts";
-import { contextRetryToast, failClosed, messageID, record, toast, traceLine } from "./adapter-support.ts";
+import { contextRetryToast, failClosed, messageID, record, sleep, toast, traceLine, withTimeout } from "./adapter-support.ts";
 import { requireData } from "./client-read.ts";
 import { classify } from "./classifier.ts";
 import { runAlignment } from "./alignment.ts";
@@ -110,7 +110,10 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     const snapshot = await restoreState(sessionDirectory(sessionID));
     if (snapshot !== null) {
       if (!isValidState(snapshot)) throw new Error("moderator state snapshot is invalid");
-      session.state = normalizeRestoredState(snapshot);
+      const normalized = normalizeRestoredState(snapshot);
+      session.state = snapshot.pendingContext !== null
+        ? { ...normalized, phase: "OBSERVING", inflightAssistantID: snapshot.inflightAssistantID, pendingContext: snapshot.pendingContext }
+        : normalized;
     }
     session.restored = true;
   };
@@ -205,10 +208,10 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
 
   const perform = async (sessionID: string, session: Session, effect: Effect): Promise<ModerationEvent | null> => {
     if (effect.type === "WRITE_DECISION") return null;
-    if (session.cancelled) return null;
     if (effect.type === "LOAD_CONTEXT") return loadContext(sessionID, session);
     if (effect.type === "CLASSIFY") return classifyContext(sessionID, session);
     if (effect.type === "ALIGN_TASKS") return alignContext(sessionID, session);
+    if (session.cancelled) return null;
     if (effect.type === "WRITE_TRACE") {
       await writeTrace(sessionID, session, effect.verdict, undefined, effect.agentMode, effect.line, effect.withTodos === true, effect.alignment);
       return { type: "TRACE_PERSISTED" };
@@ -230,8 +233,14 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     return null;
   };
 
+  const loadTurn = async (sessionID: string) => withTimeout(
+    loadSessionTurn(input.client, sessionID, goalsRoot, config.limits.goalBytes),
+    config.timeouts.classifierMs,
+    "moderator session load timed out",
+  );
+
   const loadContext = async (sessionID: string, session: Session): Promise<ModerationEvent> => {
-    const { messages, todos, goals, identity } = await loadSessionTurn(input.client, sessionID, goalsRoot, config.limits.goalBytes);
+    const { messages, todos, goals, identity } = await loadTurn(sessionID);
     if (session.cancelled) return { type: "CANCELLED", reason: "user" };
     const loaded = buildContext(messages, todos, goals, identity, session, false, config);
     session.context = loaded;
@@ -245,7 +254,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     const abort = new AbortController();
     session.abort = abort;
     try {
-      const { messages, todos, goals, identity } = await loadSessionTurn(input.client, sessionID, goalsRoot, config.limits.goalBytes);
+      const { messages, todos, goals, identity } = await loadTurn(sessionID);
       const visible = session.replayInFlight ? messagesThroughAssistant(messages, context.turn.assistantID ?? undefined) : messages;
       const newest = newestModeratedAssistant(visible);
       if (newest?.info.id !== context.turn.assistantID) throw new Error("moderator classification target is no longer newest");
@@ -282,7 +291,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     const abort = new AbortController();
     session.abort = abort;
     try {
-      const { messages, todos, goals, directory, identity } = await loadSessionTurn(input.client, sessionID, goalsRoot, config.limits.goalBytes);
+      const { messages, todos, goals, directory, identity } = await loadTurn(sessionID);
       const visible = session.replayInFlight ? messagesThroughAssistant(messages, session.context?.turn.assistantID ?? undefined) : messages;
       const loaded = buildContext(visible, todos, goals, identity, session, false, config);
       if (abort.signal.aborted || session.cancelled || session.generation !== generation) return { type: "CANCELLED", reason: session.cancelled ? "user" : "superseded" };
@@ -419,7 +428,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
       const session = get(sessionID);
       if (session.replayInFlight) return;
       await ensureRestored(sessionID, session);
-      const { messages, todos, goals, identity } = await loadSessionTurn(input.client, sessionID, goalsRoot, config.limits.goalBytes);
+      const { messages, todos, goals, identity } = await loadTurn(sessionID);
       if (isAbortedAssistant(newestModeratedAssistant(messages))) {
         cancelSession(sessionID, "user");
         return;
@@ -491,10 +500,6 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
       if (typeof hookInput.sessionID === "string") enqueue(hookInput.sessionID, { type: "COMPACTION_COMPLETED" });
     },
   };
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => { setTimeout(resolve, ms); });
 }
 
 export type { ClassifierCapture, ContextFact };

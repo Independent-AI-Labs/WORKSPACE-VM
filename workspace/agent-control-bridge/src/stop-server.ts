@@ -258,6 +258,7 @@ export async function startStopServer(options: StopServerOptions): Promise<StopS
     }
     if (request.op === "permission-reply") {
       try {
+        const version = prompts.versionOf(directory, request.requestID);
         await replyPermission(
           instance.client,
           request.requestID,
@@ -265,9 +266,10 @@ export async function startStopServer(options: StopServerOptions): Promise<StopS
           request.reply,
           timeoutMs,
           request.sessionID,
+          version,
         );
         prompts.removePermission(directory, request.requestID);
-        log(`permission reply ok pid=${options.pid} request=${request.requestID}`);
+        log(`permission reply ok pid=${options.pid} request=${request.requestID} version=${version}`);
         return { response: { ...base, ok: true } };
       } catch (error) {
         const reason = errorReason(error);
@@ -278,15 +280,18 @@ export async function startStopServer(options: StopServerOptions): Promise<StopS
     }
     if (request.op === "question-reply") {
       try {
+        const version = prompts.versionOf(directory, request.requestID);
         await replyQuestion(
           instance.client,
           request.requestID,
           directory,
           request.answers,
           timeoutMs,
+          request.sessionID,
+          version,
         );
         prompts.removeQuestion(directory, request.requestID);
-        log(`question reply ok pid=${options.pid} request=${request.requestID}`);
+        log(`question reply ok pid=${options.pid} request=${request.requestID} version=${version}`);
         return { response: { ...base, ok: true } };
       } catch (error) {
         const reason = errorReason(error);
@@ -297,9 +302,17 @@ export async function startStopServer(options: StopServerOptions): Promise<StopS
     }
     if (request.op === "question-reject") {
       try {
-        await rejectQuestion(instance.client, request.requestID, directory, timeoutMs);
+        const version = prompts.versionOf(directory, request.requestID);
+        await rejectQuestion(
+          instance.client,
+          request.requestID,
+          directory,
+          timeoutMs,
+          request.sessionID,
+          version,
+        );
         prompts.removeQuestion(directory, request.requestID, true, request.sessionID);
-        log(`question reject ok pid=${options.pid} request=${request.requestID}`);
+        log(`question reject ok pid=${options.pid} request=${request.requestID} version=${version}`);
         return { response: { ...base, ok: true } };
       } catch (error) {
         const reason = errorReason(error);

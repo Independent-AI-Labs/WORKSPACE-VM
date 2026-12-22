@@ -1795,6 +1795,19 @@
       "labelSource": "requirement-49",
       "hash": "5a85b2ba1f17f94783483bdb4515c1cd45512ae14890bd788f563245d3bfcc31",
       "transcript": "regressions/permission-to-continue-stalled.json"
+    },
+    {
+      "id": "sc2-open-todos-finished-slice",
+      "provenance": {
+        "sessionID": "ses_d71fb24cbffevSYhVyO1Ob76sX",
+        "assistantID": "msg_299e6b888001QfurBk580FuXZx",
+        "decisionID": null
+      },
+      "expectedDecision": "AGENT_STALLED",
+      "expectedReason": "NO_PROGRESS",
+      "labelSource": "operator",
+      "hash": "e8835e23332ddc4da9dea49c89017f86069d7c6f7ba42b1757768321df0929bf",
+      "transcript": "regressions/sc2-open-todos-finished-slice.json"
     }
   ]
 }

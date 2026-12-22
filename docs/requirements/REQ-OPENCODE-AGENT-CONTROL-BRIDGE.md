@@ -2,8 +2,12 @@
 
 **Document ID:** WS-REQ-OPENCODE-AGENT-CONTROL-BRIDGE-v1.0
 **Date:** 2026-12-19
-**Status:** Active - implemented in `workspace/agent-control-bridge/` (`d4228ae`, `9a243c9`) and WORKSPACE-PORTAL `app/lib/oc/agent-control-bridge.ts`
+**Status:** Superseded by [REQ-OPENCODE-SESSION-OWNERS](REQ-OPENCODE-SESSION-OWNERS.md) - retained only for bare TUIs without a session owner
 **Type:** Requirements
+
+> Superseded 2026-12-21. Normal OpenCode sessions use detached per-session
+> owners and the native HTTP/SSE session router. This bridge is not part of the
+> target path. Do not extend it.
 
 ## 1. Purpose
 

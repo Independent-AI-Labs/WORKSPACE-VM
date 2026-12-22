@@ -84,6 +84,12 @@ test("permission to continue own work is a stall, not a user handoff", () => {
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /Want me to proceed to the levelling slice, or stop here\?" with remaining work -> AGENT_STALLED \/ NO_PROGRESS/);
 });
 
+test("open todos block completion", () => {
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /with open todos and no Goals section -> AGENT_STALLED \/ NO_PROGRESS/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /A finished slice is not completion while open todos remain/);
+  assert.match(CLASSIFIER_SYSTEM_PROMPT, /The applicable goal is satisfied, even with other open todos/);
+});
+
 test("delivered work with caveats is complete and a verification source is not a handoff", () => {
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /A delivered result with caveats or unverified details is still complete when applicable goals are satisfied; caveats are not remaining work/);
   assert.match(CLASSIFIER_SYSTEM_PROMPT, /Work remains means open todos, an explicit not-done item for the current request, or an unmet concrete goal, not caveats about delivered work/);

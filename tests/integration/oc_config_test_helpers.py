@@ -1,7 +1,9 @@
 """Shared process helpers for OpenCode config deployment tests."""
 
+import contextlib
 import json
 import os
+import signal
 import subprocess
 from pathlib import Path
 
@@ -29,6 +31,7 @@ def _capture_binary(path: Path) -> Path:
     binary.write_text(
         "#!/bin/bash\n"
         "set -euo pipefail\n"
+        'if [[ "${1:-}" == "serve" ]]; then sleep 5; exit 0; fi\n'
         ': > "$OC_CAPTURE"\n'
         'printf "db:%s\\n" "${OPENCODE_DB-}" >> "$OC_CAPTURE"\n'
         'printf "config:%s\\n" "$OPENCODE_CONFIG_DIR" >> "$OC_CAPTURE"\n'
@@ -38,6 +41,25 @@ def _capture_binary(path: Path) -> Path:
     )
     binary.chmod(0o755)
     return binary
+
+
+def _stop_runtime_routers(runtime_dir: Path) -> None:
+    routers_file = runtime_dir / "workspace-oc-router" / "routers.json"
+    if not routers_file.is_file():
+        candidates = list(runtime_dir.glob("*/routers.json"))
+        routers_file = candidates[0] if candidates else routers_file
+    if not routers_file.is_file():
+        return
+    try:
+        data = json.loads(routers_file.read_text(encoding="utf-8"))
+        entries = data.get("entries", {})
+    except (OSError, json.JSONDecodeError):
+        return
+    for entry in entries.values():
+        pid = entry.get("pid")
+        if isinstance(pid, int):
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGTERM)
 
 
 def run_wrapper_result(
@@ -52,13 +74,15 @@ def run_wrapper_result(
     xdg_config = tmp_path / f"xdg-config-{name}"
     data = tmp_path / f"xdg-data-{name}"
     caller = tmp_path / f"caller-{name}"
-    for directory in (home, xdg_config, data, caller):
+    runtime = tmp_path / f"runtime-{name}"
+    for directory in (home, xdg_config, data, caller, runtime):
         directory.mkdir()
     env = {
         **os.environ,
         "HOME": str(home),
         "XDG_CONFIG_HOME": str(xdg_config),
         "XDG_DATA_HOME": str(data),
+        "XDG_RUNTIME_DIR": str(runtime),
         "OPENCODE_BINARY": str(_capture_binary(tmp_path / f"bin-{name}")),
         "OC_CAPTURE": str(tmp_path / f"capture-{name}"),
     }
@@ -68,7 +92,7 @@ def run_wrapper_result(
         env["OPENCODE_CONFIG_DIR"] = str(config_dir)
     if extra_env is not None:
         env.update(extra_env)
-    return subprocess.run(
+    result = subprocess.run(
         [str(wrapper), *args],
         cwd=caller,
         capture_output=True,
@@ -76,6 +100,8 @@ def run_wrapper_result(
         env=env,
         check=False,
     )
+    _stop_runtime_routers(runtime)
+    return result
 
 
 def run_wrapper(

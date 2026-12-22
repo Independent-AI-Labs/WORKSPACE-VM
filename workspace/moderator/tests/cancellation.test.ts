@@ -1,11 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createModeratorAdapter, type ModeratorClient } from "../src/adapter.ts";
 import { persistState, sessionDirectory } from "../src/audit.ts";
 import { createInitialState } from "../src/fsm.ts";
+import { DEFAULT_MODERATOR_CONFIG } from "../src/moderator-config.ts";
 import { ESCALATION_LIMIT, type MessageFact } from "../src/types.ts";
 
 function history(response: string): MessageFact[] {
@@ -216,5 +217,75 @@ test("user abort during continuation prevents promptAsync", async () => {
     assert.equal(value.promptCalls, 0);
     assert.equal(value.traces.length, 0);
     assert.equal(value.continuationParts.length, 0);
+  });
+});
+
+test("hung session load times out and the next cycle still classifies", async () => {
+  await withState(async () => {
+    const messages = history("done");
+    const value = harness(messages);
+    const baseMessages = value.client.session.messages;
+    let hang = true;
+    value.client.session.messages = async (input) => {
+      if (hang) await new Promise<void>(() => {});
+      return baseMessages(input);
+    };
+    const config = {
+      ...DEFAULT_MODERATOR_CONFIG,
+      timeouts: { ...DEFAULT_MODERATOR_CONFIG.timeouts, classifierMs: 20 },
+    };
+    const adapter = createModeratorAdapter({
+      client: value.client,
+      generate: async () => ({ toolInput: { decision: "AGENT_COMPLETE", reason: "WORK_COMPLETE" } }),
+    }, [{ providerID: "p", modelID: "m" }], config);
+    adapter.event({ type: "session.status", properties: { sessionID: "s1", status: { type: "busy" } } });
+    adapter.event({ type: "session.status", properties: { sessionID: "s1", status: { type: "idle" } } });
+    await delay(200);
+    const log = await readFile(join(sessionDirectory("s1"), "decisions.jsonl"), "utf8");
+    assert.equal(log.includes("moderator session load timed out"), true);
+    assert.equal(value.traces.length, 0);
+    hang = false;
+    adapter.event({ type: "session.status", properties: { sessionID: "s1", status: { type: "busy" } } });
+    adapter.event({ type: "session.status", properties: { sessionID: "s1", status: { type: "idle" } } });
+    await until(() => value.traces.length === 1);
+    assert.equal(value.traces[0]?.includes("Classifier Decision (m)"), true);
+  });
+});
+
+test("cancellation during context load is recorded and the next cycle classifies", async () => {
+  await withState(async () => {
+    const messages = history("done");
+    const value = harness(messages);
+    const baseMessages = value.client.session.messages;
+    let release: (() => void) | undefined;
+    let hang = true;
+    value.client.session.messages = async (input) => {
+      if (hang) {
+        hang = false;
+        await new Promise<void>((resolve) => { release = resolve; });
+      }
+      return baseMessages(input);
+    };
+    const adapter = createModeratorAdapter({
+      client: value.client,
+      generate: async () => ({ toolInput: { decision: "AGENT_COMPLETE", reason: "WORK_COMPLETE" } }),
+    }, [{ providerID: "p", modelID: "m" }]);
+    adapter.event({ type: "session.status", properties: { sessionID: "s1", status: { type: "busy" } } });
+    adapter.event({ type: "session.status", properties: { sessionID: "s1", status: { type: "idle" } } });
+    await until(() => release !== undefined);
+    adapter.event({
+      type: "message.updated",
+      properties: { info: { sessionID: "s1", role: "assistant", error: { name: "MessageAbortedError" } } },
+    });
+    release?.();
+    await delay(150);
+    const log = await readFile(join(sessionDirectory("s1"), "decisions.jsonl"), "utf8");
+    assert.equal(log.includes('"event":"CANCELLED"'), true);
+    assert.equal(value.promptCalls, 0);
+    assert.equal(value.traces.length, 0);
+    adapter.event({ type: "session.status", properties: { sessionID: "s1", status: { type: "busy" } } });
+    adapter.event({ type: "session.status", properties: { sessionID: "s1", status: { type: "idle" } } });
+    await until(() => value.traces.length === 1);
+    assert.equal(value.traces[0]?.includes("Classifier Decision (m)"), true);
   });
 });

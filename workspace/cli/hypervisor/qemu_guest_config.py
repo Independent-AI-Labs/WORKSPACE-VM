@@ -309,6 +309,16 @@ def _apply_web_ui(port: int, key: Path, cfg: VMConfig, vm_dir: Path) -> None:
     if not cfg.web_ui:
         return
     password = (vm_dir / "password").read_text().strip()
+    helper = find_workspace_root() / "workspace" / "scripts" / "oc-session-router.mjs"
+    remote_helper = f"{VM_INSTALL_ROOT}/workspace/scripts/oc-session-router.mjs"
+    node = f"{VM_INSTALL_ROOT}/.boot-linux/node-env/bin/node"
+    opencode = f"{VM_INSTALL_ROOT}/.boot-linux/bin/opencode"
+    _ssh(
+        port,
+        key,
+        f"set -euo pipefail\ninstall -d -m 0755 {VM_INSTALL_ROOT}/workspace/scripts\n",
+    )
+    _copy_file(port, key, helper, remote_helper)
     service = (
         "[Unit]\n"
         "Description=opencode web UI\n"
@@ -321,7 +331,8 @@ def _apply_web_ui(port: int, key: Path, cfg: VMConfig, vm_dir: Path) -> None:
         f"WorkingDirectory={VM_INSTALL_ROOT}\n"
         "Environment=OPENCODE_ENABLE_EXA=1\n"
         f"Environment=OPENCODE_SERVER_PASSWORD={password}\n"
-        f"ExecStart={VM_INSTALL_ROOT}/.boot-linux/bin/opencode web --port 4096\n"
+        f"ExecStart={node} {remote_helper} serve --db opencode.db "
+        f"--opencode {opencode} --port 4096\n"
         "Restart=on-failure\n"
         "RestartSec=5\n"
         "\n"
@@ -330,7 +341,9 @@ def _apply_web_ui(port: int, key: Path, cfg: VMConfig, vm_dir: Path) -> None:
     )
     script = (
         "set -euo pipefail\n"
-        f"test -x {VM_INSTALL_ROOT}/.boot-linux/bin/opencode\n"
+        f"test -x {opencode}\n"
+        f"test -x {node}\n"
+        f"test -f {remote_helper}\n"
         "sudo tee /etc/systemd/system/opencode.service >/dev/null <<'EOF'\n"
         f"{service}"
         "EOF\n"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -19,6 +20,11 @@ from tests.integration.oc_config_test_helpers import (
 )
 
 EXIT_USAGE = 2
+ROUTER_URL = re.compile(r"^http://127\.0\.0\.1:\d+$")
+
+
+def _normalized_args(args: list[str]) -> list[str]:
+    return ["<router>" if ROUTER_URL.match(arg) else arg for arg in args]
 
 
 def _agent_block(output: str, name: str) -> str:
@@ -36,12 +42,14 @@ class TestOcWrappers:
         expected_config = tmp_path / f"xdg-config-{wrapper.name}" / "opencode"
         assert values["db"] == ""
         assert values["config"] == str(expected_config)
-        assert args == [
+        assert _normalized_args(args) == [
             "run",
             "--dir",
             str(tmp_path / f"caller-{wrapper.name}"),
             "--variant",
             "low",
+            "--attach",
+            "<router>",
             "normal task",
         ]
         assert (expected_config / "opencode.jsonc").is_file()
@@ -113,13 +121,56 @@ class TestOcWrappers:
         assert args == ["--version"]
 
     @pytest.mark.parametrize("wrapper", WRAPPERS)
+    def test_run_mod_attaches_to_router(self, tmp_path: Path, wrapper: Path):
+        """The run-mod path attaches to the session router instead of local serve."""
+        _, args, _ = run_wrapper(tmp_path, wrapper, ["--run-mod", "ses_Test123"])
+        assert _normalized_args(args) == [
+            "attach",
+            "<router>",
+            "--dir",
+            str(tmp_path / f"caller-{wrapper.name}"),
+            "--session",
+            "ses_Test123",
+        ]
+
+    @pytest.mark.parametrize("wrapper", WRAPPERS)
+    def test_separator_run_attaches_to_router(self, tmp_path: Path, wrapper: Path):
+        """A direct run subcommand is routed through the session router."""
+        _, args, _ = run_wrapper(
+            tmp_path, wrapper, ["--", "run", "--model", "p/m", "direct task"]
+        )
+        assert _normalized_args(args) == [
+            "run",
+            "--attach",
+            "<router>",
+            "--model",
+            "p/m",
+            "direct task",
+        ]
+
+    @pytest.mark.parametrize("wrapper", WRAPPERS)
+    def test_explicit_attach_url_is_honored(self, tmp_path: Path, wrapper: Path):
+        """An operator-provided attach URL is not replaced."""
+        _, args, _ = run_wrapper(
+            tmp_path,
+            wrapper,
+            ["--", "run", "--attach", "http://127.0.0.1:9999", "direct task"],
+        )
+        assert args == [
+            "run",
+            "--attach",
+            "http://127.0.0.1:9999",
+            "direct task",
+        ]
+
+    @pytest.mark.parametrize("wrapper", WRAPPERS)
     @pytest.mark.parametrize("option", [["--agent", "answer"], ["--agent=answer"]])
     def test_agent_option_keeps_task_conversion(
         self, tmp_path: Path, wrapper: Path, option: list[str]
     ):
         """A selected agent rides the run conversion instead of becoming a command."""
         _, args, _ = run_wrapper(tmp_path, wrapper, [*option, "answer task"])
-        assert args == [
+        assert _normalized_args(args) == [
             "run",
             "--dir",
             str(tmp_path / f"caller-{wrapper.name}"),
@@ -127,6 +178,8 @@ class TestOcWrappers:
             "answer",
             "--variant",
             "low",
+            "--attach",
+            "<router>",
             "answer task",
         ]
 
@@ -134,17 +187,32 @@ class TestOcWrappers:
     def test_agent_option_without_task_starts_interactive(
         self, tmp_path: Path, wrapper: Path
     ):
-        """An agent alone opens the TUI with that primary agent."""
+        """An agent alone opens the TUI attached to the session router."""
         _, args, _ = run_wrapper(tmp_path, wrapper, ["--agent", "answer"])
-        assert args == ["--agent", "answer"]
+        assert _normalized_args(args) == [
+            "attach",
+            "<router>",
+            "--dir",
+            str(tmp_path / f"caller-{wrapper.name}"),
+            "--agent",
+            "answer",
+        ]
 
     @pytest.mark.parametrize("wrapper", WRAPPERS)
     def test_agent_option_with_upstream_flag_stays_direct(
         self, tmp_path: Path, wrapper: Path
     ):
-        """An agent plus an upstream flag bypasses task conversion."""
+        """An agent plus an upstream flag attaches to the session router."""
         _, args, _ = run_wrapper(tmp_path, wrapper, ["--agent", "answer", "--continue"])
-        assert args == ["--agent", "answer", "--continue"]
+        assert _normalized_args(args) == [
+            "attach",
+            "<router>",
+            "--dir",
+            str(tmp_path / f"caller-{wrapper.name}"),
+            "--agent",
+            "answer",
+            "--continue",
+        ]
 
     @pytest.mark.parametrize("wrapper", WRAPPERS)
     @pytest.mark.parametrize(
@@ -184,6 +252,14 @@ class TestOcWrappers:
         config_dir = tmp_path / "isolated-config"
         oc_values, oc_args, _ = run_wrapper(tmp_path, WRAPPERS[0], [], config_dir)
         ocb_values, ocb_args, _ = run_wrapper(tmp_path, WRAPPERS[1], [], config_dir)
+        oc_args = [
+            arg.replace(str(tmp_path / "caller-oc"), "<caller>")
+            for arg in _normalized_args(oc_args)
+        ]
+        ocb_args = [
+            arg.replace(str(tmp_path / "caller-ocb"), "<caller>")
+            for arg in _normalized_args(ocb_args)
+        ]
         assert (oc_values, oc_args) == (ocb_values, ocb_args)
         assert (config_dir / "opencode.jsonc").is_file()
 

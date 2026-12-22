@@ -162,6 +162,7 @@ oc_wrapper_set_ctx() {
 
 source "${_OC_WRAPPER_DIR}/opencode-thinking.sh" || exit 1
 source "${_OC_WRAPPER_DIR}/opencode-mod.sh" || exit 1
+source "${_OC_WRAPPER_DIR}/opencode-router.sh" || exit 1
 
 oc_wrapper_shard_db() {
     if [[ -n "${OPENCODE_DB:-}" ]]; then
@@ -314,18 +315,6 @@ oc_wrapper_resolve_session_db() {
     return 1
 }
 
-oc_wrapper_session_arg() {
-    # Echo the first ses_* argument, or nothing.
-    local arg
-    for arg in "$@"; do
-        if [[ "$arg" =~ ^ses_[A-Za-z0-9]+$ ]]; then
-            printf '%s\n' "$arg"
-            return 0
-        fi
-    done
-    return 1
-}
-
 oc_wrapper_dispatch() {
     local opencode="$1"
     local original_pwd="$2"
@@ -466,30 +455,31 @@ oc_wrapper_dispatch() {
         fi
     fi
     if [[ $run_mod -eq 1 ]]; then
-        oc_wrapper_finish_run_mod "$run_mod_force" "$opencode" "$resume_sid" "${args[@]}"
+        oc_wrapper_finish_run_mod "$run_mod_force" "$opencode" "$original_pwd" "$resume_sid" "${args[@]}"
         return $?
     fi
     if [[ $direct -eq 1 ]]; then
+        if [[ "${args[0]:-}" == "run" ]]; then
+            if oc_wrapper_has_attach_arg "${args[@]}"; then
+                exec "$opencode" "${args[@]}"
+            fi
+            local direct_router_url
+            direct_router_url="$(oc_wrapper_ensure_router "$opencode")"
+            exec "$opencode" run --attach "$direct_router_url" "${args[@]:1}"
+        fi
         exec "$opencode" "${args[@]}"
     fi
     if [[ ${#args[@]} -eq 0 ]]; then
-        if [[ -n "$agent" ]]; then
-            exec "$opencode" --agent "$agent"
-        fi
-        exec "$opencode"
+        oc_wrapper_attach_exec "$opencode" "$original_pwd" "$agent"
     fi
     if [[ "${args[0]}" == -* ]]; then
-        if [[ -n "$agent" ]]; then
-            exec "$opencode" --agent "$agent" "${args[@]}"
+        if oc_wrapper_has_raw_flag "${args[@]}"; then
+            if [[ -n "$agent" ]]; then
+                exec "$opencode" --agent "$agent" "${args[@]}"
+            fi
+            exec "$opencode" "${args[@]}"
         fi
-        exec "$opencode" "${args[@]}"
+        oc_wrapper_attach_exec "$opencode" "$original_pwd" "$agent" "${args[@]}"
     fi
-    local -a run_variant=()
-    if ! oc_wrapper_has_variant_arg "${args[@]}"; then
-        run_variant=(--variant "$effort")
-    fi
-    if [[ -n "$agent" ]]; then
-        exec "$opencode" run --dir "$original_pwd" --agent "$agent" "${run_variant[@]}" "${args[@]}"
-    fi
-    exec "$opencode" run --dir "$original_pwd" "${run_variant[@]}" "${args[@]}"
+    oc_wrapper_run_exec "$opencode" "$original_pwd" "$agent" "$effort" "${args[@]}"
 }
