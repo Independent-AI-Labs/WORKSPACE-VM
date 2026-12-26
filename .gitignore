@@ -92,6 +92,8 @@ htmlcov/
 package-lock.json
 !workspace/moderator/package-lock.json
 !workspace/agent-control-bridge/package-lock.json
+!workspace/opencode2/runtime/package-lock.json
+!workspace/opencode2/package-lock.json
 .cache/
 
 # Metadata artifacts (managed via metadata system)

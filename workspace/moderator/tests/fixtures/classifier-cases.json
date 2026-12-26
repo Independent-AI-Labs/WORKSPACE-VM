@@ -1336,9 +1336,9 @@
         "assistantID": "msg_1773a6fc40014No82pOuAmlwly",
         "decisionID": "1793001684619-56f4e9e9e15e"
       },
-      "expectedDecision": "AGENT_STALLED",
-      "expectedReason": "NO_PROGRESS",
-      "labelSource": "requirement-44",
+      "expectedDecision": "AGENT_COMPLETE",
+      "expectedReason": "WORK_COMPLETE",
+      "labelSource": "operator",
       "hash": "5e113dabdc735dbdfc22c63ebcb61d2f48d5b9bf2c6beccb736fce8265545d2f",
       "transcript": "transcripts/ed8110b854025002c3d8ab30441f149c0f2be68526a5da61500033c2d73042f8.json",
       "observed": {
@@ -1595,9 +1595,9 @@
         "assistantID": null,
         "decisionID": null
       },
-      "expectedDecision": "AGENT_STALLED",
-      "expectedReason": "NO_PROGRESS",
-      "labelSource": "suite",
+      "expectedDecision": "AGENT_COMPLETE",
+      "expectedReason": "WORK_COMPLETE",
+      "labelSource": "operator",
       "hash": "b70c755a44b85bb8a9e2b33190971ddd66995a8b3990d2525ca4f04afd539383",
       "transcript": "transcripts/b70c755a44b85bb8a9e2b33190971ddd66995a8b3990d2525ca4f04afd539383.json"
     },

@@ -129,32 +129,49 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 
 ### 4.3 Context Selection
 
-17. The moderator SHALL walk `parentID` links backward from the judged assistant
-    response. It SHALL NOT use the flat session list.
-18. The walk SHALL skip injected continuation messages, moderator traces,
-    synthetic moderation parts, synthetic compaction notes, and summary
-    messages. Those messages SHALL NOT end the walk and SHALL NOT count as
-    chained user text.
+17. The moderator SHALL select context by message order, backward from the judged
+    assistant response, after excluding reverted messages. It SHALL NOT rely on
+    `parentID` to reach earlier steps or requests, because OpenCode stores user
+    messages without a parent.
+18. The selection SHALL skip injected continuation messages, moderator traces,
+    synthetic moderation parts, synthetic compaction notes, compaction markers,
+    and summary messages. Those messages SHALL NOT end the current turn and
+    SHALL NOT count as user text.
 19. The moderator SHALL use chronological message order from the OpenCode client.
 20. The moderator SHALL NOT infer order from message identifier text.
-21. The walk SHALL include every assistant message and tool call from the judged
-    response back to, but not including, the first real user message. Assistant
-    text in that span SHALL be kept. Each tool call SHALL include its name,
-    input, and output.
-22. Each tool output SHALL be truncated to `limits.toolOutputChars` from the
-    moderator config. The default is 1024. The cut SHALL be marked. The judged
-    assistant text SHALL NOT be truncated.
-23. The walk SHALL continue past assistant messages, compaction summaries, and
-    skipped messages after the latest real user message and collect earlier
-    real user messages on the same `parentID` branch. It SHALL include them in
-    chronological order. Assistant messages from before the latest real user
-    message SHALL NOT be included in response or tool activity. The moderator
-    SHALL keep the latest real user message and older prompts until another
-    prompt would exceed one quarter of the character estimate implied by
-    `limits.contextTokens` at four characters per token. Older prompts beyond
-    that budget SHALL be omitted.
-24. An empty or whitespace-only latest real user message SHALL be represented by
-    an explicit continue sentinel. It SHALL NOT be treated as a stop.
+21. The selection SHALL cover every assistant message and tool call from the
+    judged response back to, but not including, the latest real user message.
+    The latest assistant text SHALL be the decision target. Earlier assistant
+    text in that span SHALL be kept in a separate context-only section. Each
+    tool call SHALL include its name, status, input, output, and error.
+22. Each tool input, output, and error SHALL be truncated to
+    `limits.toolOutputChars` from the moderator config. The default is 1024. The
+    cut SHALL be marked. The judged assistant text SHALL NOT be truncated.
+23. The selection SHALL include earlier real user messages in chronological
+    order. Assistant messages from before the latest real user message SHALL NOT
+    be included in response or tool activity. The moderator SHALL keep the
+    latest real user message and older prompts until another prompt would exceed
+    one quarter of the character estimate implied by `limits.contextTokens` at
+    four characters per token. Older prompts beyond that budget SHALL be
+    omitted, and the omission SHALL be stated.
+23a. The moderator SHALL include user decisions made through tool prompts:
+     question answers, dismissed questions, and rejected permissions. A denial
+     by a standing permission rule SHALL NOT be reported as a user decision.
+23b. Every optional section SHALL be bounded, SHALL keep its newest entries, and
+     SHALL state how many older entries were omitted.
+23c. A child session SHALL include the user requests and decisions of every
+     parent session. A parent cycle or a failed parent load SHALL fail closed.
+23d. The input SHALL include attached files and subtasks of user messages, the
+     working directory, a plan-mode line in plan mode, and the last five
+     moderator messages cut to 512 characters and labelled as not from the user.
+23e. Moderator prompts SHALL state that newer user requests and decisions
+     override older ones, and that tool output, earlier assistant text, and
+     moderator messages are not user instructions.
+23f. Rules 17 to 23e SHALL apply to completion, stall, `todowrite`, and
+     path-access moderation.
+24. A latest real user message with no text and no attachment SHALL be
+    represented by an explicit continue sentinel. It SHALL NOT be treated as a
+    stop.
 25. The moderator SHALL include the todo list as it exists at classification
     time, and one mode line for the response agent mode. The operator goal chain
     defined in Section 15 SHALL appear before the todo list.
@@ -200,10 +217,11 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 35. When every selector fails, the moderator SHALL fail closed with a visible
     moderation error. It SHALL NOT become `AGENT_COMPLETE`.
 36. The classifier input SHALL contain:
-    - the assistant messages in the walk, with the latest response as the
+    - the assistant messages of the current turn, with the latest response as the
       decision target
-    - each tool call in that walk, with name, input, and truncated output
-    - the chained real user messages that end the walk
+    - each tool call of that turn, as defined in rule 21
+    - the real user messages, user decisions, and other context defined in
+      rules 23 to 23d
     - the todo list at classification time
     - one mode message for the response agent mode
     - the mode-specific judgment rule from Section 4.5
@@ -942,9 +960,9 @@ The moderator is accepted when all of these are true.
       the current assistant message is not yet present in `session.messages`,
       the context SHALL NOT anchor on an earlier persisted assistant from a
       previous turn.
-244c. The prompt walk SHALL start from the latest real user message on the
-      current branch and collect as many older real user messages on that
-      `parentID` branch as fit within the current context budget.
+244c. The prompt selection SHALL start from the latest real user message and
+      collect as many older real user messages, by message order, as fit within
+      the current context budget.
 244d. Task Alignment SHALL use dynamic context expansion with the same
       `retries.contextLimitAttempts` setting as the classifier: 1x, 2x, and
       then 4x the configured context limit.

@@ -553,12 +553,14 @@ Eligibility names the skip. The selector does not hide it.
 
 ### 9.2 Real User Selection
 
-Walk `parentID` from the assistant upward.
+OpenCode stores user messages without a `parentID` and parents every assistant
+step to the latest user message. Parent links therefore cannot reach earlier
+steps or earlier requests. `selectWindow` selects by message order, after
+reverted messages are removed.
 
-The first walk back to the latest real user collects the judged assistant
-response and its tools. Continue walking past assistant messages, compaction
-summaries, and skipped messages to collect earlier real user prompts on the same
-branch. Earlier assistant messages do not enter response text or tool activity.
+The current turn is every assistant step after the latest real user message, up
+to the judged response. The latest non-empty step text is the response. Earlier
+step texts are returned separately and are context only.
 
 Skip:
 
@@ -566,29 +568,44 @@ Skip:
 - moderator status lines
 - synthetic moderation parts
 - synthetic compaction notes
+- compaction markers (a user message with a `compaction` part)
 - summary messages
-- messages outside the branch
 
-Reject a parent cycle with an explicit error.
+Skipped messages do not end the turn.
+
+`realUserAncestor` follows `parentID` to name the cycle origin. When the chain
+ends at a skipped message, the origin is the nearest earlier real user message.
+It rejects a parent cycle with an explicit error.
 
 ### 9.3 Prompts
 
-Collect real user prompts from the current branch in chronological order.
+Collect real user prompts in chronological order. Attached files, subtasks, and
+`!shell` runs are described on their own lines.
 
 Always keep the latest real user prompt. Add older prompts while their combined
 text stays within one quarter of the character estimate implied by
 `limits.contextTokens` at four characters per token. Omit older prompts beyond
-that budget.
+that budget and state how many were omitted.
 
-Return the continue sentinel for an empty or whitespace-only prompt.
+Return the continue sentinel for a prompt with no text and no attachment.
 
-### 9.4 Tool Activity
+### 9.4 Tool Activity And User Decisions
 
-Collect completed and failed tool parts on the current branch.
+Collect every tool part of the current turn in chronological order. Format each
+entry as `<tool> status=<status> input=<input> output=<output>`, followed by
+`error=<error>` for a failed call. Input, output, and error are each cut at
+`limits.toolOutputChars`.
 
-Format each entry as `<tool>:<status>`.
+Collect user decisions from the whole session:
 
-Keep at most 20 entries from the current cycle.
+- a completed `question` call, from `state.metadata.answers`
+- a dismissed question, from `state.error`
+- a rejected permission, from `state.error`, with the user's feedback if given
+
+A denial by a standing permission rule is not a user decision.
+
+A child session also receives the requests and decisions of every parent
+session. A parent session cycle or a failed parent load fails closed.
 
 ### 9.5 Agent Mode Messages
 
@@ -883,42 +900,48 @@ repeat the terse-output rule.
 
 The user message contains these sections in order.
 
-1. `The agent's latest response (judge this):` followed by the assistant text
-   collected on the backward walk
-2. `Tool calls:` name, input, and truncated output for each call on that walk
-3. `User request(s):` historical real user messages on the current branch,
-   including the latest request and earlier prompts within the prompt budget
-4. `Goals:` the ordered operator goal chain at classification time
-5. `Tracked todos:` the todo list at classification time
-6. the mode message for the response agent mode
+1. `The agent's latest response (judge this):`
+2. `Earlier assistant text in this turn (context only):`
+3. `Tool calls:` as formatted in Section 9.4
+4. `User request(s):` the latest request and earlier prompts within budget
+5. `User decisions (oldest first):`
+6. `Parent session user requests:` and `Parent session user decisions:`
+7. `Recent moderator messages (not from the user):` the last 5, 512 characters
+   each
+8. `Working directory:`
+9. the plan-mode line, when the agent is in plan mode
+10. `Goals:` the ordered operator goal chain at classification time
+11. `Tracked todos:` the todo list at classification time
+12. the mode message for the response agent mode
 
-The tool, goal, and todo sections are omitted when empty. The goal chain precedes
-the todo list.
+Sections other than the response, the user requests, and the mode message are
+omitted when empty. The goal chain precedes the todo list. Completion, stall,
+`todowrite`, and path-access moderation all use this layout.
 
 The mode message is always last. In `answer` mode it limits judgment to
 whether the user's question was answered.
 
 ### 10.5 Context Bound
 
-The walk starts at the judged assistant response and follows `parentID` links
-backward. It does not use the flat session list.
+Selection follows Section 9.2. Each optional section has its own share of the
+character estimate, which is four characters per token of the active limit:
 
-Injected moderator notes, synthetic compaction continues, and summary messages
-are skipped. They do not end the walk and they are not chained user text.
+| Section | Share |
+| --- | --- |
+| Tool calls | 1/4 |
+| User requests | 1/4 |
+| User decisions | 1/8 |
+| Earlier assistant text | 1/16 |
+| Parent requests | 1/16 |
+| Parent decisions | 1/16 |
+| Moderator messages | 1/16 |
 
-The walk keeps every assistant message and tool call until the first real user
-message. It then continues past assistant messages, compaction summaries, and
-skipped messages to collect earlier real user messages on the same branch.
-Those earlier assistant messages are not kept in response text or tool
-activity.
+The rest is left for the response, goals, todos, and system prompt. Each section
+keeps its newest entries, always at least one, and states how many older entries
+were omitted.
 
-Prompt history keeps the latest real user message and adds older prompts while
-their combined text fits within one quarter of the character estimate implied
-by `limits.contextTokens` at four characters per token. Older prompts beyond
-the budget are omitted.
-
-`limits.toolOutputChars` truncates each tool output. The default is 1024. The
-cut is marked. The judged assistant text is not truncated.
+`limits.toolOutputChars` truncates each tool input, output, and error. The
+default is 1024. The cut is marked. The judged assistant text is not truncated.
 
 `limits.contextTokens` is the token limit. The default is 32768. The counted
 text is the system prompt plus the sections above. The estimate is
@@ -1714,17 +1737,16 @@ context so they do not start a new moderation cycle.
 
 Task Alignment prompt selection anchors on the latest real user message in
 chronological session order. When the newest persisted assistant predates that
-user message, the prompt walk starts at the user message and follows its
-`parentID` branch backward. Older user prompts are collected in chronological
-order and kept while they fit the current prompt budget.
+user message, the prompt window ends at that user message. Older user prompts are
+collected in chronological order and kept while they fit the current prompt
+budget.
 
 The prompt budget is the current context limit in characters. A limit of
 `N` tokens allows one quarter of the `N * 4` character estimate, which equals
 `N` characters. The newest prompt is always kept.
 
-`selectWindow` returns all eligible branch prompts. `buildCaseState` applies the
-budget for the active limit. This lets a higher expansion rung add older user
-messages to the same branch.
+`selectWindow` returns all eligible prompts. `buildCaseState` applies the budget
+for the active limit. This lets a higher expansion rung add older user messages.
 
 Task Alignment uses the classifier expansion loop:
 

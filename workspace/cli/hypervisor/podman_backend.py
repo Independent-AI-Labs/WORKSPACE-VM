@@ -7,6 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from workspace.cli.utils.uuid_utils import uuid7
 from workspace.cli.vm_build import (
     _build_context,
     _build_context_inputs,
@@ -37,7 +38,6 @@ from workspace.cli.vm_ssh_keys import (
 from workspace.cli.vpn_core import find_workspace_root
 from workspace.cli.vpn_netns import ensure_vpn_netns
 from workspace.types.vm import VM_IMAGE_PREFIX, VMConfig
-from workspace.utils.uuid_utils import uuid7
 
 # `podman volume exists` exits 1 when the volume is absent. Any other non-zero
 # exit is a real failure and is reported, not treated as absence.

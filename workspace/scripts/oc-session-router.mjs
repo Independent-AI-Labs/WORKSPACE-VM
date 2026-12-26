@@ -102,6 +102,18 @@ function opencodeBin(explicit) {
   return path.join(WORKSPACE_ROOT, '.boot-linux', 'bin', 'opencode')
 }
 
+// Owners inherit this environment, and their plugins need WORKSPACE_ROOT. It is not derived
+// from this file's location, because VM copies of this script run from /tmp.
+function requireWorkspaceRoot() {
+  const root = process.env.WORKSPACE_ROOT
+  const hint = 'set WORKSPACE_ROOT to the workspace root in the environment that starts the router'
+  if (!root) throw new Error(`WORKSPACE_ROOT is not set; ${hint}`)
+  if (!path.isAbsolute(root)) throw new Error(`WORKSPACE_ROOT is not an absolute path: ${root}; ${hint}`)
+  if (!statSync(root, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error(`WORKSPACE_ROOT is not a directory: ${root}; ${hint}`)
+  }
+}
+
 function routerFile(dir) {
   return path.join(dir, 'routers.json')
 }
@@ -268,8 +280,8 @@ function forwardRequest(req, res, port, pathWithQuery, extraHeaders = {}) {
       (upRes) => {
         res.writeHead(upRes.statusCode ?? 502, upRes.headers)
         upRes.pipe(res)
-        upRes.on('end', () => resolve())
-        upRes.on('error', () => resolve())
+        upRes.on('end', () => resolve(upRes.statusCode ?? 502))
+        upRes.on('error', () => resolve(upRes.statusCode ?? 502))
       },
     )
     upstream.on('error', () => {
@@ -277,7 +289,7 @@ function forwardRequest(req, res, port, pathWithQuery, extraHeaders = {}) {
         res.writeHead(502, { 'content-type': 'application/json' })
         res.end(JSON.stringify({ error: 'owner request failed' }))
       }
-      resolve()
+      resolve(502)
     })
     req.pipe(upstream)
   })
@@ -347,7 +359,10 @@ class Router {
   loadOwners() {
     const data = readJson(ownerFile(this.dir, this.db), { owners: {} })
     for (const [sessionID, entry] of Object.entries(data.owners ?? {})) {
-      if (pidAlive(entry.pid)) this.owners.set(sessionID, { ...entry, child: undefined })
+      if (!pidAlive(entry.pid)) continue
+      this.owners.set(sessionID, { ...entry, child: undefined })
+      // The last use is not stored, so a new router gives each owner a full idle period.
+      this.lastUsed.set(sessionID, Date.now())
     }
   }
 
@@ -358,6 +373,7 @@ class Router {
         pid: entry.pid,
         port: entry.port,
         directory: entry.directory,
+        sessionDirectory: entry.sessionDirectory,
         startedAt: entry.startedAt,
       }
     }
@@ -419,10 +435,11 @@ class Router {
     return this.startingControl
   }
 
-  async ensureOwner(sessionID, directory) {
+  async ensureOwner(sessionID, directory, validateSession = false) {
     const existing = this.owners.get(sessionID)
     if (existing && pidAlive(existing.pid) && (await health(existing.port))) {
       this.lastUsed.set(sessionID, Date.now())
+      this.log(`load owner-reuse session=${sessionID} pid=${existing.pid} port=${existing.port}`)
       return existing
     }
     if (existing) {
@@ -430,14 +447,33 @@ class Router {
       this.saveOwners()
       this.detachUpstream(`owner:${sessionID}`)
     }
+    let sessionDirectory = directory
+    if (validateSession) {
+      const control = await this.ensureControl()
+      const search = directory ? `?directory=${encodeURIComponent(directory)}` : ''
+      const check = await fetchJson(
+        control.port,
+        `/session/${encodeURIComponent(sessionID)}${search}`,
+      )
+      this.log(`load validate session=${sessionID} status=${check.status}`)
+      if (check.status === 404) {
+        const error = new Error(`session not found: ${sessionID}`)
+        error.response = check
+        throw error
+      }
+      if (typeof check.parsed?.directory === 'string') sessionDirectory = check.parsed.directory
+    }
     if (!this.startingOwners.has(sessionID)) {
-      const task = this.spawnServe(directory)
+      const spawnStartedAt = Date.now()
+      this.log(`load owner-spawn-start session=${sessionID} directory=${directory ?? ''}`)
+      const task = this.spawnServe(sessionDirectory)
         .then((entry) => {
-          const record = { ...entry, directory: directory ?? '', startedAt: Date.now() }
+          const record = { ...entry, directory: directory ?? '', sessionDirectory, startedAt: Date.now() }
           this.owners.set(sessionID, record)
           this.lastUsed.set(sessionID, Date.now())
           this.saveOwners()
           this.attachUpstream(`owner:${sessionID}`, record.port, sessionID)
+          this.log(`load owner-spawn-ready session=${sessionID} pid=${record.pid} port=${record.port} ms=${Date.now() - spawnStartedAt}`)
           return record
         })
         .finally(() => {
@@ -604,12 +640,35 @@ class Router {
     })
   }
 
+  /**
+   * OpenCode reports status per directory, and an owner may have started in another one.
+   * A failed lookup is returned as it is, so callers never mistake it for an idle session.
+   */
+  async ownerStatus(sessionID, owner) {
+    if (!owner.sessionDirectory) {
+      const session = await fetchJson(owner.port, `/session/${encodeURIComponent(sessionID)}`)
+      if (typeof session.parsed?.directory === 'string') {
+        owner.sessionDirectory = session.parsed.directory
+        if (this.owners.get(sessionID) === owner) this.saveOwners()
+      } else if (session.status !== 404) {
+        this.log(`directory lookup failed session=${sessionID} status=${session.status}`)
+        return { status: 502, parsed: undefined }
+      }
+    }
+    const search = owner.sessionDirectory
+      ? `?directory=${encodeURIComponent(owner.sessionDirectory)}`
+      : ''
+    return fetchJson(owner.port, `/session/status${search}`)
+  }
+
   async aggregateStatus() {
     const merged = {}
     const control = await this.ensureControl()
-    const sources = [control.port, ...[...this.owners.values()].map((o) => o.port)]
-    for (const port of sources) {
-      const result = await fetchJson(port, '/session/status')
+    const results = await Promise.all([
+      fetchJson(control.port, '/session/status'),
+      ...[...this.owners].map(([sessionID, owner]) => this.ownerStatus(sessionID, owner)),
+    ])
+    for (const result of results) {
       if (result.status === 200 && result.parsed && typeof result.parsed === 'object' && !Array.isArray(result.parsed)) {
         Object.assign(merged, result.parsed)
       }
@@ -620,10 +679,16 @@ class Router {
   async aggregateList(kind, search) {
     const merged = new Map()
     const control = await this.ensureControl()
-    const ports = [control.port, ...[...this.owners.values()].map((o) => o.port)]
+    // Asking an owner about another directory makes it load that whole project first.
+    const wanted = new URLSearchParams(search).get('directory')
+    const owners = [...this.owners.values()].filter(
+      (o) => !wanted || !o.sessionDirectory || path.resolve(o.sessionDirectory) === path.resolve(wanted),
+    )
+    const ports = [control.port, ...owners.map((o) => o.port)]
     const pathname = `${kind === 'permission' ? (search.includes('api=1') ? '/api/permission/request' : '/permission') : search.includes('api=1') ? '/api/question/request' : '/question'}`
-    for (const port of ports) {
-      const result = await fetchJson(port, `/${pathname.replace(/^\//, '')}${search ? `?${search}` : ''}`)
+    const target = `${pathname}${search ? `?${search}` : ''}`
+    const results = await Promise.all(ports.map((port) => fetchJson(port, target)))
+    for (const result of results) {
       if (result.status !== 200) continue
       const items = Array.isArray(result.parsed)
         ? result.parsed
@@ -711,9 +776,25 @@ class Router {
     const sessionID = sessionIdFromPath(pathname)
     if (sessionID) {
       const directory = url.searchParams.get('directory') ?? undefined
-      const owner = await this.ensureOwner(sessionID, directory)
+      const startedAt = Date.now()
+      this.log(`load request-start session=${sessionID} ${req.method} ${pathname}${url.search}`)
+      let owner
+      try {
+        owner = await this.ensureOwner(sessionID, directory, true)
+      } catch (err) {
+        if (err?.response) {
+          this.log(`load request-done session=${sessionID} status=${err.response.status} ms=${Date.now() - startedAt}`)
+          res.writeHead(err.response.status, {
+            'content-type': err.response.headers['content-type'] ?? 'application/json',
+          })
+          res.end(err.response.raw)
+          return
+        }
+        throw err
+      }
       this.lastUsed.set(sessionID, Date.now())
-      await forwardRequest(req, res, owner.port, `${pathname}${url.search}`)
+      const status = await forwardRequest(req, res, owner.port, `${pathname}${url.search}`)
+      this.log(`load request-done session=${sessionID} status=${status} ms=${Date.now() - startedAt}`)
       return
     }
     const requestInfo = requestIdFromPath(pathname)
@@ -760,11 +841,14 @@ class Router {
   }
 
   async reapOwner(sessionID, owner) {
-    const result = await fetchJson(owner.port, '/session/status')
-    if (result.status === 200 && result.parsed && typeof result.parsed === 'object') {
-      const status = result.parsed[sessionID]
-      if (status && (status.type === 'busy' || status.type === 'retry')) return
+    const result = await this.ownerStatus(sessionID, owner)
+    if (result.status !== 200 || !result.parsed || typeof result.parsed !== 'object') {
+      this.log(`reap skipped session=${sessionID}: status check failed (${result.status})`)
+      return
     }
+    // Any running session counts, because subagents run in the same owner.
+    const busy = Object.values(result.parsed).some((s) => s?.type === 'busy' || s?.type === 'retry')
+    if (busy) return
     this.stopOwner(sessionID, owner)
   }
 
@@ -851,6 +935,7 @@ async function ensureRouter(args) {
     if (existing && pidAlive(existing.pid) && (await routerReady(existing.port))) {
       return `http://127.0.0.1:${existing.port}`
     }
+    requireWorkspaceRoot()
     if (existing) delete data.entries[db]
     const port = args.port || (await allocatePort())
     const logPath = path.join(dir, `router-${dbFileKey(db)}.log`)
@@ -909,6 +994,7 @@ async function stopRouter(args) {
 }
 
 async function serveRouter(args) {
+  requireWorkspaceRoot()
   const dir = runtimeDir()
   ensureRuntimeDir(dir)
   const db = args.db

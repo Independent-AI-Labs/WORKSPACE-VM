@@ -3,6 +3,7 @@ import type { ModeratorClient } from "./adapter.ts";
 import { runAlignment, type AlignmentOutcome } from "./alignment.ts";
 import { traceAlignment } from "./alignment-delivery.ts";
 import { newestModeratedAssistant, newestRealUser, selectWindow } from "./context.ts";
+import { caseExtras } from "./context-build.ts";
 import type { GenerateToolsFn } from "./generate.ts";
 import { DEFAULT_GOALS_ROOT, formatGoals } from "./goals.ts";
 import type { ModelSelector } from "./model-select.ts";
@@ -62,7 +63,7 @@ export interface TodoWriteGuardInput {
 export async function validateTodoWrite(input: TodoWriteGuardInput): Promise<AlignmentOutcome> {
   const config = input.config ?? DEFAULT_MODERATOR_CONFIG;
   const proposedTodos = parseProposedTodos(input.args.todos);
-  const { messages, todos, goals, directory, identity } = await loadSessionTurn(
+  const { messages, todos, goals, directory, identity, scope } = await loadSessionTurn(
     input.client,
     input.sessionID,
     input.goalsRoot ?? DEFAULT_GOALS_ROOT,
@@ -105,6 +106,7 @@ export async function validateTodoWrite(input: TodoWriteGuardInput): Promise<Ali
       userMessages: selected.prompts,
       toolActivity: selected.toolActivity,
       agentMode: assistant?.info.mode === "answer" || assistant?.info.agent === "answer" ? "answer" : "build",
+      extras: caseExtras(selected, assistant, scope),
       proposedTodos,
     }, input.generateTools, undefined, input.fetchImpl, config);
     if (outcome.action !== "allow" && outcome.action !== "block") {

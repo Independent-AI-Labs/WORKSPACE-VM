@@ -15,10 +15,10 @@ from workspace.cli.hypervisor.factory import get_backend
 from workspace.cli.hypervisor.qemu_images import allocate_ssh_port
 from workspace.cli.hypervisor.qemu_resolve import resolve_qemu_img
 from workspace.cli.hypervisor.qemu_state import load_state, mark_stopped, save_state
+from workspace.cli.utils.uuid_utils import uuid7
 from workspace.cli.vm_core import _VMS_DIR
 from workspace.cli.vm_lifecycle import load_vm_config
 from workspace.types.vm import VMConfig
-from workspace.utils.uuid_utils import uuid7
 
 _BUNDLE_FILES = (
     "disk.qcow2",

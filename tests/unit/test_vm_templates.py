@@ -182,6 +182,11 @@ class TestOpenCodeService:
         result = _render("systemd-opencode.service.j2", _base_ctx(cfg))
         assert "OPENCODE_SERVER_PASSWORD=test-pw" in result
 
+    def test_workspace_root_set_for_router(self) -> None:
+        cfg = VMConfig.model_validate({"components": ["opencode"]})
+        result = _render("systemd-opencode.service.j2", _base_ctx(cfg))
+        assert f"Environment=WORKSPACE_ROOT={VM_INSTALL_ROOT}\n" in result
+
     def test_traefik_before_clause(self) -> None:
         result = _render(
             "systemd-opencode.service.j2",

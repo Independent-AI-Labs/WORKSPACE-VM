@@ -1,0 +1,59 @@
+#!/bin/bash
+set -euo pipefail
+SCRIPT_SOURCE="${SHG_SCRIPT_PATH:-${BASH_SOURCE[0]}}"
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "$SCRIPT_SOURCE")")" && pwd)"
+WORKSPACE_ROOT="$SCRIPT_DIR"
+while [[ "$WORKSPACE_ROOT" != "/" && ! -f "$WORKSPACE_ROOT/pyproject.toml" ]]; do
+    WORKSPACE_ROOT="$(dirname "$WORKSPACE_ROOT")"
+done
+ORIG_PWD="$PWD"
+if [[ -z "${OC2_BACKGROUND_JOB_ID:-}" && "${1:-}" == "bg" ]]; then
+    shift
+    exec "$SCRIPT_DIR/oc2-bg" --entrypoint "$SCRIPT_SOURCE" "$@"
+fi
+export WORKSPACE_ROOT
+source "$WORKSPACE_ROOT/workspace/scripts/opencode2-wrapper.sh" || exit 1
+
+oc2_help() {
+    cat <<'EOF'
+oc2 - OpenCode 2.x agent wrapper (isolated)
+Usage: oc2 [--db NAME|--db=NAME|--mono] [task...]
+  Default: one sqlite shard per git root; --mono selects the V2 default database.
+  bg <command>   Manage supervised background jobs: start, list, status, logs,
+                 wait, cancel, rm.
+  --agent <name> Use a primary agent.
+  --set-ctx <provider>/<model> <size>  Override limit.context for one run.
+  --persist      Write the --set-ctx override into the V2 config file.
+  --set-mod <list>  Replace the moderator model list.
+  --run-mod [ses_ID]        Replay the last moderation decision.
+  --run-mod-force [ses_ID]  Judge the last assistant response.
+EOF
+}
+
+resolve_oc2_binary() {
+    if [[ -n "${OC2_BINARY:-}" ]]; then
+        if [[ ! -x "$OC2_BINARY" ]]; then
+            echo "oc2: OC2_BINARY is not executable: $OC2_BINARY" >&2
+            return 1
+        fi
+        printf '%s\n' "$OC2_BINARY"
+        return 0
+    fi
+    local node_bin="${WORKSPACE_ROOT}/.boot-linux/bin/node"
+    if [[ ! -x "$node_bin" ]]; then
+        echo "oc2: node not found at $node_bin; run make install" >&2
+        return 1
+    fi
+    "$node_bin" "${WORKSPACE_ROOT}/workspace/opencode2/runtime/resolve-binary.mjs"
+}
+
+if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then oc2_help; exit 0; fi
+if [[ "${1:-}" == "--version" || "${1:-}" == "-V" ]]; then
+    OPN="$(resolve_oc2_binary)" || exit 1
+    exec "$OPN" --version
+fi
+
+OPN="$(resolve_oc2_binary)" || exit 1
+oc2_wrapper_prepare "$WORKSPACE_ROOT"
+cd "$ORIG_PWD"
+oc2_wrapper_dispatch "$OPN" "$ORIG_PWD" "$@"

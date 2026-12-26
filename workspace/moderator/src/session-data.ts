@@ -2,10 +2,12 @@ import { requireData } from "./client-read.ts";
 import { loadGoalChain, type GoalFact } from "./goals.ts";
 import { DEFAULT_MODERATOR_CONFIG } from "./moderator-config.ts";
 import { parsePromptIdentity, type PromptIdentity } from "./prompt-identity.ts";
-import type { MessageFact, TodoFact } from "./types.ts";
+import { selectWindow } from "./context.ts";
+import type { MessageFact, SessionScope, TodoFact } from "./types.ts";
 
 export interface SessionGetData {
   revert?: { messageID?: string };
+  parentID?: string;
   directory?: string;
   agent?: string;
   model?: { id?: string; providerID?: string; variant?: string };
@@ -24,6 +26,7 @@ export interface SessionView {
   directory: string;
   identity: PromptIdentity;
   revertMessageID?: string;
+  parentID?: string;
 }
 
 export interface SessionTurn {
@@ -32,6 +35,7 @@ export interface SessionTurn {
   identity: PromptIdentity;
   todos: TodoFact[];
   goals: GoalFact[];
+  scope: SessionScope;
 }
 
 export async function loadSessionView(client: SessionSource, sessionID: string): Promise<SessionView> {
@@ -51,8 +55,26 @@ export async function loadSessionView(client: SessionSource, sessionID: string):
     messages: cutoff === undefined ? messages : messages.filter((message) => (message.info.id ?? "") < cutoff),
     directory,
     identity,
+    ...(session.parentID === undefined ? {} : { parentID: session.parentID }),
     ...(cutoff === undefined ? {} : { revertMessageID: cutoff }),
   };
+}
+
+/** Collects what the user asked and decided in the sessions that spawned this one, nearest parent last. */
+async function loadScope(client: SessionSource, sessionID: string, view: SessionView): Promise<SessionScope> {
+  const scope: SessionScope = { directory: view.directory, parentRequests: [], parentDecisions: [] };
+  const visited = new Set([sessionID]);
+  let parentID = view.parentID;
+  while (parentID !== undefined) {
+    if (visited.has(parentID)) throw new Error(`moderator detected a parent session cycle at '${parentID}'`);
+    visited.add(parentID);
+    const parent = await loadSessionView(client, parentID);
+    const selected = selectWindow(undefined, parent.messages);
+    scope.parentRequests.unshift(...selected.prompts);
+    scope.parentDecisions.unshift(...selected.decisions);
+    parentID = parent.parentID;
+  }
+  return scope;
 }
 
 export async function loadSessionTurn(client: SessionSource, sessionID: string, goalsRoot: string, maxGoalBytes: number = DEFAULT_MODERATOR_CONFIG.limits.goalBytes): Promise<SessionTurn> {
@@ -62,5 +84,6 @@ export async function loadSessionTurn(client: SessionSource, sessionID: string, 
   ]);
   const todos = requireData(todoResult, "moderator session.todo");
   const goals = await loadGoalChain(goalsRoot, sessionID, view.directory, maxGoalBytes);
-  return { messages: view.messages, directory: view.directory, identity: view.identity, todos, goals };
+  const scope = await loadScope(client, sessionID, view);
+  return { messages: view.messages, directory: view.directory, identity: view.identity, todos, goals, scope };
 }

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
+from workspace.cli.utils.uuid_utils import uuid7
 from workspace.cli.vm_core import _config_sha256, _generate_password
 from workspace.types.vm import VMConfig
-from workspace.utils.uuid_utils import uuid7
 
 pytestmark = pytest.mark.e2e
 

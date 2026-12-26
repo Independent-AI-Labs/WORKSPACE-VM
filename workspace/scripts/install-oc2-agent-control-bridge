@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT="$PWD"
+while [[ "$ROOT" != "/" && ! -f "$ROOT/pyproject.toml" ]]; do
+    ROOT="$(dirname "$ROOT")"
+done
+# shellcheck disable=SC1091
+source "${ROOT}/workspace/scripts/oc2-install-lib.sh" || exit 1
+NAME="agent-control-bridge"
+ACTION="${1:-install}"
+case "$ACTION" in
+    install)
+        oc2_install_component "$NAME" "${ROOT}/workspace/opencode2/agent-control-bridge" "workspace-oc2-agent-control-bridge"
+        ;;
+    verify) oc2_install_verify_component "$NAME" ;;
+    status) oc2_install_status_component "$NAME" ;;
+    uninstall) oc2_install_uninstall_component "$NAME" ;;
+    *) echo "usage: $0 {install|verify|status|uninstall}" >&2; exit 2 ;;
+esac

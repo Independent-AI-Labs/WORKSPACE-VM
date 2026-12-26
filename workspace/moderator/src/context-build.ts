@@ -10,11 +10,12 @@ import {
   newestModeratedAssistant,
   realUserAncestor,
   selectWindow,
+  type SelectedWindow,
 } from "./context.ts";
 import type { GoalFact } from "./goals.ts";
 import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
 import type { PromptIdentity } from "./prompt-identity.ts";
-import type { MessageFact, ModerationState, TodoFact, TurnFact } from "./types.ts";
+import type { CaseExtras, MessageFact, ModerationState, SessionScope, TodoFact, TurnFact } from "./types.ts";
 
 export interface LoadedContext {
   turn: TurnFact;
@@ -25,6 +26,7 @@ export interface LoadedContext {
   prompts: string[];
   toolActivity: string[];
   response: string;
+  extras: CaseExtras;
 }
 
 export interface ContextSession {
@@ -40,6 +42,7 @@ export function buildContext(
   session: ContextSession,
   force = false,
   config: ModeratorConfig = DEFAULT_MODERATOR_CONFIG,
+  scope?: SessionScope,
 ): LoadedContext {
   const assistant = newestModeratedAssistant(messages);
   const assistantIndex = assistant === undefined ? -1 : messages.findIndex((message) => message.info.id === assistant.info.id);
@@ -73,6 +76,17 @@ export function buildContext(
     prompts: selected.prompts,
     toolActivity: selected.toolActivity,
     response: selected.response.length > 0 ? selected.response : response,
+    extras: caseExtras(selected, assistant, scope),
+  };
+}
+
+export function caseExtras(selected: SelectedWindow, assistant: MessageFact | undefined, scope?: SessionScope): CaseExtras {
+  return {
+    earlierSteps: selected.earlierSteps,
+    decisions: selected.decisions,
+    moderatorFeedback: selected.moderatorFeedback,
+    planMode: assistant !== undefined && isPlan(assistant),
+    ...(scope === undefined ? {} : { scope }),
   };
 }
 

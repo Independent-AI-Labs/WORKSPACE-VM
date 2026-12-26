@@ -35,11 +35,11 @@ from workspace.cli.hypervisor.qemu_state import (
     process_identity,
     process_matches,
 )
+from workspace.cli.utils.uuid_utils import uuid7
 from workspace.cli.vm_core import _VMS_DIR, _generate_password
 from workspace.cli.vm_provision_spec import write_install_files
 from workspace.cli.vpn_core import find_workspace_root
 from workspace.types.vm import VMConfig
-from workspace.utils.uuid_utils import uuid7
 
 _HEALTH_TIMEOUT = 120
 _PROVISION_SSH_TIMEOUT = 600

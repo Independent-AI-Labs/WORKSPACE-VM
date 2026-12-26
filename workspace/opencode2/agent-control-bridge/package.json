@@ -1,0 +1,15 @@
+{
+  "name": "workspace-oc2-agent-control-bridge",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": { ".": "./dist/index.js" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bash scripts/test.sh"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.6.7"
+  }
+}

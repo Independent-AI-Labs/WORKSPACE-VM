@@ -1,13 +1,14 @@
 import { appendDecision, sessionDirectory } from "./audit.ts";
 import type { ModeratorClient } from "./adapter.ts";
 import { assertFitsModeratorContext, buildCaseState, isAnswer, newestModeratedAssistant, selectWindow } from "./context.ts";
+import { caseExtras } from "./context-build.ts";
 import { generateWithLLM, type GenerateFn } from "./generate.ts";
 import { DEFAULT_GOALS_ROOT } from "./goals.ts";
 import { loadSessionTurn } from "./session-data.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
 import { cachedMatch, loadPathCache, recordApproval, savePathCache } from "./path-cache.ts";
-import { MODERATOR_BREVITY_RULES, rulingText } from "./prompt.ts";
+import { EVIDENCE_RULES, MODERATOR_BREVITY_RULES, rulingText } from "./prompt.ts";
 import { moderatorPromptBody, moderatorTextPart } from "./prompt-identity.ts";
 import { readSafeDirectories } from "./safe-directories.ts";
 
@@ -30,6 +31,9 @@ export const PATH_ACCESS_SYSTEM_PROMPT = `You are the path-access moderator.
 
 ${MODERATOR_BREVITY_RULES}
 - Keep reason at most 12 words.
+
+${EVIDENCE_RULES}
+Resolve relative paths against the Working directory line.
 
 Judge a requested filesystem path or directory access in the context of the conversation.
 Call the moderator_path tool exactly once with one decision and one reason.
@@ -243,7 +247,7 @@ async function runPathBatch(
   let reason = "moderator could not classify path access as safe";
   let extendMinutes: number | undefined;
   const union = pending.flatMap((entry) => entry.patterns);
-  const { messages: list, todos, goals, identity } = await loadSessionTurn(client, sessionID, input.goalsRoot ?? DEFAULT_GOALS_ROOT, config.limits.goalBytes);
+  const { messages: list, todos, goals, identity, scope } = await loadSessionTurn(client, sessionID, input.goalsRoot ?? DEFAULT_GOALS_ROOT, config.limits.goalBytes);
   if (pending.length === 0) {
     decision = "SAFE";
     reason = "cached approval";
@@ -258,6 +262,7 @@ async function runPathBatch(
         userMessages: selected.prompts,
         toolActivity: selected.toolActivity,
         agentMode: assistant !== undefined && isAnswer(assistant) ? "answer" : "build",
+        extras: caseExtras(selected, assistant, scope),
       }, config.limits.contextTokens);
       const safeDirectories = await readSafeDirectories();
       const outcome = await classifyPathAccess(selectors, { caseState, patterns: union, sessionID, safeDirectories }, input.generate ?? generateWithLLM, undefined, config);

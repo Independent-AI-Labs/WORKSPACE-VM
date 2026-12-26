@@ -61,11 +61,31 @@ export interface MessagePart {
   synthetic?: boolean;
   tool?: string;
   metadata?: Record<string, unknown>;
+  filename?: string;
+  mime?: string;
+  prompt?: string;
+  description?: string;
   state?: {
     status?: string;
     input?: Record<string, unknown>;
     output?: string;
+    error?: string;
+    metadata?: Record<string, unknown>;
   };
+}
+
+export interface SessionScope {
+  directory: string;
+  parentRequests: string[];
+  parentDecisions: string[];
+}
+
+export interface CaseExtras {
+  earlierSteps: readonly string[];
+  decisions: readonly string[];
+  moderatorFeedback: readonly string[];
+  planMode: boolean;
+  scope?: SessionScope;
 }
 
 export interface MessageFact {

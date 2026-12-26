@@ -5,7 +5,7 @@ import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
 import { TASK_ALIGNMENT_SYSTEM_PROMPT, type AlignmentTrigger } from "./prompt.ts";
 import { ALIGNMENT_TOOL_DEFINITIONS, executeAlignmentTool } from "./alignment-tools.ts";
-import type { AgentMode, AlignmentAction, TodoFact } from "./types.ts";
+import type { AgentMode, AlignmentAction, CaseExtras, TodoFact } from "./types.ts";
 
 export const ALIGNMENT_TOOL = "task_alignment";
 export const MAX_ALIGNMENT_STEPS = DEFAULT_MODERATOR_CONFIG.limits.alignmentSteps;
@@ -20,6 +20,7 @@ export interface AlignmentInput {
   userMessages: readonly string[];
   toolActivity: readonly string[];
   agentMode: AgentMode;
+  extras?: CaseExtras;
   proposedTodos?: readonly TodoFact[];
 }
 
@@ -63,6 +64,7 @@ export function buildAlignmentPrompt(
     userMessages: input.userMessages,
     toolActivity: input.toolActivity,
     agentMode: input.agentMode,
+    extras: input.extras,
   }, limit);
   const sections = [caseState, "", `Task Alignment trigger: ${input.trigger}.`];
   if (input.trigger === "stall") {

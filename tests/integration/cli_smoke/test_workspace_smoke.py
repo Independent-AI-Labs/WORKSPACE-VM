@@ -50,15 +50,15 @@ from dataops.types.host import (
     SystemdService,
 )
 
-from workspace.config_utils import get_project_root
-from workspace.types.config import AgentConfig
-from workspace.types.events import StreamEvent, StreamEventType
-from workspace.utils.banner import (
+from workspace.cli.utils.banner import (
     _find_pyproject,
     generate_banner_lines,
     get_project_version,
 )
-from workspace.utils.uuid_utils import uuid7
+from workspace.cli.utils.uuid_utils import uuid7
+from workspace.config_utils import get_project_root
+from workspace.types.config import AgentConfig
+from workspace.types.events import StreamEvent, StreamEventType
 
 _P100 = 100
 _P1024 = 1024

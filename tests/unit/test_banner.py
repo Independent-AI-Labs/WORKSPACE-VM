@@ -1,11 +1,11 @@
-"""Unit tests for workspace.utils.banner module."""
+"""Unit tests for workspace.cli.utils.banner module."""
 
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
-from workspace.utils.banner import (
+from workspace.cli.utils.banner import (
     _find_pyproject,
     generate_banner_lines,
     generate_banner_text,
@@ -47,24 +47,32 @@ class TestGetProjectVersion:
 class TestGenerateBannerText:
     def test_generates_ascii_art(self) -> None:
         with (
-            patch("workspace.utils.banner.get_project_version", return_value="0.1.0"),
-            patch("workspace.utils.banner.text2art", return_value="ART"),
+            patch(
+                "workspace.cli.utils.banner.get_project_version", return_value="0.1.0"
+            ),
+            patch("workspace.cli.utils.banner.text2art", return_value="ART"),
         ):
             result = generate_banner_text()
             assert "ART" in result
 
     def test_trims_empty_lines(self) -> None:
         with (
-            patch("workspace.utils.banner.get_project_version", return_value="0.1.0"),
-            patch("workspace.utils.banner.text2art", return_value="line1\nline2\n\n\n"),
+            patch(
+                "workspace.cli.utils.banner.get_project_version", return_value="0.1.0"
+            ),
+            patch(
+                "workspace.cli.utils.banner.text2art", return_value="line1\nline2\n\n\n"
+            ),
         ):
             result = generate_banner_text()
             assert result == "line1\nline2"
 
     def test_custom_font(self) -> None:
         with (
-            patch("workspace.utils.banner.get_project_version", return_value="0.1.0"),
-            patch("workspace.utils.banner.text2art") as mock_art,
+            patch(
+                "workspace.cli.utils.banner.get_project_version", return_value="0.1.0"
+            ),
+            patch("workspace.cli.utils.banner.text2art") as mock_art,
         ):
             mock_art.return_value = "x"
             generate_banner_text(font="big")
@@ -75,13 +83,13 @@ class TestGenerateBannerText:
 class TestGenerateBannerLines:
     def test_returns_list_of_lines(self) -> None:
         with patch(
-            "workspace.utils.banner.generate_banner_text", return_value="A\nB\nC"
+            "workspace.cli.utils.banner.generate_banner_text", return_value="A\nB\nC"
         ):
             lines = generate_banner_lines()
             assert lines == ["A", "B", "C"]
 
     def test_empty_banner(self) -> None:
-        with patch("workspace.utils.banner.generate_banner_text", return_value=""):
+        with patch("workspace.cli.utils.banner.generate_banner_text", return_value=""):
             lines = generate_banner_lines()
             assert lines == []
 

@@ -405,6 +405,58 @@ status-moderator: ## Show response moderator release status and drift
 uninstall-moderator: ## Remove the installed response moderator release
 	bash workspace/scripts/install-moderator uninstall
 
+.PHONY: install-oc2-moderator verify-oc2-moderator status-oc2-moderator uninstall-oc2-moderator
+install-oc2-moderator: ## Install the OpenCode 2.x response moderator plugin release
+	bash workspace/scripts/install-oc2-moderator install
+verify-oc2-moderator: ## Verify the active OpenCode 2.x moderator release
+	bash workspace/scripts/install-oc2-moderator verify
+status-oc2-moderator: ## Show OpenCode 2.x moderator release status
+	bash workspace/scripts/install-oc2-moderator status
+uninstall-oc2-moderator: ## Remove the OpenCode 2.x moderator release
+	bash workspace/scripts/install-oc2-moderator uninstall
+
+.PHONY: install-oc2-todo-timer verify-oc2-todo-timer status-oc2-todo-timer uninstall-oc2-todo-timer
+install-oc2-todo-timer: ## Install the OpenCode 2.x todo elapsed timer plugin release
+	bash workspace/scripts/install-oc2-todo-timer install
+verify-oc2-todo-timer: ## Verify the active OpenCode 2.x todo timer release
+	bash workspace/scripts/install-oc2-todo-timer verify
+status-oc2-todo-timer: ## Show OpenCode 2.x todo timer release status
+	bash workspace/scripts/install-oc2-todo-timer status
+uninstall-oc2-todo-timer: ## Remove the OpenCode 2.x todo timer release
+	bash workspace/scripts/install-oc2-todo-timer uninstall
+
+.PHONY: install-oc2-agent-control-bridge verify-oc2-agent-control-bridge status-oc2-agent-control-bridge uninstall-oc2-agent-control-bridge
+install-oc2-agent-control-bridge: ## Install the OpenCode 2.x agent control bridge plugin release
+	bash workspace/scripts/install-oc2-agent-control-bridge install
+verify-oc2-agent-control-bridge: ## Verify the active OpenCode 2.x agent control bridge release
+	bash workspace/scripts/install-oc2-agent-control-bridge verify
+status-oc2-agent-control-bridge: ## Show OpenCode 2.x agent control bridge release status
+	bash workspace/scripts/install-oc2-agent-control-bridge status
+uninstall-oc2-agent-control-bridge: ## Remove the OpenCode 2.x agent control bridge release
+	bash workspace/scripts/install-oc2-agent-control-bridge uninstall
+
+.PHONY: install-oc2-gateway-auth verify-oc2-gateway-auth status-oc2-gateway-auth uninstall-oc2-gateway-auth
+install-oc2-gateway-auth: ## Install the OpenCode 2.x gateway auth plugin release
+	bash projects/WORKSPACE-GATEWAY/res/scripts/access/install-oc2-gateway-auth install
+verify-oc2-gateway-auth: ## Verify the active OpenCode 2.x gateway auth release
+	bash projects/WORKSPACE-GATEWAY/res/scripts/access/install-oc2-gateway-auth verify
+status-oc2-gateway-auth: ## Show OpenCode 2.x gateway auth release status
+	bash projects/WORKSPACE-GATEWAY/res/scripts/access/install-oc2-gateway-auth status
+uninstall-oc2-gateway-auth: ## Remove the OpenCode 2.x gateway auth release
+	bash projects/WORKSPACE-GATEWAY/res/scripts/access/install-oc2-gateway-auth uninstall
+
+.PHONY: rotate-oc2-shard
+rotate-oc2-shard: ## Back up this repo's OpenCode 2.x DB shard and create a fresh shard
+	$(SCRIPT_BASH) workspace/scripts/rotate-oc2-shard.sh \
+		--repo-root "$(patsubst %/,%,$(MAKEFILE_DIR))" \
+		--backup-dir "$(SHARD_BACKUP_DIR)"
+
+.PHONY: restart-oc-routers
+restart-oc-routers: ## Restart idle OpenCode routers that lack WORKSPACE_ROOT (ARGS="--all | --db <db> [--wait <s>] [--dry-run]")
+	WORKSPACE_ROOT="$(patsubst %/,%,$(MAKEFILE_DIR))" \
+		"$(MAKEFILE_DIR)/.boot-linux/node-env/bin/node" \
+		workspace/scripts/oc-router-restart.mjs $(or $(ARGS),--missing-root)
+
 .PHONY: install-todo-timer verify-todo-timer status-todo-timer uninstall-todo-timer
 install-todo-timer: ## Install the OpenCode todo elapsed timer plugin release
 	bash workspace/scripts/install-todo-timer install
@@ -593,6 +645,16 @@ test-todo-timer: ## Run todo elapsed timer TypeScript tests
 
 test-agent-control-bridge: ## Run OpenCode agent control bridge TypeScript tests
 	cd workspace/agent-control-bridge && npm run typecheck && npm test && npm run build
+
+.PHONY: test-opencode2 test-oc2
+test-opencode2: ## Run OpenCode 2.x wrapper, plugin, and gateway auth tests
+	cd workspace/opencode2 && npm run typecheck && npm run build && npm test
+	$(UV) run python -m pytest tests/unit/scripts/test_opencode2.py tests/unit/scripts/test_opencode2_router.py tests/unit/scripts/test_opencode2_sessions.py -v
+	cd projects/WORKSPACE-GATEWAY/res/opencode2-plugin && npm run typecheck && npm run build && npm test
+	cd projects/WORKSPACE-GATEWAY/res/scripts/access && bash oc2-provider-config.test.sh
+	cd projects/WORKSPACE-PORTAL && npm run test:oc2
+
+test-oc2: test-opencode2
 
 .PHONY: test-e2e
 test-e2e: ## Run end-to-end VM integration tests

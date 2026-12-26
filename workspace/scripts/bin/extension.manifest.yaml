@@ -33,6 +33,21 @@ extensions:
       healthExpect: "."
       timeout: 5
 
+  - name: oc2
+    binary: workspace/scripts/bin/oc2
+    description: OpenCode 2.x agent wrapper (isolated)
+    category: core
+    features:
+      - run
+      - session
+      - bg
+    bannerPriority: 11
+    check:
+      command: ["{binary}", "--version"]
+      versionPattern: "(\\d+\\.\\d+\\.\\d+)"
+      healthExpect: "."
+      timeout: 5
+
   - name: run
     binary: workspace/scripts/bin/run
     description: Universal project execution wrapper

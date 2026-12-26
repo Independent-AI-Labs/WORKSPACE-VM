@@ -329,6 +329,7 @@ def _apply_web_ui(port: int, key: Path, cfg: VMConfig, vm_dir: Path) -> None:
         "User=workspace\n"
         "Group=workspace\n"
         f"WorkingDirectory={VM_INSTALL_ROOT}\n"
+        f"Environment=WORKSPACE_ROOT={VM_INSTALL_ROOT}\n"
         "Environment=OPENCODE_ENABLE_EXA=1\n"
         f"Environment=OPENCODE_SERVER_PASSWORD={password}\n"
         f"ExecStart={node} {remote_helper} serve --db opencode.db "

@@ -126,7 +126,9 @@ async function withGoalTree(run: (base: string, goalsRoot: string, work: string,
   try {
     await run(base, goalsRoot, work, parent);
   } finally {
-    await rm(base, { recursive: true, force: true });
+    // The adapter still writes its final audit record after the verdict lands,
+    // so removal can meet a directory that was refilled. Node retries that.
+    await rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 }
 

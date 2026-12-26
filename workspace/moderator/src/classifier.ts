@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { assertFitsModeratorContext, buildCaseState, isContextLimitError } from "./context.ts";
 import type { GoalFact } from "./goals.ts";
-import type { AgentMode, ClassifierOutcome, ReasonCode, TodoFact, Verdict, VerdictDecision } from "./types.ts";
+import type { AgentMode, CaseExtras, ClassifierOutcome, ReasonCode, TodoFact, Verdict, VerdictDecision } from "./types.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
 import { CLASSIFIER_SYSTEM_PROMPT } from "./prompt.ts";
@@ -23,6 +23,7 @@ export interface ClassifyInput {
   userMessages: readonly string[];
   toolActivity: readonly string[];
   agentMode: AgentMode;
+  extras?: CaseExtras;
 }
 
 export async function classify(

@@ -32,6 +32,7 @@ Start here for onboarding: [`../README.md`](../README.md)
 | [`requirements/REQ-OPENCODE-DB-SHARDING.md`](requirements/REQ-OPENCODE-DB-SHARDING.md) | Per-repo OpenCode database sharding (Approved, implemented 2026-09-17) |
 | [`requirements/REQ-OPENCODE-MODERATOR.md`](requirements/REQ-OPENCODE-MODERATOR.md) | Single response moderator: in-process `LLM.generate`, adapter end-to-end transcripts, audit JSONL, user-note and operator-goal injection, TUI session ID (Active) |
 | [`requirements/REQ-OPENCODE-TODO-TIMER.md`](requirements/REQ-OPENCODE-TODO-TIMER.md) | OpenCode todo elapsed timer: persisted hourglass-diamond prefix, matching names, minute ticks, idle pause (Active) |
+| [`requirements/REQ-OPENCODE2.md`](requirements/REQ-OPENCODE2.md) | OpenCode 2.x `oc2` wrapper, isolation, sharding, routing, auth, moderation, plugins, portal, and installers (Draft) |
 | [`requirements/REQ-OPENVPN.md`](requirements/REQ-OPENVPN.md) | Host and VM OpenVPN client automation |
 | [`requirements/REQ-VM-HYPERVISOR.md`](requirements/REQ-VM-HYPERVISOR.md) | `make vm` dual isolation backends (Podman + QEMU) |
 | [`requirements/REQ-NATIVE-VM-PACKAGES.md`](requirements/REQ-NATIVE-VM-PACKAGES.md) | Native Windows, macOS, Android, and Linux end-user package workstreams |
@@ -50,6 +51,7 @@ Start here for onboarding: [`../README.md`](../README.md)
 | [`specifications/SPEC-OPENCODE-MODERATOR.md`](specifications/SPEC-OPENCODE-MODERATOR.md) | Single moderator: in-process `LLM.generate`, adapter transcript end-to-end, FSM, audit JSONL, user-note and operator-goal injection (Active) |
 | [`specifications/SPEC-OPENCODE-TODO-TIMER.md`](specifications/SPEC-OPENCODE-TODO-TIMER.md) | Todo elapsed timer plugin: hourglass-diamond prefix, matching, minute ticks, idle rule, todo update endpoint, installer (Active) |
 | [`specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS.md`](specifications/SPEC-OPENCODE-ISOLATED-INTEGRATION-TESTS.md) | Temporary-root OpenCode, plugin, database, and live-provider test contract (Draft) |
+| [`specifications/SPEC-OPENCODE2.md`](specifications/SPEC-OPENCODE2.md) | OpenCode 2.x `oc2` design: binary probe, isolation roots, shard schema adapter, router ownership, gateway auth, moderator/TODO/bridge ports, installers, tests (Draft) |
 | [`specifications/SPEC-VM-HYPERVISOR.md`](specifications/SPEC-VM-HYPERVISOR.md) | Hypervisor architecture, QEMU backend, guard E2E gate |
 
 ### guides/ - operator guides

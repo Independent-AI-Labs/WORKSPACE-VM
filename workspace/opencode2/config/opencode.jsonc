@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "./workspace-environment.md",
+    "./system-instruction.md"
+  ],
+  "subagent_depth": 0,
+  "agent": {
+    "build": { "color": "#FFFFFF" },
+    "plan": { "color": "#A855F7" },
+    "explore": { "disable": true },
+    "general": { "disable": true }
+  },
+  "permission": {
+    "task": "deny"
+  }
+}

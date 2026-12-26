@@ -11,7 +11,7 @@ import sys
 
 from dataops.cli_components.text_input_utils import Colors
 
-from workspace.utils.banner import generate_banner_lines
+from workspace.cli.utils.banner import generate_banner_lines
 
 CYAN = Colors.CYAN
 GREEN = Colors.GREEN

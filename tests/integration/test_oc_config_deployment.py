@@ -18,6 +18,7 @@ from tests.integration.oc_config_test_helpers import (
     run_wrapper,
     run_wrapper_result,
 )
+from workspace.cli.process import run_result
 
 EXIT_USAGE = 2
 ROUTER_URL = re.compile(r"^http://127\.0\.0\.1:\d+$")
@@ -350,6 +351,36 @@ class TestAnswerAgent:
         assert '"permission": "todowrite",\n    "action": "deny"' in block
         assert '"permission": "bash",\n    "action": "allow"' in block
         assert '"permission": "question",\n    "action": "allow"' in block
+
+
+@pytest.mark.integration
+class TestBinaryResolution:
+    def test_oc_ignores_exported_runtime_boot_dir(self, tmp_path: Path):
+        """oc finds the checkout opencode when BOOT_LINUX_DIR names another tree.
+
+        oc_wrapper_prepare exports the checkout .env, whose BOOT_LINUX_DIR is
+        the deployed runtime boot dir. A nested oc (every oc bg job started
+        from inside an oc session) inherits that value.
+        """
+        binary = WORKSPACE_ROOT / ".boot-linux" / "bin" / "opencode"
+        if not binary.is_file():
+            pytest.skip(f"opencode binary not installed at {binary}")
+        other_boot = tmp_path / "runtime-boot"
+        (other_boot / "bin").mkdir(parents=True)
+        env = {**os.environ, "BOOT_LINUX_DIR": str(other_boot)}
+        env.pop("OPENCODE_BINARY", None)
+        env.pop("OC_BACKGROUND_JOB_ID", None)
+
+        result = run_result(
+            [str(WRAPPERS[0]), "--version"],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+        assert result.returncode == 0, result.stderr
+        assert re.search(r"\d+\.\d+\.\d+", result.stdout), result.stdout
 
 
 @pytest.mark.integration

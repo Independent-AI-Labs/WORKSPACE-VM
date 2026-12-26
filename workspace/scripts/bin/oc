@@ -13,7 +13,12 @@ if [[ -z "${OC_BACKGROUND_JOB_ID:-}" && "${1:-}" == "bg" ]]; then
     exec "$SCRIPT_DIR/oc-bg" --entrypoint "$ENTRYPOINT_PATH" "$@"
 fi
 export WORKSPACE_ROOT && cd "$WORKSPACE_ROOT"
-BOOT_DIR="${BOOT_LINUX_DIR:-${WORKSPACE_ROOT}/.boot-linux}"
+# opencode is installed into the checkout boot dir by bootstrap_opencode.sh.
+# BOOT_LINUX_DIR is not consulted: oc_wrapper_prepare exports the checkout
+# .env, where it names the deployed runtime boot dir, so a nested oc (every
+# oc bg job started from inside an oc session) would look in the wrong tree.
+# OPENCODE_BINARY remains the one explicit override.
+BOOT_DIR="${WORKSPACE_ROOT}/.boot-linux"
 NPX="${BOOT_DIR}/bin/npx"
 OPN="${BOOT_DIR}/bin/opencode"
 if [[ -n "${OPENCODE_BINARY:-}" ]]; then

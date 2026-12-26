@@ -9,6 +9,12 @@ from __future__ import annotations
 import contextlib
 from pathlib import Path
 
+from workspace.cli.utils.banner import (
+    generate_banner_lines,
+    generate_banner_text,
+    get_project_version,
+)
+from workspace.cli.utils.uuid_utils import uuid7
 from workspace.config_utils import (
     PROJECT_ROOT,
     _ProjectRootCache,
@@ -22,12 +28,6 @@ from workspace.scripts.register_extensions import (
 from workspace.scripts.shell.banner_log import _timestamp, _write_record
 from workspace.scripts.shell.extension_registry import ResolvedExtension, Status
 from workspace.scripts.shell.version_enforcer import enforce_versions
-from workspace.utils.banner import (
-    generate_banner_lines,
-    generate_banner_text,
-    get_project_version,
-)
-from workspace.utils.uuid_utils import uuid7
 
 _UUID_V4_LENGTH = 36
 _UUID_UNIQUE_COUNT = 100

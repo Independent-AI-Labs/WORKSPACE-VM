@@ -1,7 +1,8 @@
+import { attachmentLines, clip, decisionLine, FEEDBACK_CHARS, FEEDBACK_NOTES, fitNewest, toolLine } from "./evidence.ts";
 import { formatGoals, type GoalFact } from "./goals.ts";
 import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
 import { modeMessage } from "./prompt.ts";
-import type { AgentMode, MessageFact, TodoFact } from "./types.ts";
+import type { AgentMode, CaseExtras, MessageFact, TodoFact } from "./types.ts";
 
 export const EMPTY_USER_PROMPT = "Continue the unfinished work.";
 const INJECTED_MESSAGE = /^[^\p{L}\p{N}]*(?:Automated Moderation:|Task Alignment:)/u;
@@ -19,6 +20,8 @@ export function assistantText(message: MessageFact): string {
 export function isSyntheticUser(message: MessageFact): boolean {
   if (message.info.role !== "user") return false;
   if (message.info.summary === true) return true;
+  // OpenCode stores a compaction request as a user message with no text.
+  if (message.parts.some((part) => part.type === "compaction")) return true;
   return message.parts.some((part) => part.synthetic === true
     && (part.metadata?.compaction_continue === true || part.metadata?.moderation === true));
 }
@@ -93,9 +96,17 @@ export function realUserAncestor(assistant: MessageFact | undefined, messages: r
     if (visited.has(id)) throw new Error(`moderator detected a parent cycle at message '${id}'`);
     visited.add(id);
     if (current.info.role === "user" && !isInjectedUser(current) && !isSyntheticUser(current)) return current;
-    current = current.info.parentID !== undefined ? byID.get(current.info.parentID) : undefined;
+    const parent: MessageFact | undefined = current.info.parentID !== undefined ? byID.get(current.info.parentID) : undefined;
+    // Stored user messages have no parent, so a moderator note or compaction
+    // marker ends the chain. The request it continued is earlier in the session.
+    if (parent === undefined) return newestRealUser(messages.slice(0, indexOfMessage(messages, current)));
+    current = parent;
   }
   return undefined;
+}
+
+function indexOfMessage(messages: readonly MessageFact[], message: MessageFact | undefined): number {
+  return message === undefined ? -1 : messages.findIndex((candidate) => candidate.info.id === message.info.id);
 }
 
 export function inBranch(message: MessageFact | undefined, messages: readonly MessageFact[], originID: string | null): boolean {
@@ -113,23 +124,8 @@ export function inBranch(message: MessageFact | undefined, messages: readonly Me
   return false;
 }
 
-export function truncateToolOutput(text: string, limit: number = DEFAULT_MODERATOR_CONFIG.limits.toolOutputChars): string {
-  if (text.length <= limit) return text;
-  return `${text.slice(0, limit)}\n[truncated]`;
-}
-
 function skipped(message: MessageFact): boolean {
   return isInjectedUser(message) || isSyntheticUser(message) || isCompaction(message);
-}
-
-function parentOf(message: MessageFact, byID: ReadonlyMap<string, MessageFact>): MessageFact | undefined {
-  return message.info.parentID === undefined ? undefined : byID.get(message.info.parentID);
-}
-
-function toolLine(part: MessageFact["parts"][number], outputChars: number): string | null {
-  if (part.type !== "tool" || typeof part.tool !== "string") return null;
-  const input = part.state?.input === undefined ? "" : JSON.stringify(part.state.input);
-  return `${part.tool} input=${input} output=${truncateToolOutput(part.state?.output ?? "", outputChars)}`;
 }
 
 export function fitPrompts(prompts: readonly string[], limit: number): string[] {
@@ -149,84 +145,50 @@ export function fitPrompts(prompts: readonly string[], limit: number): string[] 
   return keptNewestFirst.reverse();
 }
 
-function collectPrompts(
-  anchor: MessageFact | undefined,
-  messages: readonly MessageFact[],
-  byID: ReadonlyMap<string, MessageFact>,
-  visited: Set<string>,
-): string[] {
-  const promptsNewestFirst: string[] = [];
-  let current = anchor;
-  while (current) {
-    const id = current.info.id ?? "";
-    if (visited.has(id)) throw new Error(`moderator detected a parent cycle at message '${id}'`);
-    visited.add(id);
-    if (!skipped(current) && current.info.role === "user") {
-      const text = assistantText(current).trim();
-      promptsNewestFirst.push(text.length > 0 ? text : EMPTY_USER_PROMPT);
-    }
-    const parent = parentOf(current, byID);
-    // A moderator-injected message is stored as a session root, so the chain
-    // ends there; the conversation it continued is the earlier session history.
-    if (parent === undefined && current.info.role === "user" && skipped(current)) {
-      current = precedingRealUser(current, messages, visited);
-      continue;
-    }
-    current = parent;
-  }
-  return promptsNewestFirst.reverse();
+function promptText(message: MessageFact): string {
+  const text = [assistantText(message), ...attachmentLines(message)].filter((line) => line.length > 0).join("\n");
+  return text.length > 0 ? text : EMPTY_USER_PROMPT;
 }
 
-function precedingRealUser(
-  from: MessageFact,
-  messages: readonly MessageFact[],
-  visited: ReadonlySet<string>,
-): MessageFact | undefined {
-  const start = messages.findIndex((message) => message.info.id === from.info.id);
-  for (let index = start - 1; index >= 0; index -= 1) {
-    const message = messages[index];
-    if (message === undefined || visited.has(message.info.id ?? "")) continue;
-    if (message.info.role === "user" && !skipped(message)) return message;
-  }
-  return undefined;
+export interface SelectedWindow {
+  response: string;
+  earlierSteps: string[];
+  prompts: string[];
+  toolActivity: string[];
+  decisions: string[];
+  moderatorFeedback: string[];
 }
 
-function collectAssistants(
-  assistant: MessageFact | undefined,
-  byID: ReadonlyMap<string, MessageFact>,
-): MessageFact[] {
-  const visited = new Set<string>();
-  const assistants: MessageFact[] = [];
-  let current = assistant;
-  while (current) {
-    const id = current.info.id ?? "";
-    if (visited.has(id)) throw new Error(`moderator detected a parent cycle at message '${id}'`);
-    visited.add(id);
-    if (!skipped(current) && current.info.role === "user") break;
-    if (!skipped(current) && current.info.role === "assistant") assistants.push(current);
-    current = parentOf(current, byID);
-  }
-  return assistants;
-}
-
+/**
+ * Selects by message order, not by parent links: OpenCode parents every step to
+ * the latest user message and stores user messages without a parent.
+ * All lists are chronological.
+ */
 export function selectWindow(
   assistant: MessageFact | undefined,
   messages: readonly MessageFact[],
   config: ModeratorConfig = DEFAULT_MODERATOR_CONFIG,
   promptAnchor?: MessageFact,
-): { response: string; prompts: string[]; toolActivity: string[] } {
-  const byID = new Map(messages.map((message) => [message.info.id ?? "", message]));
-  const assistants = collectAssistants(assistant, byID);
-  const prompts = collectPrompts(promptAnchor ?? assistant, messages, byID, new Set<string>());
-  const toolActivity: string[] = [];
-  for (const message of assistants) {
-    for (const part of [...message.parts].reverse()) {
-      const line = toolLine(part, config.limits.toolOutputChars);
-      if (line !== null) toolActivity.push(line);
-    }
-  }
-  const response = assistants.map((message) => assistantText(message)).filter((text) => text.length > 0).join("\n\n");
-  return { response, prompts: prompts.length > 0 ? prompts : [EMPTY_USER_PROMPT], toolActivity };
+): SelectedWindow {
+  const limit = config.limits.toolOutputChars;
+  const assistantIndex = indexOfMessage(messages, assistant);
+  const end = Math.max(assistantIndex, indexOfMessage(messages, promptAnchor));
+  const scope = end < 0 ? messages : messages.slice(0, end + 1);
+  const prompts = scope.filter((message) => message.info.role === "user" && !skipped(message)).map(promptText);
+  const turnStart = indexOfMessage(messages, newestRealUser(messages.slice(0, assistantIndex + 1)));
+  const steps = messages.slice(turnStart + 1, assistantIndex + 1)
+    .filter((message) => message.info.role === "assistant" && !skipped(message));
+  const texts = steps.map(assistantText).filter((text) => text.length > 0);
+  return {
+    response: texts.at(-1) ?? "",
+    earlierSteps: texts.slice(0, -1),
+    prompts: prompts.length > 0 ? prompts : [EMPTY_USER_PROMPT],
+    toolActivity: steps.flatMap((message) => message.parts.map((part) => toolLine(part, limit))).filter((line) => line !== null),
+    decisions: scope.filter((message) => message.info.role === "assistant")
+      .flatMap((message) => message.parts.map((part) => decisionLine(part, limit))).filter((line) => line !== null),
+    moderatorFeedback: scope.filter((message) => message.info.role === "user" && isInjectedUser(message))
+      .slice(-FEEDBACK_NOTES).map((message) => clip(assistantText(message), FEEDBACK_CHARS)),
+  };
 }
 
 export function detectsRootBlock(text: string): boolean {
@@ -243,22 +205,35 @@ export function buildCaseState(input: {
   userMessages: readonly string[];
   toolActivity: readonly string[];
   agentMode: AgentMode;
+  extras?: CaseExtras;
 }, limit: number = DEFAULT_MODERATOR_CONFIG.limits.contextTokens): string {
   const sections: string[] = [
     "The agent's latest response (judge this):",
     input.previousResponse,
   ];
-  if (input.toolActivity.length > 0) {
-    sections.push("", "Tool calls:", ...input.toolActivity.map((entry) => `- ${entry}`));
-  }
+  // Each budget is in characters; the whole input may use four per token. The
+  // unused share is left for the response, goals, todos and system prompt.
+  const list = (title: string, entries: readonly string[], budget: number): void => {
+    if (entries.length > 0) sections.push("", title, ...fitNewest(entries, budget).map((entry) => `- ${entry}`));
+  };
+  const extras = input.extras;
+  list("Earlier assistant text in this turn (context only):", extras?.earlierSteps ?? [], limit / 4);
+  list("Tool calls:", input.toolActivity, limit);
   const userMessages = fitPrompts(input.userMessages, limit);
+  const omitted = input.userMessages.length - userMessages.length;
+  sections.push("", "User request(s):");
+  if (omitted > 0) sections.push(`- [${omitted} older omitted]`);
   sections.push(
-    "",
-    "User request(s):",
     userMessages.length > 0
       ? userMessages.map((message) => `- ${message.trim().length > 0 ? message : EMPTY_USER_PROMPT}`).join("\n")
       : "- (none recorded)",
   );
+  list("User decisions (oldest first):", extras?.decisions ?? [], limit / 2);
+  list("Parent session user requests:", extras?.scope?.parentRequests ?? [], limit / 4);
+  list("Parent session user decisions:", extras?.scope?.parentDecisions ?? [], limit / 4);
+  list("Recent moderator messages (not from the user):", extras?.moderatorFeedback ?? [], limit / 4);
+  if (extras?.scope !== undefined) sections.push("", `Working directory: ${extras.scope.directory}`);
+  if (extras?.planMode === true) sections.push("", "The agent is in plan mode: it plans and does not edit project files.");
   const goalsText = formatGoals(input.goals ?? []);
   if (goalsText.length > 0) sections.push("", goalsText);
   if (input.todos.length > 0) sections.push("", "Tracked todos:", summarizeTodos(input.todos));

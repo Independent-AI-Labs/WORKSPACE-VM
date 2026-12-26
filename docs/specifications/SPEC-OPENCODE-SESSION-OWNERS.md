@@ -53,7 +53,10 @@ Responsibilities:
 An owner is one `opencode serve --hostname 127.0.0.1 --port <free>` process
 started in its own process group/session.
 
-- Environment: `OPENCODE_DB=<db>`, normal child environment.
+- Environment: `OPENCODE_DB=<db>`, normal child environment. Every router
+  launcher SHALL set `WORKSPACE_ROOT`: the checkout root on the host, the
+  install root in a VM. The router SHALL refuse to start unless it is set to
+  the absolute path of a directory, because owner plugins depend on it.
 - Working directory: session directory when known.
 - Bound to loopback only.
 - Owned by the router process; the router holds the child handle and PID.

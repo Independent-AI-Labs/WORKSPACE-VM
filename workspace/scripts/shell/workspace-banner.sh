@@ -49,7 +49,7 @@ display_banner() {
     _workspace_echo "${GREEN}✓${NC} WORKSPACE Orchestrator shell environment configured successfully!"
     _workspace_echo ""
     local banner_output
-    banner_output=$(uv run python "$WORKSPACE_ROOT/workspace/utils/banner.py" --project-root "$WORKSPACE_ROOT")
+    banner_output=$(uv run python "$WORKSPACE_ROOT/workspace/cli/utils/banner.py" --project-root "$WORKSPACE_ROOT")
     if [[ -n "$banner_output" ]]; then
         while IFS= read -r line; do
             _workspace_echo " $line"

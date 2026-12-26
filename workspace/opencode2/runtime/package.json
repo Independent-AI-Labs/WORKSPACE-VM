@@ -1,0 +1,9 @@
+{
+  "name": "workspace-opencode2-runtime",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "dependencies": {
+    "@opencode/cli": "2.6.7"
+  }
+}

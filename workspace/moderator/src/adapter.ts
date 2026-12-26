@@ -240,9 +240,9 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
   );
 
   const loadContext = async (sessionID: string, session: Session): Promise<ModerationEvent> => {
-    const { messages, todos, goals, identity } = await loadTurn(sessionID);
+    const { messages, todos, goals, identity, scope } = await loadTurn(sessionID);
     if (session.cancelled) return { type: "CANCELLED", reason: "user" };
-    const loaded = buildContext(messages, todos, goals, identity, session, false, config);
+    const loaded = buildContext(messages, todos, goals, identity, session, false, config, scope);
     session.context = loaded;
     return { type: "CONTEXT_LOADED", turn: loaded.turn, originUserID: loaded.originUserID, todos };
   };
@@ -254,11 +254,11 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     const abort = new AbortController();
     session.abort = abort;
     try {
-      const { messages, todos, goals, identity } = await loadTurn(sessionID);
+      const { messages, todos, goals, identity, scope } = await loadTurn(sessionID);
       const visible = session.replayInFlight ? messagesThroughAssistant(messages, context.turn.assistantID ?? undefined) : messages;
       const newest = newestModeratedAssistant(visible);
       if (newest?.info.id !== context.turn.assistantID) throw new Error("moderator classification target is no longer newest");
-      const loaded = buildContext(visible, todos, goals, identity, session, false, config);
+      const loaded = buildContext(visible, todos, goals, identity, session, false, config, scope);
       if (!loaded.turn.terminal) throw new Error("moderator classification target is not terminal");
       if (loaded.turn.assistantError) throw new Error("moderator classification target has an error");
       if (loaded.turn.userNewer) throw new Error("moderator classification target is superseded by a newer user message");
@@ -272,6 +272,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
         userMessages: loaded.prompts,
         toolActivity: loaded.toolActivity,
         agentMode: loaded.turn.agentMode,
+        extras: loaded.extras,
       }, input.generate, abort.signal, (status) => {
         toasts.push(sessionID, contextRetryToast(status, config.retries.contextLimitAttempts));
       }, config);
@@ -291,9 +292,9 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
     const abort = new AbortController();
     session.abort = abort;
     try {
-      const { messages, todos, goals, directory, identity } = await loadTurn(sessionID);
+      const { messages, todos, goals, directory, identity, scope } = await loadTurn(sessionID);
       const visible = session.replayInFlight ? messagesThroughAssistant(messages, session.context?.turn.assistantID ?? undefined) : messages;
-      const loaded = buildContext(visible, todos, goals, identity, session, false, config);
+      const loaded = buildContext(visible, todos, goals, identity, session, false, config, scope);
       if (abort.signal.aborted || session.cancelled || session.generation !== generation) return { type: "CANCELLED", reason: session.cancelled ? "user" : "superseded" };
       session.context = loaded;
       const outcome = await runAlignment(selectors, {
@@ -306,6 +307,7 @@ export function createModeratorAdapter(input: { client: ModeratorClient; generat
         userMessages: loaded.prompts,
         toolActivity: loaded.toolActivity,
         agentMode: loaded.turn.agentMode,
+        extras: loaded.extras,
       }, input.generateTools, abort.signal, input.fetchImpl, config);
       if (abort.signal.aborted || session.cancelled || session.generation !== generation) return { type: "CANCELLED", reason: session.cancelled ? "user" : "superseded" };
       session.lastSelector = outcome.selector;
