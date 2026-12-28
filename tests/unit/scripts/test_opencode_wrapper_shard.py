@@ -44,6 +44,8 @@ def _run_dispatch(
     run_env.pop("OPENCODE_DB", None)
     run_env["XDG_DATA_HOME"] = str(tmp_path / "xdg-data")
     run_env["XDG_RUNTIME_DIR"] = str(tmp_path / "runtime")
+    # bin/oc exports this, and the router does not start without it.
+    run_env["WORKSPACE_ROOT"] = str(WRAPPER_SH.parents[2])
     if env:
         run_env.update(env)
     script = (

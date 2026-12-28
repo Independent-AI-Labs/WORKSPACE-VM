@@ -126,6 +126,8 @@ def harness(tmp_path: Path) -> Iterator[RouterHarness]:
     busy = tmp_path / "busy"
     broken = tmp_path / "broken"
     env = {
+        # systemd-run looks for the user bus in XDG_RUNTIME_DIR, which is replaced here.
+        "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{os.getuid()}/bus",
         **os.environ,
         "XDG_RUNTIME_DIR": str(tmp_path),
         "WORKSPACE_ROOT": str(old_root),
