@@ -45,9 +45,21 @@ oc_wrapper_prepare() {
     mkdir -p "${oc_dir}/agents"
     cp "${oc_src}/agents/answer.md" "${oc_dir}/agents/answer.md"
     export OPENCODE_CONFIG_DIR="$oc_dir"
-    export OPENCODE_CONFIG_CONTENT='{"subagent_depth":0,"agent":{"build":{"color":"#FFFFFF"},"plan":{"color":"#A855F7"},"explore":{"disable":true},"general":{"disable":true}},"permission":{"task":"deny"}}'
-    export OPENCODE_ENABLE_EXA=1
-    export OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS=600000
+    oc_wrapper_apply_policy "${oc_src}/policy.json"
+}
+
+# Commands that bypass the router get the settings the router enforces.
+oc_wrapper_apply_policy() {
+    local policy_file="$1" node_bin settings line
+    if ! node_bin="$(command -v node)"; then
+        echo "oc: node is required to read ${policy_file}" >&2
+        return 1
+    fi
+    settings="$("$node_bin" "${_OC_WRAPPER_DIR}/oc-policy.mjs" "$policy_file")" || return 1
+    unset OPENCODE_ENABLE_EXA
+    while IFS= read -r line; do
+        export "${line?}"
+    done <<< "$settings"
 }
 
 # Path of the OpenCode config file that holds provider/model blocks.
@@ -63,103 +75,7 @@ oc_wrapper_config_file() {
     fi
 }
 
-# Resolve "<provider>/<model>" to "<providerID>\t<modelSlug>", matching the
-# provider/model keys first and their configured names second. Prints an ERR
-# line with a candidate list when the spec is unknown or ambiguous.
-oc_wrapper_resolve_target() {
-    local jq_bin="$1" spec="$2" cfg="$3"
-    local provider_spec model_spec
-    if [[ "$spec" != */* ]]; then
-        echo "oc: --set-ctx expects <provider>/<model>, got '${spec}'" >&2
-        return 2
-    fi
-    provider_spec="${spec%%/*}"
-    model_spec="${spec#*/}"
-    "$jq_bin" -r --arg ps "$provider_spec" --arg ms "$model_spec" '
-        (.provider // {}) as $p
-        | [ $p | to_entries[] | select(.key == $ps or .value.name == $ps) ] as $pm
-        | if ($pm | length) == 0 then
-            "ERR\tNo provider matches \($ps). Known providers: " + ([ $p | keys[] ] | join(", "))
-          elif ($pm | length) > 1 then
-            "ERR\tProvider \($ps) is ambiguous: " + ([ $pm[].key ] | join(", "))
-          else
-            $pm[0].key as $pid
-            | [ ($pm[0].value.models // {}) | to_entries[] | select(.key == $ms or .value.name == $ms) ] as $mm
-            | if ($mm | length) == 0 then
-                "ERR\tNo model matches \($ms) in \($pid). Known models: " + ([ ($pm[0].value.models // {}) | keys[] ] | join(", "))
-              elif ($mm | length) > 1 then
-                "ERR\tModel \($ms) is ambiguous in \($pid): " + ([ $mm[].key ] | join(", "))
-              else
-                "OK\t\($pid)\t\($mm[0].key)"
-              end
-          end
-    ' "$cfg"
-}
-
-# Write limit.context into the config file in place, keeping a .bak copy.
-oc_wrapper_persist_ctx() {
-    local jq_bin="$1" cfg="$2" provider_id="$3" model_slug="$4" size="$5"
-    local tmp
-    tmp="$(mktemp "${cfg}.XXXXXX")"
-    if ! "$jq_bin" --arg p "$provider_id" --arg m "$model_slug" --argjson n "$size" \
-        '.provider[$p].models[$m].limit.context = $n' "$cfg" > "$tmp"; then
-        rm -f "$tmp"
-        echo "oc: --set-ctx could not update ${cfg}" >&2
-        return 2
-    fi
-    cp -p "$cfg" "${cfg}.bak"
-    mv "$tmp" "$cfg"
-}
-
-# Override limit.context for one model, this run only unless $3 is 1. The
-# inline OPENCODE_CONFIG_CONTENT fragment is schema-validated on its own, so it
-# must carry the model's existing limit.output too.
-oc_wrapper_set_ctx() {
-    local spec="$1" size="$2" persist="$3"
-    local jq_bin cfg resolved status provider_id model_slug output override base contents
-    if [[ ! "$size" =~ ^[1-9][0-9]*$ ]]; then
-        echo "oc: --set-ctx size must be a positive integer, got '${size}'" >&2
-        return 2
-    fi
-    if ! jq_bin="$(command -v jq)"; then
-        echo "oc: --set-ctx requires jq" >&2
-        return 2
-    fi
-    cfg="$(oc_wrapper_config_file)"
-    if [[ ! -f "$cfg" ]]; then
-        echo "oc: --set-ctx: config file not found at ${cfg}" >&2
-        return 2
-    fi
-    if ! resolved="$(oc_wrapper_resolve_target "$jq_bin" "$spec" "$cfg")"; then
-        return 2
-    fi
-    IFS=$'\t' read -r status provider_id model_slug <<< "$resolved"
-    if [[ "$status" != "OK" ]]; then
-        echo "oc: ${provider_id}" >&2
-        return 2
-    fi
-    output="$("$jq_bin" -r --arg p "$provider_id" --arg m "$model_slug" \
-        '.provider[$p].models[$m].limit.output // empty' "$cfg")"
-    if [[ -z "$output" ]]; then
-        echo "oc: --set-ctx: ${provider_id}/${model_slug} has no limit.output in ${cfg}; cannot build a valid limit override" >&2
-        return 2
-    fi
-    override="$("$jq_bin" -cn --arg p "$provider_id" --arg m "$model_slug" --argjson n "$size" --argjson o "$output" \
-        '{provider:{($p):{models:{($m):{limit:{context:$n,output:$o}}}}}}')"
-    base="${OPENCODE_CONFIG_CONTENT:-}"
-    if [[ -z "$base" ]]; then
-        base='{}'
-    fi
-    contents="$("$jq_bin" -cn --argjson a "$base" --argjson b "$override" '$a * $b')"
-    export OPENCODE_CONFIG_CONTENT="$contents"
-    if [[ "$persist" == "1" ]]; then
-        oc_wrapper_persist_ctx "$jq_bin" "$cfg" "$provider_id" "$model_slug" "$size" || return 2
-        printf '[oc] ctx: %s/%s context=%s (persisted to %s)\n' "$provider_id" "$model_slug" "$size" "$cfg" >&2
-    else
-        printf '[oc] ctx: %s/%s context=%s (this run)\n' "$provider_id" "$model_slug" "$size" >&2
-    fi
-}
-
+source "${_OC_WRAPPER_DIR}/opencode-context.sh" || exit 1
 source "${_OC_WRAPPER_DIR}/opencode-thinking.sh" || exit 1
 source "${_OC_WRAPPER_DIR}/opencode-mod.sh" || exit 1
 source "${_OC_WRAPPER_DIR}/opencode-router.sh" || exit 1
@@ -440,9 +356,6 @@ oc_wrapper_dispatch() {
         echo "oc: --persist requires --set-ctx" >&2
         return 2
     fi
-    if [[ -n "$set_ctx_spec" ]]; then
-        oc_wrapper_set_ctx "$set_ctx_spec" "$set_ctx_size" "$persist_ctx" || return 2
-    fi
     oc_wrapper_apply_variant
     local effort resume_sid=""
     effort="$(oc_wrapper_requested_effort)"
@@ -453,6 +366,11 @@ oc_wrapper_dispatch() {
         if [[ -n "$resume_sid" ]]; then
             oc_wrapper_apply_session_variant "$resume_sid" "$effort"
         fi
+    fi
+    if [[ -n "$set_ctx_spec" ]]; then
+        oc_context_set oc 1 node "$(oc_wrapper_config_file)" oc_wrapper_ensure_router "$opencode" \
+            "$original_pwd" "$set_ctx_spec" "$set_ctx_size" "$persist_ctx" "$run_mod" "$direct" "${args[@]}" || return 2
+        args=("${OC_CTX_ARGS[@]}")
     fi
     if [[ $run_mod -eq 1 ]]; then
         oc_wrapper_finish_run_mod "$run_mod_force" "$opencode" "$original_pwd" "$resume_sid" "${args[@]}"

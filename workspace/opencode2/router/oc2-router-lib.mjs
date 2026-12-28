@@ -1,11 +1,8 @@
 // Shared helpers for the oc2 router: logging, registry files, locks, and server checks.
-import { createHash } from "node:crypto"
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs"
 import { createServer as createHttpServer } from "node:http"
-import { createServer as createSocketServer } from "node:net"
-import { join, resolve } from "node:path"
-
-const LOCK_RETRY_MS = 50
+import { join } from "node:path"
+import { Unavailable } from "../../scripts/oc-process.mjs"
 
 export function log(message) {
   process.stderr.write(`${new Date().toISOString()} [oc2-router] ${message}\n`)
@@ -60,14 +57,17 @@ export function signalPid(pid, signal) {
   }
 }
 
+/** Returns once the process is gone. */
 export async function terminate(pid, graceMs = 3000) {
-  signalPid(pid, "SIGTERM")
-  const deadline = Date.now() + graceMs
-  while (Date.now() < deadline) {
-    if (!pidAlive(pid)) return
-    await sleep(50)
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    signalPid(pid, signal)
+    const deadline = Date.now() + graceMs
+    while (Date.now() < deadline) {
+      if (!pidAlive(pid)) return
+      await sleep(50)
+    }
   }
-  signalPid(pid, "SIGKILL")
+  throw new Error(`process ${pid} did not stop`)
 }
 
 export function passwordFor(home) {
@@ -82,11 +82,15 @@ export function authHeaders(password) {
 }
 
 export async function getJson(port, path, password, timeoutMs = 5000) {
-  const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-    headers: authHeaders(password),
-    signal: AbortSignal.timeout(timeoutMs),
-  })
-  const text = await response.text()
+  const signal = AbortSignal.timeout(timeoutMs)
+  let response
+  let text
+  try {
+    response = await fetch(`http://127.0.0.1:${port}${path}`, { headers: authHeaders(password), signal })
+    text = await response.text()
+  } catch (error) {
+    throw new Unavailable(`port ${port} did not answer ${path}: ${errorText(error)}`)
+  }
   const type = response.headers.get("content-type") ?? ""
   // OpenCode 2 answers unknown routes with a 200 HTML page, so the type matters.
   const body = type.includes("json") && text ? JSON.parse(text) : undefined
@@ -94,17 +98,17 @@ export async function getJson(port, path, password, timeoutMs = 5000) {
 }
 
 // The PID in the reply proves that the port still belongs to the recorded process.
-async function pidMatches(port, path, field, password, pid) {
+async function pidMatches(port, path, field, password, pid, timeoutMs = 2000) {
   try {
-    const { status, body } = await getJson(port, path, password, 2000)
+    const { status, body } = await getJson(port, path, password, timeoutMs)
     return { ok: status === 200 && body?.[field] === pid, detail: `status ${status}, pid ${body?.[field]}` }
   } catch (error) {
     return { ok: false, detail: errorText(error) }
   }
 }
 
-export function checkServer(entry, password) {
-  return pidMatches(entry.port, "/api/info", "pid", password, entry.pid)
+export function checkServer(entry, password, timeoutMs) {
+  return pidMatches(entry.port, "/api/info", "pid", password, entry.pid, timeoutMs)
 }
 
 export function checkRouter(entry, password) {
@@ -149,26 +153,13 @@ export function freePort() {
   })
 }
 
-function tryBind(name) {
-  return new Promise((done, reject) => {
-    const server = createSocketServer((socket) => socket.destroy())
-    server.once("error", (error) => {
-      if (error.code === "EADDRINUSE") done(undefined)
-      else reject(error)
-    })
-    server.listen(name, () => done(server))
-  })
-}
-
-// The lock is a Linux abstract socket. The kernel allows one holder and frees it
-// when that process dies, so there is no stale lock file to judge or remove.
-export async function acquireLock(path, timeoutMs) {
-  const name = `\0oc2-lock-${createHash("sha256").update(resolve(path)).digest("hex")}`
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    const server = await tryBind(name)
-    if (server) return () => new Promise((done) => server.close(done))
-    if (Date.now() > deadline) throw new Error(`timed out waiting for lock: ${path}`)
-    await sleep(LOCK_RETRY_MS)
-  }
-}
+export {
+  Liveness,
+  StartBackoff,
+  Unavailable,
+  acquireLock,
+  bounded,
+  envMs,
+  runsCommand,
+  waitForLive,
+} from "../../scripts/oc-process.mjs"

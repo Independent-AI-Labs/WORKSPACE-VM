@@ -1,0 +1,141 @@
+// HTTP helpers and OpenCode path rules for the session router.
+import http from 'node:http'
+import net from 'node:net'
+
+export function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
+export function allocatePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.unref()
+    server.on('error', reject)
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      const port = typeof address === 'object' && address ? address.port : 0
+      server.close((err) => (err ? reject(err) : resolve(port)))
+    })
+  })
+}
+
+/** Resolves with status 502 when the server cannot be reached or does not answer in time. */
+export function fetchJson(port, pathWithQuery, method = 'GET', body = undefined, timeout = 3000) {
+  return new Promise((resolve) => {
+    const headers = { host: `127.0.0.1:${port}`, accept: 'application/json' }
+    if (body !== undefined) headers['content-type'] = 'application/json'
+    const req = http.request(
+      { host: '127.0.0.1', port, path: pathWithQuery, method, headers, timeout },
+      (res) => {
+        const chunks = []
+        res.on('data', (chunk) => chunks.push(Buffer.from(chunk)))
+        res.on('end', () => {
+          const raw = Buffer.concat(chunks).toString('utf8')
+          let parsed
+          try {
+            parsed = JSON.parse(raw)
+          } catch {
+            parsed = undefined
+          }
+          resolve({ status: res.statusCode ?? 502, parsed, raw, headers: res.headers })
+        })
+      },
+    )
+    req.on('timeout', () => req.destroy())
+    req.on('error', () => resolve({ status: 502, parsed: undefined, raw: '', headers: {} }))
+    if (body !== undefined) req.write(body)
+    req.end()
+  })
+}
+
+export async function requestJson(port, pathname, timeoutMs) {
+  const { status, parsed } = await fetchJson(port, pathname, 'GET', undefined, timeoutMs)
+  return status === 200 ? parsed : undefined
+}
+
+export async function health(port, timeoutMs = 1500) {
+  const body = await requestJson(port, '/global/health', timeoutMs)
+  return Boolean(body && (body.healthy === true || body.ok === true))
+}
+
+export async function routerReady(port) {
+  const body = await requestJson(port, '/__oc/owners', 1500)
+  return Boolean(body && typeof body.db === 'string' && Number.isInteger(body.routerPid))
+}
+
+export function sendJson(res, status, body, headers = {}) {
+  res.writeHead(status, { 'content-type': 'application/json', ...headers })
+  res.end(JSON.stringify(body))
+}
+
+/** Passes on a reply that fetchJson read. */
+export function sendReply(res, reply) {
+  res.writeHead(reply.status, { 'content-type': reply.headers['content-type'] ?? 'application/json' })
+  res.end(reply.raw)
+}
+
+export async function readBody(req) {
+  const chunks = []
+  for await (const chunk of req) chunks.push(Buffer.from(chunk))
+  return Buffer.concat(chunks)
+}
+
+export function forwardRequest(req, res, port, pathWithQuery) {
+  return new Promise((resolve) => {
+    const headers = { ...req.headers, host: `127.0.0.1:${port}` }
+    delete headers.connection
+    const upstream = http.request(
+      { host: '127.0.0.1', port, path: pathWithQuery, method: req.method, headers },
+      (upRes) => {
+        res.writeHead(upRes.statusCode ?? 502, upRes.headers)
+        upRes.pipe(res)
+        upRes.on('end', () => resolve(upRes.statusCode ?? 502))
+        upRes.on('error', () => resolve(upRes.statusCode ?? 502))
+      },
+    )
+    upstream.on('error', () => {
+      if (!res.headersSent) sendJson(res, 502, { error: 'owner request failed' })
+      resolve(502)
+    })
+    req.pipe(upstream)
+  })
+}
+
+export function sessionIdFromPath(pathname) {
+  const parts = pathname.split('/').filter(Boolean)
+  const index = parts.indexOf('session')
+  if (index >= 0 && parts[index + 1] && /^ses_/.test(parts[index + 1])) return parts[index + 1]
+  return undefined
+}
+
+export function requestIdFromPath(pathname) {
+  const parts = pathname.split('/').filter(Boolean)
+  const normalized = parts[0] === 'api' ? parts.slice(1) : parts
+  const index = normalized.findIndex((p) => p === 'permission' || p === 'question')
+  if (index < 0) return undefined
+  if (normalized[0] === 'permissions' && normalized[1]) return normalized[1]
+  if (normalized.length >= 5 && normalized[0] === 'session' && index === 2) return normalized[3]
+  return normalized[index + 1]
+}
+
+/** Returns which kind of prompt a list request asks for, if it is one. */
+export function listKind(pathname) {
+  const match = pathname.match(/^(?:\/api)?\/(permission|question)\/?$/)
+  return (match ?? pathname.match(/^\/api\/(permission|question)\/request\/?$/))?.[1]
+}
+
+export function isSessionCreate(method, pathname) {
+  return method === 'POST' && /^(\/api)?\/session\/?$/.test(pathname)
+}
+
+export function isAbort(method, pathname) {
+  return method === 'POST' && /\/session\/[^/]+\/(abort|interrupt)$/.test(pathname)
+}
+
+export function isPrompt(method, pathname) {
+  return method === 'POST' && /\/session\/[^/]+\/(message|prompt|prompt_async|command|shell)$/.test(pathname)
+}
+
+export function isStatusPath(pathname) {
+  return pathname === '/session/status' || pathname === '/api/session/status'
+}

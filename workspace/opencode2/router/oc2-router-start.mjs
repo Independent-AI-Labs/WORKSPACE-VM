@@ -1,19 +1,23 @@
 // Starts one oc2 router per database and returns its port.
 import { spawn } from "node:child_process"
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs"
+import { closeSync, mkdirSync, openSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { withContext } from "../../scripts/oc-context.mjs"
+import { applyPolicy, loadPolicy, policyPath, policyViolations } from "../../scripts/oc-policy.mjs"
 import {
   acquireLock,
   checkRouter,
   errorText,
   freePort,
+  getJson,
   log,
   passwordFor,
-  pidAlive,
   readJson,
   runtimeBase,
+  sleep,
   terminate,
+  waitForLive,
   waitUntilHealthy,
   writeJsonAtomic,
 } from "./oc2-router-lib.mjs"
@@ -21,6 +25,36 @@ import {
 const scriptPath = fileURLToPath(new URL("./oc2-router.mjs", import.meta.url))
 export const START_TIMEOUT_MS = 20_000
 export const LOCK_TIMEOUT_MS = 60_000
+const LIVE_TIMEOUT_MS = 15_000
+
+export function currentPolicy() {
+  const root = process.env.WORKSPACE_ROOT
+  if (!root) throw new Error("WORKSPACE_ROOT is not set; set it to the workspace root in the environment that starts the router")
+  return loadPolicy(policyPath(root))
+}
+
+// The server reports open default permissions until its config is loaded, so this waits
+// for the policy to take effect. A server that never gets there must not be used.
+export async function waitForPolicy(port, directory, password, policy, timeoutMs) {
+  const path = `/api/agent?location[directory]=${encodeURIComponent(directory)}`
+  const deadline = Date.now() + timeoutMs
+  let detail = "the server returned no agent list"
+  while (Date.now() < deadline) {
+    const { status, body } = await getJson(port, path, password, timeoutMs)
+    if (status !== 200) throw new Error(`agent list returned status ${status}`)
+    if (body?.data?.length > 0) {
+      const names = policyViolations(body.data, policy)
+      if (names.length === 0) return
+      detail = `policy forbids subagents, but these agents in ${directory} can start them: ${names.join(", ")}`
+    }
+    await sleep(100)
+  }
+  throw new Error(detail)
+}
+
+export function serverEnv(home, db, policy, context) {
+  return applyPolicy(withContext(childEnv(home, db), context), policy, 2)
+}
 
 export function childEnv(home, db) {
   return {
@@ -57,14 +91,12 @@ export async function ensure({ "oc2-home": home, db, binary }) {
     const registry = readJson(registryPath, {})
     const password = passwordFor(home)
     const existing = registry[db]
-    if (existing && pidAlive(existing.pid)) {
-      const state = await checkRouter(existing, password)
-      if (state.ok) return existing.port
-      log(`replacing registered router ${existing.pid} for ${db}: ${state.detail}`)
-      // The PID may have been reused, so stop it only when it is this router.
-      const command = readFileSync(`/proc/${existing.pid}/cmdline`, "utf8").split("\0")
-      if (command.includes(scriptPath) && command.includes(db)) await terminate(existing.pid)
+    const answers = async () => (await checkRouter(existing, password)).ok
+    const words = [scriptPath, "serve", db]
+    if (existing && (await waitForLive(`the oc2 router for ${db}`, existing.pid, words, answers, LIVE_TIMEOUT_MS))) {
+      return existing.port
     }
+    currentPolicy()
     const port = await freePort()
     const logPath = join(home, "logs", `router-${db}.log`)
     const args = [scriptPath, "serve", "--db", db, "--binary", binary, "--port", String(port), "--oc2-home", home]

@@ -22,8 +22,9 @@ Usage: oc2 [--db NAME|--db=NAME|--mono] [task...]
   bg <command>   Manage supervised background jobs: start, list, status, logs,
                  wait, cancel, rm.
   --agent <name> Use a primary agent.
-  --set-ctx <provider>/<model> <size>  Override limit.context for one run.
-  --persist      Write the --set-ctx override into the V2 config file.
+  --set-ctx <provider>/<model> <size>  Set limit.context for one
+                 session: the resumed one, or a new one. Fails when it is busy.
+  --persist      Also make the --set-ctx size the default in the V2 config file.
   --set-mod <list>  Replace the moderator model list.
   --run-mod [ses_ID]        Replay the last moderation decision.
   --run-mod-force [ses_ID]  Judge the last assistant response.

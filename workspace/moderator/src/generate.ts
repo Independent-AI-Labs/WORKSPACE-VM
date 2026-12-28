@@ -1,7 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
 import { join } from "node:path";
+import { completeChat, type ChatResult } from "./chat-client.ts";
 import { readOpenCodeConfig } from "./config.ts";
 import type { ReasoningEffort } from "./moderator-config.ts";
 
@@ -69,9 +68,6 @@ export type GenerateToolsFn = (call: GenerateToolsCall) => Promise<GenerateTools
 
 export const PURPOSE_HEADER = "x-gateway-purpose";
 export const PURPOSE_MODERATION = "moderation";
-export function moderatorProviderOptions(effort: ReasoningEffort): { openai: { reasoningEffort: ReasoningEffort } } {
-  return { openai: { reasoningEffort: effort } };
-}
 
 export function classificationHeaders(
   routeHeaders: Record<string, string>,
@@ -84,44 +80,19 @@ export function classificationHeaders(
   };
 }
 
-function llmRoot(): string {
-  const workspaceRoot = process.env.WORKSPACE_ROOT;
-  if (workspaceRoot === undefined || workspaceRoot.length === 0) {
-    throw new Error("moderator requires WORKSPACE_ROOT to locate projects/opencode/packages/llm; export WORKSPACE_ROOT to the workspace root in the OpenCode environment");
-  }
-  return join(workspaceRoot, "projects/opencode/packages/llm");
-}
-
 export async function generateWithLLM(call: GenerateCall): Promise<GenerateResult> {
-  if (call.signal?.aborted === true) throw new Error("moderator classification was cancelled");
-  const route = await providerRoute(call.providerID);
-  const api = await loadApi();
-  const key = await providerKey(call.providerID);
-  const routed = api.route.with({
-    provider: call.providerID,
-    endpoint: { baseURL: route.baseURL },
-    auth: key.length > 0 ? api.bearer(key) : api.passthrough,
-    headers: classificationHeaders(route.headers, call.sessionID),
-  });
-  const request = api.LLM.request({
-    model: routed.model({ id: call.modelID, provider: call.providerID }),
-    system: call.system,
-    prompt: call.prompt,
-    generation: { temperature: 0 },
-    providerOptions: moderatorProviderOptions(call.reasoningEffort),
-    tools: [{
+  const response = await send(call, "moderator classification was cancelled", {
+    messages: [
+      { role: "system", content: call.system },
+      { role: "user", content: call.prompt },
+    ],
+    tools: [toWireTool({
       name: call.toolName,
       description: "Return the moderator verdict with no prose.",
       inputSchema: call.inputSchema,
-    }],
-    toolChoice: "required",
+    })],
+    tool_choice: "required",
   });
-  const response = await api.Effect.runPromise(
-    api.LLMClient.generate(request).pipe(
-      api.Effect.provide(api.LLMClient.layer),
-      api.Effect.provide(api.RequestExecutor.fetchLayer),
-    ),
-  );
   const input = response.toolCalls[0]?.input;
   return {
     toolInput: input !== null && typeof input === "object" && !Array.isArray(input) ? input as Record<string, unknown> : undefined,
@@ -130,103 +101,55 @@ export async function generateWithLLM(call: GenerateCall): Promise<GenerateResul
 }
 
 export async function generateToolsWithLLM(call: GenerateToolsCall): Promise<GenerateToolsResult> {
-  if (call.signal?.aborted === true) throw new Error("moderator alignment was cancelled");
+  return send(call, "moderator alignment was cancelled", {
+    messages: [{ role: "system", content: call.system }, ...call.messages.map(toWireMessage)],
+    tools: call.tools.map(toWireTool),
+    tool_choice: call.toolChoice ?? "auto",
+  });
+}
+
+async function send(
+  call: GenerateCall | GenerateToolsCall,
+  cancelled: string,
+  body: Record<string, unknown>,
+): Promise<ChatResult> {
+  if (call.signal?.aborted === true) throw new Error(cancelled);
   const route = await providerRoute(call.providerID);
-  const api = await loadApi();
-  const key = await providerKey(call.providerID);
-  const routed = api.route.with({
-    provider: call.providerID,
-    endpoint: { baseURL: route.baseURL },
-    auth: key.length > 0 ? api.bearer(key) : api.passthrough,
-    headers: classificationHeaders(route.headers, call.sessionID),
-  });
-  const request = api.LLM.request({
-    model: routed.model({ id: call.modelID, provider: call.providerID }),
-    system: call.system,
-    messages: call.messages.map((message) => toLlmMessage(api, message)),
-    generation: { temperature: 0 },
-    providerOptions: moderatorProviderOptions(call.reasoningEffort),
-    tools: call.tools.map((tool) => ({
-      name: tool.name,
-      description: tool.description,
-      inputSchema: tool.inputSchema,
-    })),
-    toolChoice: call.toolChoice ?? "auto",
-  });
-  const response = await api.Effect.runPromise(
-    api.LLMClient.generate(request).pipe(
-      api.Effect.provide(api.LLMClient.layer),
-      api.Effect.provide(api.RequestExecutor.fetchLayer),
-    ),
-  );
-  return {
-    text: response.text,
-    toolCalls: response.toolCalls.map((toolCall) => ({
-      id: typeof toolCall.id === "string" ? toolCall.id : "",
-      name: typeof toolCall.name === "string" ? toolCall.name : "",
-      input: toolCall.input,
-    })),
-  };
-}
-
-function toLlmMessage(api: LlmApi, message: GenerateToolsMessage): unknown {
-  if (message.role === "user") return api.Message.user(message.text);
-  if (message.role === "assistant") {
-    const content: unknown[] = [];
-    if (message.text.length > 0) content.push({ type: "text", text: message.text });
-    for (const toolCall of message.toolCalls) {
-      content.push(api.ToolCallPart.make({ id: toolCall.id, name: toolCall.name, input: toolCall.input }));
-    }
-    return api.Message.assistant(content);
+  const apiKey = await providerKey(call.providerID);
+  try {
+    return await completeChat({
+      baseURL: route.baseURL,
+      headers: classificationHeaders(route.headers, call.sessionID),
+      apiKey,
+      body: { model: call.modelID, ...body, temperature: 0, reasoning_effort: call.reasoningEffort },
+      signal: call.signal,
+    });
+  } catch (error) {
+    if (call.signal?.aborted) throw new Error(cancelled, { cause: error });
+    throw error;
   }
-  return api.Message.tool({
-    id: message.id,
-    name: message.name,
-    result: message.result,
-    resultType: message.resultType,
-  });
 }
 
-interface LlmApi {
-  Effect: { runPromise: (value: unknown) => Promise<LlmResponse>; provide: (layer: unknown) => unknown };
-  LLM: { request: (input: Record<string, unknown>) => unknown };
-  LLMClient: { generate: (request: unknown) => { pipe: (...args: unknown[]) => unknown }; layer: unknown };
-  Message: {
-    user: (content: string) => unknown;
-    assistant: (content: unknown[]) => unknown;
-    tool: (input: Record<string, unknown>) => unknown;
-  };
-  ToolCallPart: { make: (input: { id: string; name: string; input: unknown }) => unknown };
-  bearer: (key: string) => unknown;
-  passthrough: unknown;
-  route: { with: (input: Record<string, unknown>) => { model: (input: { id: string; provider: string }) => unknown } };
-  RequestExecutor: { fetchLayer: unknown };
-}
-
-async function loadApi(): Promise<LlmApi> {
-  const root = llmRoot();
-  const require = createRequire(join(root, "package.json"));
-  const effect = await import(pathToFileURL(require.resolve("effect")).href);
-  const llm = await import(pathToFileURL(join(root, "src/index.ts")).href);
-  const compatible = await import(pathToFileURL(join(root, "src/protocols/openai-compatible-chat.ts")).href);
-  const auth = await import(pathToFileURL(join(root, "src/route/auth.ts")).href);
-  const executor = await import(pathToFileURL(join(root, "src/route/executor.ts")).href);
+function toWireTool(tool: GenerateToolDefinition): Record<string, unknown> {
   return {
-    Effect: effect.Effect,
-    LLM: llm.LLM,
-    LLMClient: llm.LLMClient,
-    Message: llm.Message,
-    ToolCallPart: llm.ToolCallPart,
-    bearer: auth.bearer,
-    passthrough: auth.passthrough,
-    route: compatible.route,
-    RequestExecutor: executor.RequestExecutor,
+    type: "function",
+    function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
   };
 }
 
-interface LlmResponse {
-  text: string;
-  toolCalls: Array<{ id?: unknown; name?: unknown; input?: unknown }>;
+function toWireMessage(message: GenerateToolsMessage): Record<string, unknown> {
+  if (message.role === "user") return { role: "user", content: message.text };
+  if (message.role === "tool") return { role: "tool", tool_call_id: message.id, content: message.result };
+  const toolCalls = message.toolCalls.map((toolCall) => ({
+    id: toolCall.id,
+    type: "function",
+    function: { name: toolCall.name, arguments: JSON.stringify(toolCall.input) },
+  }));
+  return {
+    role: "assistant",
+    content: message.text.length > 0 ? message.text : null,
+    ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+  };
 }
 
 async function providerRoute(providerID: string): Promise<{ baseURL: string; headers: Record<string, string> }> {

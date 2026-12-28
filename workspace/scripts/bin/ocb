@@ -15,7 +15,7 @@ if [[ -z "${OC_BACKGROUND_JOB_ID:-}" && "${1:-}" == "bg" ]]; then
 fi
 export WORKSPACE_ROOT && cd "$WORKSPACE_ROOT"
 
-OPN="${OPENCODE_BINARY:-${WORKSPACE_ROOT}/projects/opencode/packages/opencode/dist/opencode-linux-x64/bin/opencode}"
+OPN="${OPENCODE_BINARY:-${WORKSPACE_ROOT}/projects/TOOLS/opencode/packages/opencode/dist/opencode-linux-x64/bin/opencode}"
 source "$WORKSPACE_ROOT/workspace/scripts/opencode-wrapper.sh" || exit 1
 
 case "$(uname -s):$(uname -m)" in
@@ -42,11 +42,12 @@ _ocb_help() {
     echo "  --agent <name>"
     echo "      Use a primary agent, for example: --agent answer"
     echo "  --set-ctx <provider>/<model> <size>"
-    echo "      Override the model's limit.context for this run. <provider> and"
-    echo "      <model> may be the config keys or their configured names."
-    echo "  --persist  Also write the --set-ctx override into the config file"
+    echo "      Set limit.context of the model for one session: the resumed one, or"
+    echo "      a new one. Other sessions keep theirs. Fails when the session is"
+    echo "      busy. <provider> and <model> may be config keys or names."
+    echo "  --persist  Also make the --set-ctx size the default in the config file"
     echo ""
-    echo "This wrapper uses the binary built from projects/opencode."
+    echo "This wrapper uses the binary built from projects/TOOLS/opencode."
     echo "If the binary is missing, run: make ocb"
 }
 

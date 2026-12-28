@@ -15,6 +15,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple, NoReturn
 
+from workspace.cli import oc_job_run
+
+JOBS_SLICE = "workspace-jobs.slice"
 JOB_ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$")
 CLI_ENTRYPOINT_ARGS = 2
 TERMINAL_STATES = frozenset({"succeeded", "failed", "cancelled", "interrupted"})
@@ -302,6 +305,16 @@ def _timeout_property() -> list[str]:
     return [f"--property=RuntimeMaxSec={raw}"]
 
 
+def _require_slice() -> None:
+    """Without its unit file systemd would create the slice with no memory limit."""
+    command = [_command("systemctl"), "--user", "show", JOBS_SLICE]
+    result = _require_success(
+        _run([*command, "--property=FragmentPath", "--value"]), f"query {JOBS_SLICE}"
+    )
+    if not result.stdout.strip():
+        _fail(f"{JOBS_SLICE} is not installed; run: make install-jobs-slice")
+
+
 def _start(entrypoint: str, args: list[str]) -> str:
     if "--" not in args:
         _fail("start requires: oc bg start [oc options] -- <task...>")
@@ -313,6 +326,7 @@ def _start(entrypoint: str, args: list[str]) -> str:
         _fail(f"entrypoint is not executable: {entrypoint}")
     systemd_run = _command("systemd-run")
     timeout_property = _timeout_property()
+    _require_slice()
     job_id = _new_job_id()
     job = Job(
         id=job_id,
@@ -328,6 +342,7 @@ def _start(entrypoint: str, args: list[str]) -> str:
             systemd_run,
             "--user",
             f"--unit={job.unit}",
+            f"--slice={JOBS_SLICE}",
             f"--description=oc background job {job.id}",
             "--property=KillMode=control-group",
             "--property=TimeoutStopSec=10",
@@ -337,6 +352,9 @@ def _start(entrypoint: str, args: list[str]) -> str:
             *_forward_env_args(),
             *timeout_property,
             "--",
+            sys.executable,
+            "-P",
+            oc_job_run.__file__,
             job.entrypoint,
             *oc_args,
         ]

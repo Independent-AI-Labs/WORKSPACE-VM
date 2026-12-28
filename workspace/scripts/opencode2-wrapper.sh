@@ -56,8 +56,6 @@ oc2_wrapper_export_env() {
     export XDG_CACHE_HOME="${OC2_HOME}/cache"
     export XDG_RUNTIME_DIR="${OC2_HOME}/run"
     export OPENCODE_CONFIG_DIR="$OC2_CONFIG_DIR"
-    export OPENCODE_ENABLE_EXA=1
-    export OPENCODE_EXPERIMENTAL_BASH_DEFAULT_TIMEOUT_MS=600000
     export OPENCODE_DISABLE_AUTOUPDATE=1
     local password_file="${OC2_RUN_ROOT}/server-password"
     if [[ ! -s "$password_file" ]]; then
@@ -112,99 +110,20 @@ oc2_wrapper_prepare() {
     fi
     mkdir -p "${OC2_CONFIG_DIR}/agents"
     cp "${src}/agents/answer.md" "${OC2_CONFIG_DIR}/agents/answer.md"
-    export OPENCODE_CONFIG_CONTENT='{"permissions":[{"action":"subagent","resource":"*","effect":"deny"}],"agents":{"build":{"color":"#FFFFFF"},"plan":{"color":"#A855F7"},"explore":{"disabled":true},"general":{"disabled":true}}}'
+    oc2_wrapper_apply_policy "${workspace_root}/workspace/config/opencode/policy.json"
 }
 
-oc2_wrapper_resolve_target() {
-    local jq_bin="$1" spec="$2" cfg="$3"
-    local provider_spec model_spec
-    if [[ "$spec" != */* ]]; then
-        echo "oc2: --set-ctx expects <provider>/<model>, got '${spec}'" >&2
-        return 2
-    fi
-    provider_spec="${spec%%/*}"
-    model_spec="${spec#*/}"
-    "$jq_bin" -r --arg ps "$provider_spec" --arg ms "$model_spec" '
-        (.provider // {}) as $p
-        | [ $p | to_entries[] | select(.key == $ps or .value.name == $ps) ] as $pm
-        | if ($pm | length) == 0 then
-            "ERR\tNo provider matches \($ps). Known providers: " + ([ $p | keys[] ] | join(", "))
-          elif ($pm | length) > 1 then
-            "ERR\tProvider \($ps) is ambiguous: " + ([ $pm[].key ] | join(", "))
-          else
-            $pm[0].key as $pid
-            | [ ($pm[0].value.models // {}) | to_entries[] | select(.key == $ms or .value.name == $ms) ] as $mm
-            | if ($mm | length) == 0 then
-                "ERR\tNo model matches \($ms) in \($pid). Known models: " + ([ ($pm[0].value.models // {}) | keys[] ] | join(", "))
-              elif ($mm | length) > 1 then
-                "ERR\tModel \($ms) is ambiguous in \($pid): " + ([ $mm[].key ] | join(", "))
-              else
-                "OK\t\($pid)\t\($mm[0].key)"
-              end
-          end
-    ' "$cfg"
+# Commands that bypass the router get the settings the router enforces.
+oc2_wrapper_apply_policy() {
+    local settings line
+    settings="$("$_OC2_NODE" "${_OC2_WRAPPER_DIR}/oc-policy.mjs" "$1" 2)" || return 1
+    unset OPENCODE_ENABLE_EXA
+    while IFS= read -r line; do
+        export "${line?}"
+    done <<< "$settings"
 }
 
-oc2_wrapper_persist_ctx() {
-    local jq_bin="$1" cfg="$2" provider_id="$3" model_slug="$4" size="$5"
-    local tmp
-    tmp="$(mktemp "${cfg}.XXXXXX")"
-    if ! "$jq_bin" --arg p "$provider_id" --arg m "$model_slug" --argjson n "$size" \
-        '.provider[$p].models[$m].limit.context = $n' "$cfg" > "$tmp"; then
-        rm -f "$tmp"
-        echo "oc2: --set-ctx could not update ${cfg}" >&2
-        return 2
-    fi
-    cp -p "$cfg" "${cfg}.bak"
-    mv "$tmp" "$cfg"
-}
-
-oc2_wrapper_set_ctx() {
-    local spec="$1" size="$2" persist="$3"
-    local jq_bin cfg resolved status provider_id model_slug output override base contents
-    if [[ ! "$size" =~ ^[1-9][0-9]*$ ]]; then
-        echo "oc2: --set-ctx size must be a positive integer, got '${size}'" >&2
-        return 2
-    fi
-    if ! jq_bin="$(command -v jq)"; then
-        echo "oc2: --set-ctx requires jq" >&2
-        return 2
-    fi
-    cfg="$(oc2_wrapper_config_file)"
-    if [[ ! -f "$cfg" ]]; then
-        echo "oc2: --set-ctx: config file not found at ${cfg}" >&2
-        return 2
-    fi
-    if ! resolved="$(oc2_wrapper_resolve_target "$jq_bin" "$spec" "$cfg")"; then
-        return 2
-    fi
-    IFS=$'\t' read -r status provider_id model_slug <<< "$resolved"
-    if [[ "$status" != "OK" ]]; then
-        echo "oc2: ${provider_id}" >&2
-        return 2
-    fi
-    output="$("$jq_bin" -r --arg p "$provider_id" --arg m "$model_slug" \
-        '.provider[$p].models[$m].limit.output // empty' "$cfg")"
-    if [[ -z "$output" ]]; then
-        echo "oc2: --set-ctx: ${provider_id}/${model_slug} has no limit.output in ${cfg}; cannot build a valid limit override" >&2
-        return 2
-    fi
-    override="$("$jq_bin" -cn --arg p "$provider_id" --arg m "$model_slug" --argjson n "$size" --argjson o "$output" \
-        '{provider:{($p):{models:{($m):{limit:{context:$n,output:$o}}}}}}')"
-    base="${OPENCODE_CONFIG_CONTENT:-}"
-    if [[ -z "$base" ]]; then
-        base='{}'
-    fi
-    contents="$("$jq_bin" -cn --argjson a "$base" --argjson b "$override" '$a * $b')"
-    export OPENCODE_CONFIG_CONTENT="$contents"
-    if [[ "$persist" == "1" ]]; then
-        oc2_wrapper_persist_ctx "$jq_bin" "$cfg" "$provider_id" "$model_slug" "$size" || return 2
-        printf '[oc2] ctx: %s/%s context=%s (persisted to %s)\n' "$provider_id" "$model_slug" "$size" "$cfg" >&2
-    else
-        printf '[oc2] ctx: %s/%s context=%s (this run)\n' "$provider_id" "$model_slug" "$size" >&2
-    fi
-}
-
+source "${_OC2_WRAPPER_DIR}/opencode-context.sh" || exit 1
 source "${_OC2_WRAPPER_DIR}/opencode2-shard.sh" || exit 1
 source "${_OC2_WRAPPER_DIR}/opencode2-thinking.sh" || exit 1
 source "${_OC2_WRAPPER_DIR}/opencode2-mod.sh" || exit 1
@@ -275,7 +194,14 @@ oc2_wrapper_dispatch() {
         return 2
     fi
     if [[ -n "$set_ctx_spec" ]]; then
-        oc2_wrapper_set_ctx "$set_ctx_spec" "$set_ctx_size" "$persist_ctx" || return 2
+        case "${args[0]:-}" in
+            debug|auth|plugin|service|models|session|serve|acp|api|mcp|stats|upgrade|uninstall|machine|pair|reload)
+                echo "oc2: --set-ctx needs a session; '${args[0]}' does not open one" >&2
+                return 2 ;;
+        esac
+        oc_context_set oc2 2 "$_OC2_NODE" "$(oc2_wrapper_config_file)" oc2_wrapper_ensure_router "$opencode" \
+            "$original_pwd" "$set_ctx_spec" "$set_ctx_size" "$persist_ctx" "$run_mod" "$direct" "${args[@]}" || return 2
+        args=("${OC_CTX_ARGS[@]}")
     fi
     local effort
     effort="$(oc2_wrapper_requested_effort)"

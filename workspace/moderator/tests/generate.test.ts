@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   classificationHeaders,
-  moderatorProviderOptions,
   PURPOSE_HEADER,
   PURPOSE_MODERATION,
 } from "../src/generate.ts";
@@ -10,8 +9,6 @@ import { DEFAULT_MODERATOR_CONFIG } from "../src/moderator-config.ts";
 
 test("moderator calls use configured reasoning effort with low default", () => {
   assert.equal(DEFAULT_MODERATOR_CONFIG.reasoningEffort, "low");
-  assert.deepEqual(moderatorProviderOptions(DEFAULT_MODERATOR_CONFIG.reasoningEffort), { openai: { reasoningEffort: "low" } });
-  assert.deepEqual(moderatorProviderOptions("high"), { openai: { reasoningEffort: "high" } });
 });
 
 test("classification headers tag the gateway purpose as moderation", () => {

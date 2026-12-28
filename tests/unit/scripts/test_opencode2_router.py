@@ -52,6 +52,7 @@ def test_router_ensure_health_and_control_session_list(tmp_path: Path) -> None:
             "--oc2-home",
             str(home),
         ],
+        env={**os.environ, "WORKSPACE_ROOT": str(ROOT)},
         text=True,
         capture_output=True,
     )
@@ -129,6 +130,7 @@ def test_installed_local_plugin_loads_in_v2_server(tmp_path: Path) -> None:
         **os.environ,
         "OC2_HOME": str(home),
         "OC2_BINARY": str(binary),
+        "WORKSPACE_ROOT": str(ROOT),
         "HOME": str(tmp_path / "home"),
     }
     for key in ("OPENCODE_DB", "OPENCODE_CONFIG_DIR", "OPENCODE_PASSWORD"):

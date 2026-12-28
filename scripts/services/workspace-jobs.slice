@@ -1,0 +1,8 @@
+[Unit]
+Description=WORKSPACE OpenCode background jobs
+
+[Slice]
+# One shared cap for all `oc bg` jobs. The name must not start with
+# workspace-oc-, because systemd would nest it under the portal's slice.
+MemoryHigh=8G
+MemoryMax=10G

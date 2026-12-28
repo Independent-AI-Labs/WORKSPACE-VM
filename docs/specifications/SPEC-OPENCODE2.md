@@ -168,6 +168,7 @@ The wrapper SHALL reject a world-writable or foreign-owned `OC2_HOME`.
 | `workspace/scripts/opencode2-thinking.sh` | Variant selection. |
 | `workspace/scripts/opencode2-mod.sh` | Moderator CLI dispatch. |
 | `workspace/scripts/opencode2-router.sh` | Router helper. |
+| `workspace/scripts/opencode-context.sh` | `--set-ctx`, shared with `oc`. |
 | `workspace/scripts/rotate-oc2-shard.sh` | Shard backup and reset. |
 
 Files SHALL remain under 512 lines. Large logic moves into tested libraries or
@@ -219,7 +220,8 @@ by the probe.
 - reject unknown or ambiguous matches with candidate lists;
 - require an existing model limit output;
 - build a V2-valid override preserving required sibling limit fields;
-- merge into the invocation config;
+- apply it to one session through the router, as SPEC-OPENCODE-SESSION-OWNERS
+  section 2.6 describes;
 - write a backup before persistence.
 
 The persisted update SHALL be atomic through a temporary file and rename.
@@ -405,6 +407,7 @@ Modes: directory `0700`, files `0600`.
 | --- | --- |
 | `routers.json` | Map `source:db` to router PID, port, start time, and cwd. |
 | `<db>.owners.json` | Map session ID to owner PID, endpoint, directory, start time. |
+| `<db>.servers.json` | The control server and the servers that are still starting. |
 | `<db>.requests.json` | Prompt request ID to owner map when needed for recovery. |
 
 Writes use a temporary file in the same directory and atomic rename.
@@ -416,7 +419,14 @@ lock because they share `routers.json`. Each session has its own owner lock.
 
 Startup verifies PID liveness, process identity, and V2 health.
 
-Stale entries are removed.
+An entry is stale only when its process is gone or its PID runs another command.
+Stale entries are removed. A live router that does not answer in 15 seconds
+causes an error and is not replaced.
+
+Silent servers, slow starts, failed starts and crashed routers follow
+[SPEC-OPENCODE-SESSION-OWNERS](SPEC-OPENCODE-SESSION-OWNERS.md), sections 3.2 and
+4.1. The limits are `OC2_ROUTER_STUCK_MS` and `OC2_ROUTER_START_WAIT_MS`. The 503
+body carries the reason in `error`.
 
 ### 6.3 Router Discovery
 
@@ -1212,7 +1222,7 @@ the user did not pass one.
 
 ### 11.3 Context Override
 
-`--set-ctx` updates V2 model context limits in memory.
+`--set-ctx` sets the model context limit of one session.
 
 `--persist` writes the config atomically with a backup.
 

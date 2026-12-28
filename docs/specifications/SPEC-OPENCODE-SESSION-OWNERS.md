@@ -80,6 +80,63 @@ routes MUST NOT be sent to it.
 - Multiple clients for one session connect to the same router and therefore
   the same owner event bus.
 
+### 2.5 Shared Policy
+
+`workspace/config/opencode/policy.json` holds the settings that must not depend
+on who started the router. `workspace/scripts/oc-policy.mjs` reads and applies it.
+
+| Field | Meaning |
+| --- | --- |
+| `subagents.enabled` | Whether agents may start subagents (default `false`) |
+| `subagents.maxDepth` | Nesting limit when subagents are enabled |
+| `webSearch` | Sets `OPENCODE_ENABLE_EXA` |
+| `bashTimeoutMs` | Default shell timeout |
+| `agentColors` | Agent name to color |
+
+- The router reads the file at every server start, from `--policy <file>` or
+  `$WORKSPACE_ROOT`. The OpenCode 2 router uses `$WORKSPACE_ROOT` only.
+- Policy keys replace the same keys in an inherited `OPENCODE_CONFIG_CONTENT`.
+  Other keys, such as the context limits of a session, are kept.
+- After the health check the router reads the live agent list, because project
+  config can add rules. If an agent can start subagents against the policy, the
+  server is stopped and the request fails. OpenCode 2 reports open defaults until
+  its config is loaded, so its router polls until the policy is in force.
+- Each server records a hash of its policy. An outdated control server is
+  replaced at its next use, an outdated idle owner at its next prompt.
+- `oc` and `oc2` apply the same policy to commands that bypass the router.
+
+The policy is not a security boundary: an agent with a shell can start
+`opencode` directly.
+
+### 2.6 Context Size Per Session
+
+OpenCode reads `limit.context` only when it starts. `--set-ctx` therefore restarts
+the server of one session:
+
+1. The wrapper checks the size and the model, then ensures the router.
+2. `workspace/scripts/oc-set-context.mjs` finds the session: `--session`, or the
+   latest one for `--continue`. Otherwise it creates one. A session for `oc <task>`
+   gets the permission rules that `opencode run` sets.
+3. It sends `POST /__oc/context` (`/__oc2/context` for OpenCode 2) with `session`,
+   `directory`, `provider`, `model`, `context` and `output`.
+4. The router stops the session's idle server, saves the limit in
+   `<db>.contexts.json` and starts a server with it. It answers 409 when the
+   session is busy, and 404 when it does not exist.
+5. The wrapper opens the session with `--session <sid>`.
+
+- `x-oc-context` on a session create request carries the same limit, so that the
+  first server of a new session starts with it.
+- The router adds the saved limit at every start of that session's server.
+  Deleting the session removes it. A second request with the same limit restarts
+  nothing. A failed start restores the previous limit.
+- The OpenCode 1 file is in the runtime directory, which a host reboot clears.
+- `--persist` also writes the size to the config file, after the session changed.
+  It is the default for servers that start later.
+- `--fork`, `--attach` and `--server` are rejected, because the session to change
+  is not known or not on this router. A fork does not inherit the limit.
+- The control server keeps the default limits. A client that shows context usage
+  from the model list may therefore show it against the default size.
+
 ---
 
 ## 3. Registries
@@ -105,23 +162,41 @@ Directory mode `0700`, files mode `0600`.
 | File | Content |
 | --- | --- |
 | `routers.json` | Map `source:db -> { pid, port, startedAt, cwd }` |
-| `<db>.owners.json` | Map `sessionID -> { pid, port, directory, startedAt }` |
+| `<db>.owners.json` | `owners` (map `sessionID -> { pid, port, directory, startedAt }`), `control`, and `starting` (servers that are starting or stopping) |
+| `<db>.contexts.json` | Map `sessionID -> OpenCode config with the session's context limits` |
 | `<db>.requests.json` | Optional prompt requestID to owner map for crash recovery |
-| `<db>.lock` | Per-DB router startup lock |
-| `<db>.owner-<sid>.lock` | Per-session owner startup lock |
 
-All writes are atomic (temp file + rename). Registry entries are deleted when
-processes are dead or fail health checks.
+All writes are atomic (temp file + rename).
+
+The router startup lock is a Linux abstract socket. The kernel allows
+one holder and frees it when that process dies. All databases share it because
+they share `routers.json`. Owner starts need no lock: only the router starts
+owners, and parallel requests for a session share one start.
+
+An entry is deleted only when its process is gone or its PID runs another
+command. A live process gets 15 seconds to answer its health check. After that
+the request fails with the PID, and the process is kept.
+
+A server counts as stuck after `OC_ROUTER_STUCK_MS` (3 minutes) without any
+answer. The router checks every server every 10 seconds, so one answer between
+requests ends the silence. The next request that finds a stuck server stops it
+(SIGTERM, then SIGKILL) and starts a new one. A router that does not answer is
+never replaced automatically.
+
+A new router takes over the saved owners and control server, and stops the ones
+listed in `starting`. `stop` also ends the servers of a crashed router. The rules
+are in `workspace/scripts/oc-process.mjs`, which OpenCode 2 shares.
 
 ### 3.3 Discovery
 
 `oc-session-router ensure --db <db>`:
 
-1. Acquire `<db>.lock`.
+1. Acquire the router startup lock.
 2. Read `routers.json`.
-3. If entry exists, verify PID alive and `GET /global/health`.
-4. Otherwise allocate a free port, spawn detached router daemon, wait for
-   health, write entry.
+3. If the entry's process is alive, wait for `GET /global/health`. Fail when it
+   does not answer in time.
+4. Otherwise allocate a free port, spawn detached router daemon, write entry,
+   wait for health. A slow router is found again and not started twice.
 5. Release lock and print router URL.
 
 Both the shell wrapper and portal call this helper. On a VM source the helper
@@ -148,7 +223,13 @@ Resolve owner from path and query/body:
 - `/question/{requestID}/reply|reject` -> lookup `requestID -> owner`
 
 If no owner exists for a session that can start work, router requests owner
-startup before forwarding. If startup fails, return a bounded `502` JSON error.
+startup before forwarding.
+
+When a server is slow, still starting, or failed to start, the router answers
+`503` with `Retry-After` and a JSON `reason`. A request waits at most
+`OC_ROUTER_START_WAIT_MS` (20 seconds) for a start. The start then continues for
+the next request. Failed starts for one session are spaced out, from 1 second up
+to 30 seconds.
 
 ### 4.2 Routing Table
 
@@ -175,6 +256,7 @@ overrides a control entry.
   "routerPid": 1234,
   "controlPid": 1235,
   "controlPort": 1236,
+  "clients": 1,
   "owners": [
     { "sessionID": "ses_...", "pid": 1300, "port": 1400, "directory": "/repo", "status": "idle", "clients": 1 }
   ]
@@ -230,17 +312,16 @@ depend on it.
 
 `ensureOwner(sessionID, directory?)`:
 
-1. Acquire per-session lock.
-2. Re-read owner registry; if entry PID is alive, identity matches, and
-   `/global/health` passes, reuse it.
-3. Otherwise remove stale entry.
+1. Join the start of this session's owner if one is in progress.
+2. If the entry's process is alive, wait for `/global/health` and reuse it. Fail
+   when it does not answer in time, or replace it when it is stuck (section 3.2).
+3. Otherwise remove the stale entry.
 4. Allocate free loopback port.
 5. Spawn `opencode serve --hostname 127.0.0.1 --port <port>` detached with
    `OPENCODE_DB`.
 6. Wait for `/global/health` with timeout.
 7. Write registry entry.
 8. Open upstream event stream and attach to fanout.
-9. Release lock.
 
 Second caller for the same session receives the same owner.
 
@@ -288,8 +369,11 @@ Steps:
    `opencode attach <routerUrl> --dir <original_pwd> <translated flags>`.
 4. One-shot/run: run
    `opencode run --dir <original_pwd> [--agent <name>] [--variant <effort>] --attach <routerUrl> <run args>`.
-5. `--run-mod`: attach to the router with `--session <sid>` and the run-mod
-   environment.
+5. `--run-mod`: send `POST /__oc/run-mod?session=<sid>` with optional `directory`
+   and `force=1`, then attach with `--session <sid>`. The router restarts that
+   session's idle owner with the replay flags in its environment. It answers 409
+   when the session is busy. The router drops these flags from its own
+   environment, so they reach no other session.
 6. Replace the wrapper process with `exec`.
 
 The wrapper SHALL NOT execute a session-starting or session-resuming OpenCode

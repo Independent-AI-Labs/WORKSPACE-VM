@@ -106,10 +106,10 @@ the updated todo list through `Todo.Service.get`.
 
 HTTP API group and handler changes stay in:
 
-- `projects/opencode/packages/opencode/src/server/routes/instance/httpapi/groups/session.ts`
-- `projects/opencode/packages/opencode/src/server/routes/instance/httpapi/handlers/session.ts`
+- `projects/TOOLS/opencode/packages/opencode/src/server/routes/instance/httpapi/groups/session.ts`
+- `projects/TOOLS/opencode/packages/opencode/src/server/routes/instance/httpapi/handlers/session.ts`
 
-The client SDK is regenerated from `projects/opencode/packages/client`.
+The client SDK is regenerated from `projects/TOOLS/opencode/packages/client`.
 
 No OpenCode UI changes are required because todo views read persisted content.
 

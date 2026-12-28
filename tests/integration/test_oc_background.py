@@ -185,6 +185,31 @@ def test_start_wait_status_logs_and_rm(tmp_path: Path) -> None:
             _cleanup(env, cwd, job_id)
 
 
+def test_finished_job_leaves_no_processes_behind(tmp_path: Path) -> None:
+    binary = _writer_binary(tmp_path, tmp_path / "args.txt", tmp_path / "pid.txt")
+    env = _env(tmp_path, binary)
+    env["XDG_RUNTIME_DIR"] = os.environ["XDG_RUNTIME_DIR"]
+    cwd = tmp_path / "work"
+    cwd.mkdir()
+    db = f"job-cleanup-{os.getpid()}.db"
+    job_id = _start(env, cwd, "hello", "--db", db)
+
+    try:
+        assert _bg(env, cwd, ["wait", job_id]).returncode == 0
+        shown = subprocess.check_output(
+            [
+                *("systemctl", "--user", "show", f"oc-{job_id}.service"),
+                *("--property=TasksCurrent", "--property=Slice"),
+            ],
+            text=True,
+        )
+        properties = dict(line.split("=", 1) for line in shown.splitlines())
+        assert properties["Slice"] == "workspace-jobs.slice"
+        assert properties["TasksCurrent"] in {"0", "[not set]"}
+    finally:
+        _cleanup(env, cwd, job_id)
+
+
 def test_failure_preserves_exit_code(tmp_path: Path) -> None:
     capture = tmp_path / "args.txt"
     pid_file = tmp_path / "pid.txt"

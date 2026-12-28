@@ -42,7 +42,7 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 - A single package at `workspace/moderator/`.
 - A pure finite-state machine.
 - An OpenCode event adapter.
-- An in-process classifier that calls `LLM.generate`.
+- An in-process classifier that calls `generateWithLLM`.
 - A deterministic effect policy.
 - State persistence and audit records.
 - A replay command for real sessions.
@@ -178,8 +178,10 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
 
 ### 4.4 Classifier
 
-26. The classifier SHALL import and call `LLM.generate` from `packages/llm` in
-    the same process. It SHALL NOT spawn a process, create a session, start a
+26. The classifier SHALL call the OpenAI-compatible `/chat/completions` endpoint of
+    the selected provider with the platform `fetch`, in the same process. It
+    SHALL NOT import OpenCode source or load code from outside its installed
+    release. It SHALL NOT spawn a process, create a session, start a
     server, or take a separate URL or credential variable. The selector is
     `provider/model`. The route comes from that provider in `opencode.jsonc`.
 27. The classifier SHALL use OpenCode provider and model selectors from the
@@ -205,7 +207,7 @@ AgentCI is retired. There is exactly one moderation plugin and one installer.
     - `AGENT_STOPPED` / `USER_STOP`
 33. A missing verdict tool call, an invalid decision, an invalid reason, or a
     mismatched pair SHALL be a format failure.
-34. The classifier SHALL make up to its configured attempts `LLM.generate`
+34. The classifier SHALL make up to its configured attempts `generateWithLLM`
     calls per selector per cycle. Each model entry in `config.json` SHALL carry
     `attempts` and `retryDelayMs`, defaulting from `modelDefaults` (attempts 3,
     retryDelayMs 1000). A transport failure SHALL retry the same selector after
@@ -468,7 +470,7 @@ The classifier SHALL apply this order and stop at the first match.
     restore the revert state it changed so later turns are not hidden.
 95. Continuation SHALL be one `promptAsync` message with the two parts required by rules 55 and 56.
 96. A reclassified replay SHALL write a `REPLAY` audit record and SHALL call
-    `LLM.generate`. A replay failure SHALL show a toast and write an audit
+    `generateWithLLM`. A replay failure SHALL show a toast and write an audit
     error.
 
 ### 4.11 Provisioning and Configuration
@@ -570,7 +572,7 @@ The following evidence informed this requirement.
     - LFM2.5-8B-A1B Q4_K_M: 23/50
     - LFM2.5-24B-A2B Q4_K_M: 42/50
 - The extracted transcripts are the end-to-end cases.
-- Each case SHALL run through the adapter, the FSM, and in-process `LLM.generate`.
+- Each case SHALL run through the adapter, the FSM, and in-process `generateWithLLM`.
 - A side scorer that calls the classifier outside the adapter is not acceptance evidence.
 
 ## 7. Acceptance
@@ -580,7 +582,7 @@ The moderator is accepted when all of these are true.
 126. Unit tests cover every state transition and every effect.
 127. Integration tests drive the adapter with a real client interface and
      verify persisted state, decisions, and effects.
-128. Every extracted transcript runs through the adapter and in-process `LLM.generate`.
+128. Every extracted transcript runs through the adapter and in-process `generateWithLLM`.
 129. That run writes the trace, the continuation decision, and `decisions.jsonl`.
 130. The classifier capture includes the appended mode message.
 130a. An `answer`-mode continuing or stalled verdict sends the answer-focused
@@ -864,9 +866,9 @@ The moderator is accepted when all of these are true.
 ## 17. Task Alignment
 
 230. Task Alignment SHALL be an in-process multi-step moderator that uses
-     OpenCode LLM tool calling through `packages/llm`. It SHALL use the ordered
-     model selectors from `config.json`. It SHALL NOT call provider APIs
-     directly.
+     tool calling through the moderator chat client. It SHALL use the ordered
+     model selectors from `config.json` and OpenCode provider routes. It SHALL NOT
+     load OpenCode source.
 231. Task Alignment SHALL run when a verdict would take the no-progress count
      to `ESCALATION_LIMIT`, including a restored count already at the limit.
      The moderator SHALL enter the `ALIGNING` phase, record

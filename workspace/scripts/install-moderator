@@ -110,6 +110,9 @@ verify_entry() {
 verify_release() {
     local release="$1" note
     [[ -f "${release}/moderator.js" ]] || fail "moderator server bundle missing from release"
+    if grep -nE 'projects/(TOOLS/)?opencode|packages/llm' "${release}/moderator.js" >&2; then
+        fail "moderator bundle depends on an OpenCode source checkout; it must be self-contained"
+    fi
     [[ -f "${release}/moderator-tui.js" ]] || fail "moderator TUI bundle missing from release"
     [[ -f "${release}/options.json" ]] || fail "moderator options missing from release"
     note="$(jq -er '.userNote | select(type == "string" and length > 0)' "${release}/options.json")" \

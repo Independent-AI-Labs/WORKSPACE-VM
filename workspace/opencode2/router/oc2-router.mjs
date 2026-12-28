@@ -1,38 +1,14 @@
 import { randomUUID } from "node:crypto"
 import { createServer, request as httpRequest } from "node:http"
-import { join } from "node:path"
-import {
-  acquireLock,
-  authHeaders,
-  checkServer,
-  errorText,
-  freePort,
-  getJson,
-  log,
-  passwordFor,
-  pidAlive,
-  readJson,
-  runtimeBase,
-  signalPid,
-  terminate,
-  waitUntilHealthy,
-  waitUntilSettled,
-  writeJsonAtomic,
-} from "./oc2-router-lib.mjs"
-import { childEnv, ensure, LOCK_TIMEOUT_MS, spawnLogged, START_TIMEOUT_MS } from "./oc2-router-start.mjs"
+import { contextConfig } from "../../scripts/oc-context.mjs"
+import { Unavailable, authHeaders, envMs, errorText, getJson, log, pidAlive, terminate } from "./oc2-router-lib.mjs"
+import { ServerPool } from "./oc2-router-servers.mjs"
+import { currentPolicy, ensure } from "./oc2-router-start.mjs"
 
 const HEARTBEAT_MS = 10_000
 const EVENT_PATHS = new Set(["/api/event", "/global/event", "/event"])
 const HEALTH_PATHS = new Set(["/global/health", "/api/health", "/health"])
 const MERGED_PATHS = new Set(["/api/session/active", "/api/form", "/api/permission/request"])
-
-function envMs(name, initial) {
-  const raw = process.env[name]
-  if (!raw) return initial
-  const value = Number(raw)
-  if (!Number.isFinite(value) || value <= 0) throw new Error(`${name} must be a positive number, got ${raw}`)
-  return value
-}
 
 function parseArgs(argv) {
   const result = { command: argv[0] }
@@ -44,81 +20,15 @@ function parseArgs(argv) {
   return result
 }
 
-class Router {
-  constructor({ home, db, binary, port }) {
-    Object.assign(this, { home, db, binary, port })
-    this.dir = runtimeBase(home)
-    this.password = passwordFor(home)
+class Router extends ServerPool {
+  constructor({ port, ...options }) {
+    super(options)
+    this.port = port
     this.idleMs = envMs("OC2_OWNER_IDLE_MS", 30 * 60_000)
     this.minLifetimeMs = envMs("OC2_OWNER_MIN_LIFETIME_MS", 2 * 60_000)
     this.reapIntervalMs = envMs("OC2_OWNER_REAP_INTERVAL_MS", 60_000)
-    this.control = undefined
-    this.controlStarting = undefined
-    this.owners = new Map()
-    this.ownerStarting = new Map()
     this.roots = new Map()
-    this.usage = new Map()
-    this.streams = new Map()
-    this.upstreams = new Map()
     this.stopping = false
-  }
-
-  ownersPath() {
-    return join(this.dir, `${this.db}.owners.json`)
-  }
-
-  saveOwners() {
-    writeJsonAtomic(this.ownersPath(), Object.fromEntries(this.owners))
-  }
-
-  // Owners outlive a crashed router, so a new one takes them over.
-  async adoptOwners() {
-    for (const [sessionID, entry] of Object.entries(readJson(this.ownersPath(), {}))) {
-      if (!pidAlive(entry.pid)) continue
-      const state = await checkServer(entry, this.password)
-      if (!state.ok) {
-        log(`not adopting owner ${entry.pid} for ${sessionID}: ${state.detail}`)
-        continue
-      }
-      this.owners.set(sessionID, entry)
-      await this.attachUpstream(entry)
-    }
-    this.saveOwners()
-  }
-
-  async startServer(kind, key, cwd) {
-    const port = await freePort()
-    const logPath = join(this.home, "logs", `${kind}-${key}.log`)
-    const args = ["serve", "--hostname", "127.0.0.1", "--port", String(port)]
-    const child = spawnLogged(this.binary, args, logPath, { cwd, env: childEnv(this.home, this.db) })
-    const entry = { pid: child.pid, port, directory: cwd, startedAt: new Date().toISOString() }
-    try {
-      await waitUntilHealthy(checkServer, entry, this.password, START_TIMEOUT_MS)
-      if (!(await waitUntilSettled(port, cwd, this.password, START_TIMEOUT_MS))) {
-        log(`${kind} ${key} is up, but its configuration is still loading`)
-      }
-    } catch (error) {
-      await terminate(child.pid)
-      throw new Error(`${kind} server failed to start: ${errorText(error)}; see ${logPath}`)
-    }
-    log(`started ${kind} ${key} pid=${entry.pid} port=${port}`)
-    return entry
-  }
-
-  async ensureControl() {
-    if (this.control && pidAlive(this.control.pid)) return this.control
-    if (!this.controlStarting) {
-      this.controlStarting = this.startServer("control", this.db, this.home)
-        .then(async (entry) => {
-          this.control = entry
-          await this.attachUpstream(entry)
-          return entry
-        })
-        .finally(() => {
-          this.controlStarting = undefined
-        })
-    }
-    return this.controlStarting
   }
 
   // Subagent sessions run inside their parent's server, so they share its owner.
@@ -140,47 +50,6 @@ class Router {
     }
   }
 
-  liveOwner(sessionID) {
-    const owner = this.owners.get(sessionID)
-    if (!owner) return undefined
-    if (pidAlive(owner.pid)) return owner
-    log(`owner ${owner.pid} for ${sessionID} is gone`)
-    this.forgetOwner(sessionID, owner)
-    return undefined
-  }
-
-  forgetOwner(sessionID, owner) {
-    if (this.owners.get(sessionID) !== owner) return
-    this.owners.delete(sessionID)
-    this.usage.delete(sessionID)
-    this.detachUpstream(owner)
-    this.saveOwners()
-  }
-
-  async ensureOwner({ sessionID, directory }) {
-    const existing = this.liveOwner(sessionID)
-    if (existing) return existing
-    let pending = this.ownerStarting.get(sessionID)
-    if (!pending) {
-      pending = this.startOwner(sessionID, directory).finally(() => this.ownerStarting.delete(sessionID))
-      this.ownerStarting.set(sessionID, pending)
-    }
-    return pending
-  }
-
-  async startOwner(sessionID, directory) {
-    const release = await acquireLock(join(this.dir, `${this.db}.owner-${sessionID}`), LOCK_TIMEOUT_MS)
-    try {
-      const entry = await this.startServer("owner", sessionID, directory)
-      this.owners.set(sessionID, entry)
-      this.saveOwners()
-      await this.attachUpstream(entry)
-      return entry
-    } finally {
-      await release()
-    }
-  }
-
   usageOf(sessionID) {
     let usage = this.usage.get(sessionID)
     if (!usage) {
@@ -197,27 +66,27 @@ class Router {
     return now - Date.parse(owner.startedAt) >= this.minLifetimeMs
   }
 
-  async isWorking(owner) {
-    const active = await getJson(owner.port, "/api/session/active", this.password)
-    const jobs = await getJson(owner.port, "/api/experimental/job?status=running", this.password)
-    if (!active.body?.data || !Array.isArray(jobs.body?.data)) {
-      throw new Error(`unexpected status reply (${active.status}, ${jobs.status})`)
+  /** Unknown state counts as working: never stop a server that may be busy. */
+  async isWorking(sessionID, owner) {
+    try {
+      const active = await getJson(owner.port, "/api/session/active", this.password)
+      const jobs = await getJson(owner.port, "/api/experimental/job?status=running", this.password)
+      if (!active.body?.data || !Array.isArray(jobs.body?.data)) {
+        throw new Error(`unexpected status reply (${active.status}, ${jobs.status})`)
+      }
+      return Object.keys(active.body.data).length > 0 || jobs.body.data.length > 0
+    } catch (error) {
+      log(`work check failed for ${sessionID}, keeping owner ${owner.pid}: ${errorText(error)}`)
+      return true
     }
-    return Object.keys(active.body.data).length > 0 || jobs.body.data.length > 0
   }
 
   async reapIdleOwners() {
     for (const sessionID of [...this.owners.keys()]) {
       const owner = this.liveOwner(sessionID)
       if (!owner || !this.isQuiet(sessionID, owner)) continue
-      try {
-        if (await this.isWorking(owner)) {
-          this.usageOf(sessionID).last = Date.now()
-          continue
-        }
-      } catch (error) {
-        // Unknown state counts as busy: never stop a server that may be working.
-        log(`idle check failed for ${sessionID}, keeping owner ${owner.pid}: ${errorText(error)}`)
+      if (await this.isWorking(sessionID, owner)) {
+        this.usageOf(sessionID).last = Date.now()
         continue
       }
       // A request may have arrived while the check ran.
@@ -237,81 +106,6 @@ class Router {
       }
       if (!this.stopping) this.scheduleReaper()
     }, this.reapIntervalMs)
-  }
-
-  forwardFrame(frame) {
-    const data = frame.split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5)).join("\n")
-    if (!data) return
-    let type
-    try {
-      type = JSON.parse(data).type
-    } catch (error) {
-      log(`dropping malformed event frame: ${errorText(error)}`)
-      return
-    }
-    if (type === "server.connected" || type === "server.heartbeat") return
-    for (const [stream, types] of this.streams) {
-      if (types.size === 0 || types.has(type)) stream.write(frame)
-    }
-  }
-
-  // Resolves once the stream is open, so no event of the first request is missed.
-  attachUpstream(entry) {
-    const state = { closed: false, delay: 250, request: undefined }
-    this.upstreams.set(entry.pid, state)
-    return new Promise((opened) => {
-      const retry = (reason) => {
-        opened()
-        if (state.closed) return
-        if (!pidAlive(entry.pid)) {
-          this.upstreams.delete(entry.pid)
-          return
-        }
-        log(`event stream of ${entry.pid} dropped (${reason}); retrying in ${state.delay} ms`)
-        state.timer = setTimeout(connect, state.delay)
-        state.delay = Math.min(state.delay * 2, 5000)
-      }
-      const connect = () => {
-        let ended = false
-        const end = (reason) => {
-          if (ended) return
-          ended = true
-          retry(reason)
-        }
-        const headers = { accept: "text/event-stream", ...authHeaders(this.password) }
-        const options = { hostname: "127.0.0.1", port: entry.port, path: "/api/event", headers }
-        state.request = httpRequest(options, (res) => {
-          if (res.statusCode !== 200) {
-            res.resume()
-            end(`status ${res.statusCode}`)
-            return
-          }
-          state.delay = 250
-          opened()
-          let buffer = ""
-          res.setEncoding("utf8")
-          res.on("data", (chunk) => {
-            const frames = (buffer + chunk).split("\n\n")
-            buffer = frames.pop()
-            for (const frame of frames) this.forwardFrame(`${frame}\n\n`)
-          })
-          res.on("error", (error) => log(`event stream error from ${entry.pid}: ${errorText(error)}`))
-          res.on("close", () => end("closed"))
-        })
-        state.request.on("error", (error) => end(errorText(error)))
-        state.request.end()
-      }
-      connect()
-    })
-  }
-
-  detachUpstream(entry) {
-    const state = this.upstreams.get(entry.pid)
-    if (!state) return
-    state.closed = true
-    clearTimeout(state.timer)
-    state.request.destroy()
-    this.upstreams.delete(entry.pid)
   }
 
   async handleEvents(res, url) {
@@ -346,13 +140,22 @@ class Router {
     })
   }
 
-  sendJson(res, status, body) {
+  sendJson(res, status, body, headers = {}) {
     if (res.headersSent) {
       res.destroy()
       return
     }
-    res.writeHead(status, { "content-type": "application/json" })
+    res.writeHead(status, { "content-type": "application/json", ...headers })
     res.end(JSON.stringify(body))
+  }
+
+  sendError(req, res, error) {
+    log(`${req.method} ${req.url.split("?")[0]} failed: ${errorText(error)}`)
+    if (error instanceof Unavailable) {
+      this.sendJson(res, 503, { error: errorText(error) }, { "retry-after": String(error.retryAfter) })
+      return
+    }
+    this.sendJson(res, 500, { error: errorText(error) })
   }
 
   // Each server knows only its own runs and questions. Owner entries win over control ones.
@@ -377,11 +180,67 @@ class Router {
     return { status: 200, body: { ...first.body, data: isList ? [...items.values()] : Object.fromEntries(items) } }
   }
 
+  // Work must not start under old rules. A busy owner is kept and replaced at a later prompt.
+  async replaceOutdatedOwner(sessionID) {
+    const owner = this.liveOwner(sessionID)
+    if (!owner || owner.policyVersion === currentPolicy().version) return
+    if (this.usageOf(sessionID).inflight > 1 || (await this.isWorking(sessionID, owner))) {
+      log(`owner ${owner.pid} for ${sessionID} runs an old policy, but may be busy`)
+      return
+    }
+    log(`replacing owner ${owner.pid} for ${sessionID}: policy changed`)
+    this.forgetOwner(sessionID, owner)
+    await terminate(owner.pid)
+  }
+
+  // OpenCode reads context limits only when it starts, so the idle owner is restarted.
+  // Returns false when the session is busy.
+  async setContext(root, config) {
+    const { sessionID } = root
+    while (this.ownerTasks.has(sessionID)) await this.ownerTasks.get(sessionID)
+    const before = this.contexts.get(sessionID)
+    const wanted = this.contexts.merged(sessionID, config)
+    const owner = this.liveOwner(sessionID)
+    if (owner?.context === JSON.stringify(wanted)) return true
+    if (owner && (await this.isWorking(sessionID, owner))) return false
+    // A request may have arrived while the check ran.
+    if (this.usageOf(sessionID).inflight > 0 || this.ownerTasks.has(sessionID)) return false
+    this.contexts.set(sessionID, wanted)
+    if (owner) {
+      log(`replacing owner ${owner.pid} for ${sessionID}: context size changed`)
+      this.forgetOwner(sessionID, owner)
+      await terminate(owner.pid)
+    }
+    try {
+      // Not ensureOwner: it gives up on a slow server that still starts with the new limit.
+      await this.ownerTask(root)
+    } catch (error) {
+      this.contexts.set(sessionID, before)
+      throw error
+    }
+    return true
+  }
+
+  async handleContext(res, params) {
+    let config
+    try {
+      config = contextConfig(params)
+    } catch (error) {
+      this.sendJson(res, 400, { error: errorText(error) })
+      return
+    }
+    const sessionID = params.get("session")
+    const root = sessionID ? await this.resolveRoot(sessionID) : undefined
+    if (!root) this.sendJson(res, 404, { error: `session not found: ${sessionID}` })
+    else if (await this.setContext(root, config)) this.sendJson(res, 200, { sessionID })
+    else this.sendJson(res, 409, { error: `session ${sessionID} is busy; try again when it is idle` })
+  }
+
   async handleSession(req, res, sessionID, target) {
     const root = await this.resolveRoot(sessionID)
     // Reads and deletes need no owner of their own when none is running.
     const passive = ["GET", "HEAD", "DELETE"].includes(req.method)
-    if (!root || (passive && !this.liveOwner(root.sessionID) && !this.ownerStarting.has(root.sessionID))) {
+    if (!root || (passive && !this.liveOwner(root.sessionID) && !this.ownerTasks.has(root.sessionID))) {
       const control = await this.ensureControl()
       await this.proxy(req, res, control.port, target)
       return
@@ -389,12 +248,14 @@ class Router {
     const usage = this.usageOf(root.sessionID)
     usage.inflight += 1
     try {
+      if (req.method === "POST") await this.replaceOutdatedOwner(root.sessionID)
       const owner = await this.ensureOwner(root)
       await this.proxy(req, res, owner.port, target)
       const deleted = req.method === "DELETE" && new URL(target, "http://localhost").pathname === `/api/session/${root.sessionID}`
       if (deleted && res.statusCode < 300) {
         this.forgetOwner(root.sessionID, owner)
         this.roots.delete(root.sessionID)
+        this.contexts.set(root.sessionID, undefined)
         await terminate(owner.pid)
       }
     } finally {
@@ -412,6 +273,10 @@ class Router {
         .filter(([, entry]) => pidAlive(entry.pid))
         .map(([sessionID, entry]) => ({ sessionID, ...entry, clients: this.streams.size }))
       this.sendJson(res, 200, { db: this.db, routerPid: process.pid, controlPid: this.control?.pid, owners })
+      return
+    }
+    if (req.method === "POST" && pathname === "/__oc2/context") {
+      await this.handleContext(res, url.searchParams)
       return
     }
     if (HEALTH_PATHS.has(pathname)) {
@@ -437,12 +302,11 @@ class Router {
   }
 
   async start() {
-    await this.adoptOwners()
+    process.on("SIGTERM", () => this.shutdown())
+    process.on("SIGINT", () => this.shutdown())
+    await this.adoptServers()
     this.server = createServer((req, res) => {
-      this.handle(req, res).catch((error) => {
-        log(`${req.method} ${req.url.split("?")[0]} failed: ${errorText(error)}`)
-        this.sendJson(res, 500, { error: errorText(error) })
-      })
+      this.handle(req, res).catch((error) => this.sendError(req, res, error))
     })
     this.server.on("error", (error) => {
       log(`cannot listen on ${this.port}: ${errorText(error)}`)
@@ -452,21 +316,16 @@ class Router {
     this.heartbeat = setInterval(() => {
       for (const stream of this.streams.keys()) stream.write(": heartbeat\n\n")
     }, HEARTBEAT_MS)
+    this.watchServers()
     this.scheduleReaper()
-    process.on("SIGTERM", () => this.shutdown())
-    process.on("SIGINT", () => this.shutdown())
   }
 
   shutdown() {
     this.stopping = true
     clearInterval(this.heartbeat)
     clearTimeout(this.reaper)
-    const entries = [...this.owners.values()]
-    if (this.control) entries.push(this.control)
-    for (const entry of entries) {
-      this.detachUpstream(entry)
-      signalPid(entry.pid, "SIGTERM")
-    }
+    this.signalServers()
+    if (!this.server) process.exit(0)
     this.server.close(() => process.exit(0))
     this.server.closeAllConnections()
   }

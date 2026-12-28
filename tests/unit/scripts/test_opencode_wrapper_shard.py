@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("stop_routers")
+
 WRAPPER_SH = (
     Path(__file__).resolve().parents[3]
     / "workspace"
@@ -41,6 +43,7 @@ def _run_dispatch(
     run_env = os.environ.copy()
     run_env.pop("OPENCODE_DB", None)
     run_env["XDG_DATA_HOME"] = str(tmp_path / "xdg-data")
+    run_env["XDG_RUNTIME_DIR"] = str(tmp_path / "runtime")
     if env:
         run_env.update(env)
     script = (

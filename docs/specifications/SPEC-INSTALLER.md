@@ -78,6 +78,7 @@ Fields:
 | `storage-provision-fast` | root | `make -C projects/WORKSPACE-DATAOPS storage-provision` then apply after confirmation |
 | `storage-migrate` | agent | `make -C projects/WORKSPACE-DATAOPS storage-migrate` |
 | `install-diagnostics` | agent | `make install-diagnostics` |
+| `install-user-units` | agent | `make install-user-units` |
 | `install-moderator` | agent | `make install-moderator` |
 | `dataops-profiles` | agent | `make -C projects/WORKSPACE-DATAOPS runtime-up PROFILES=<profiles>` |
 

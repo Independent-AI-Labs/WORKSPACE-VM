@@ -1,100 +1,48 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import {
-  closeSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeFileSync,
-} from 'node:fs'
+import { closeSync, openSync, statSync } from 'node:fs'
 import http from 'node:http'
-import net from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { contextConfig } from './oc-context.mjs'
+import { loadPolicy, policyPath } from './oc-policy.mjs'
+import { Unavailable, acquireLock, runsCommand, waitForLive } from './oc-process.mjs'
+import {
+  dbFileKey,
+  lockFile,
+  readRouters,
+  routerCommandWords,
+  runtimeDir,
+  stopProcess,
+  stopSavedServers,
+  writeRouters,
+} from './oc-router-files.mjs'
+import {
+  allocatePort,
+  fetchJson,
+  forwardRequest,
+  isAbort,
+  isPrompt,
+  isSessionCreate,
+  isStatusPath,
+  listKind,
+  readBody,
+  requestIdFromPath,
+  requestJson,
+  routerReady,
+  sendJson,
+  sendReply,
+  sessionIdFromPath,
+  sleep,
+} from './oc-router-http.mjs'
+import { ServerPool } from './oc-router-servers.mjs'
 
+const LOCK_TIMEOUT_MS = 60_000
+const LIVE_TIMEOUT_MS = 15_000
+const ROUTER_START_TIMEOUT_MS = 20_000
+const SETTING_PATHS = new Set(['/__oc/run-mod', '/__oc/context'])
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const WORKSPACE_ROOT = path.resolve(SCRIPT_DIR, '..', '..')
-const LOCK_STALE_MS = 15_000
-const HEALTH_TIMEOUT_MS = 20_000
-const OWNER_IDLE_REAP_MS = 30 * 60 * 1000
-const OWNER_MIN_LIFETIME_MS = 2 * 60 * 1000
-
-function runtimeDir() {
-  const base = process.env.XDG_RUNTIME_DIR
-  if (base && base.length > 0) return path.join(base, 'workspace-oc-router')
-  return path.join(os.tmpdir(), `workspace-oc-router-${process.getuid?.() ?? 0}`)
-}
-
-function ensureRuntimeDir(dir) {
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
-}
-
-function atomicWrite(file, data) {
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
-  writeFileSync(tmp, data, { mode: 0o600 })
-  renameSync(tmp, file)
-}
-
-function readJson(file, initial) {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8'))
-  } catch {
-    return initial
-  }
-}
-
-function pidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (err) {
-    if (err?.code === 'ESRCH') return false
-    return err?.code === 'EPERM'
-  }
-}
-
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
-}
-
-function acquireLock(lockPath) {
-  const deadline = Date.now() + 15_000
-  for (;;) {
-    try {
-      const fd = openSync(lockPath, 'wx', 0o600)
-      writeFileSync(fd, `${process.pid}\n`)
-      closeSync(fd)
-      return () => {
-        try {
-          unlinkSync(lockPath)
-        } catch (err) {
-          if (err?.code !== 'ENOENT') throw err
-        }
-      }
-    } catch (err) {
-      if (err?.code !== 'EEXIST') throw err
-      try {
-        const stat = readFileSync(lockPath, 'utf8')
-        const owner = Number(stat.trim())
-        if (pidAlive(owner)) {
-          if (Date.now() > deadline) throw new Error(`lock timeout: ${lockPath}`)
-          sleepSync(25)
-          continue
-        }
-        unlinkSync(lockPath)
-      } catch {
-        if (Date.now() > deadline) throw new Error(`lock timeout: ${lockPath}`)
-        sleepSync(25)
-      }
-    }
-  }
-}
 
 function opencodeBin(explicit) {
   if (explicit) return explicit
@@ -114,236 +62,20 @@ function requireWorkspaceRoot() {
   }
 }
 
-function routerFile(dir) {
-  return path.join(dir, 'routers.json')
-}
-
-function dbFileKey(db) {
-  return encodeURIComponent(db)
-}
-
-function ownerFile(dir, db) {
-  return path.join(dir, `${dbFileKey(db)}.owners.json`)
-}
-
-function lockFile(dir, name) {
-  return path.join(dir, `${name}.lock`)
-}
-
-function allocatePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer()
-    server.unref()
-    server.on('error', reject)
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address()
-      const port = typeof address === 'object' && address ? address.port : 0
-      server.close((err) => (err ? reject(err) : resolve(port)))
-    })
-  })
-}
-
-function requestJson(port, pathname, timeoutMs = 2000) {
-  return new Promise((resolve) => {
-    const req = http.request(
-      { host: '127.0.0.1', port, path: pathname, method: 'GET', timeout: timeoutMs },
-      (res) => {
-        const chunks = []
-        res.on('data', (chunk) => chunks.push(Buffer.from(chunk)))
-        res.on('end', () => {
-          if (res.statusCode !== 200) return resolve(undefined)
-          try {
-            resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')))
-          } catch {
-            resolve(undefined)
-          }
-        })
-      },
-    )
-    req.on('timeout', () => req.destroy())
-    req.on('error', () => resolve(undefined))
-    req.end()
-  })
-}
-
-async function health(port, pathname = '/global/health') {
-  const body = await requestJson(port, pathname, 1500)
-  return Boolean(body && (body.healthy === true || body.ok === true))
-}
-
-async function routerReady(port) {
-  const body = await requestJson(port, '/__oc/owners', 1500)
-  return Boolean(body && typeof body.db === 'string' && Number.isInteger(body.routerPid))
-}
-
-async function waitHealth(port, pathname = '/global/health', timeoutMs = HEALTH_TIMEOUT_MS) {
-  const deadline = Date.now() + timeoutMs
-  while (Date.now() < deadline) {
-    if (await health(port, pathname)) return true
-    await new Promise((resolve) => setTimeout(resolve, 150))
-  }
-  return false
-}
-
-function readRouters(dir) {
-  return readJson(routerFile(dir), { entries: {} })
-}
-
-function writeRouters(dir, data) {
-  atomicWrite(routerFile(dir), JSON.stringify(data, null, 2))
-}
-
-function sseFrame(payload) {
-  return `data: ${JSON.stringify(payload)}\n\n`
-}
-
-function parseSseBlock(block) {
-  const lines = block.split(/\r?\n/)
-  let event = 'message'
-  const data = []
-  for (const line of lines) {
-    if (line.startsWith('event:')) event = line.slice(6).trim()
-    else if (line.startsWith('data:')) data.push(line.slice(5).trimStart())
-  }
-  if (data.length === 0) return undefined
-  const raw = data.join('\n')
-  let parsed
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    parsed = undefined
-  }
-  return { event, raw, parsed }
-}
-
-function sessionIdFromPath(pathname) {
-  const parts = pathname.split('/').filter(Boolean)
-  const index = parts.indexOf('session')
-  if (index >= 0 && parts[index + 1] && /^ses_/.test(parts[index + 1])) return parts[index + 1]
-  return undefined
-}
-
-function requestIdFromPath(pathname) {
-  const parts = pathname.split('/').filter(Boolean)
-  const normalized = parts[0] === 'api' ? parts.slice(1) : parts
-  const index = normalized.findIndex((p) => p === 'permission' || p === 'question')
-  if (index < 0) return { kind: undefined, id: undefined }
-  if (normalized[0] === 'permission' || normalized[0] === 'question') {
-    const id = normalized[1]
-    if (normalized[2] === 'reply' || normalized[2] === 'reject') {
-      return { kind: normalized[0], id }
-    }
-  }
-  if (normalized[0] === 'permissions' && normalized[1]) return { kind: 'permission', id: normalized[1] }
-  if (normalized.length >= 5 && normalized[0] === 'session' && normalized[2] === 'permission') {
-    return { kind: 'permission', id: normalized[3] }
-  }
-  if (normalized.length >= 5 && normalized[0] === 'session' && normalized[2] === 'question') {
-    return { kind: 'question', id: normalized[3] }
-  }
-  return { kind: normalized[index], id: normalized[index + 1] }
-}
-
-function isListPath(pathname) {
-  const parts = pathname.split('/').filter(Boolean)
-  const normalized = parts[0] === 'api' ? parts.slice(1) : parts
-  if (normalized.length === 1 && (normalized[0] === 'permission' || normalized[0] === 'question')) {
-    return normalized[0]
-  }
-  if (
-    parts.length === 3 &&
-    parts[0] === 'api' &&
-    (parts[1] === 'permission' || parts[1] === 'question') &&
-    parts[2] === 'request'
-  ) {
-    return parts[1]
-  }
-  return undefined
-}
-
-function isSessionCreate(method, pathname) {
-  if (method !== 'POST') return false
-  const parts = pathname.split('/').filter(Boolean)
-  return (parts.length === 1 && parts[0] === 'session') || (parts.length === 2 && parts[0] === 'api' && parts[1] === 'session')
-}
-
-function isStatusPath(pathname) {
-  return pathname === '/session/status' || pathname === '/api/session/status'
-}
-
-function forwardRequest(req, res, port, pathWithQuery, extraHeaders = {}) {
-  return new Promise((resolve) => {
-    const headers = { ...req.headers, host: `127.0.0.1:${port}`, ...extraHeaders }
-    delete headers.connection
-    const upstream = http.request(
-      { host: '127.0.0.1', port, path: pathWithQuery, method: req.method, headers },
-      (upRes) => {
-        res.writeHead(upRes.statusCode ?? 502, upRes.headers)
-        upRes.pipe(res)
-        upRes.on('end', () => resolve(upRes.statusCode ?? 502))
-        upRes.on('error', () => resolve(upRes.statusCode ?? 502))
-      },
-    )
-    upstream.on('error', () => {
-      if (!res.headersSent) {
-        res.writeHead(502, { 'content-type': 'application/json' })
-        res.end(JSON.stringify({ error: 'owner request failed' }))
-      }
-      resolve(502)
-    })
-    req.pipe(upstream)
-  })
-}
-
-function fetchJson(port, pathWithQuery, method = 'GET', body) {
-  return new Promise((resolve) => {
-    const headers = { host: `127.0.0.1:${port}`, accept: 'application/json' }
-    if (body !== undefined) headers['content-type'] = 'application/json'
-    const req = http.request(
-      { host: '127.0.0.1', port, path: pathWithQuery, method, headers, timeout: 3000 },
-      (res) => {
-        const chunks = []
-        res.on('data', (chunk) => chunks.push(Buffer.from(chunk)))
-        res.on('end', () => {
-          const raw = Buffer.concat(chunks).toString('utf8')
-          let parsed
-          try {
-            parsed = JSON.parse(raw)
-          } catch {
-            parsed = undefined
-          }
-          resolve({ status: res.statusCode ?? 502, parsed, raw, headers: res.headers })
-        })
-      },
-    )
-    req.on('timeout', () => req.destroy())
-    req.on('error', () => resolve({ status: 502, parsed: undefined, raw: '', headers: {} }))
-    if (body !== undefined) req.write(body)
-    req.end()
-  })
-}
-
 class Router {
-  constructor(db, opencode, dir) {
+  constructor(db, opencode, dir, policyFile) {
     this.db = db
-    this.opencode = opencode
-    this.dir = dir
-    this.owners = new Map()
-    this.control = undefined
     this.requestOwners = new Map()
-    this.clients = new Set()
-    this.upstreams = new Map()
-    this.lastUsed = new Map()
-    this.startingOwners = new Map()
-    this.startingControl = undefined
+    this.pool = new ServerPool({
+      db,
+      opencode,
+      dir,
+      policyFile,
+      log: (message) => this.log(message),
+      onPayload: (payload, sessionID) => this.trackRequest(payload, sessionID),
+    })
     this.server = http.createServer((req, res) => {
-      this.handle(req, res).catch((err) => {
-        this.log(`request failed ${req.method} ${req.url}: ${err?.message ?? err}`)
-        if (!res.headersSent) {
-          res.writeHead(500, { 'content-type': 'application/json' })
-          res.end(JSON.stringify({ error: 'router request failed' }))
-        }
-      })
+      this.handle(req, res).catch((err) => this.sendError(req, res, err))
     })
   }
 
@@ -356,555 +88,193 @@ class Router {
     }
   }
 
-  loadOwners() {
-    const data = readJson(ownerFile(this.dir, this.db), { owners: {} })
-    for (const [sessionID, entry] of Object.entries(data.owners ?? {})) {
-      if (!pidAlive(entry.pid)) continue
-      this.owners.set(sessionID, { ...entry, child: undefined })
-      // The last use is not stored, so a new router gives each owner a full idle period.
-      this.lastUsed.set(sessionID, Date.now())
+  sendError(req, res, err) {
+    this.log(`request failed ${req.method} ${req.url}: ${err?.message ?? err}`)
+    if (res.headersSent) return
+    if (err?.response) {
+      sendReply(res, err.response)
+      return
     }
+    if (err instanceof Unavailable) {
+      const body = { error: 'session server unavailable', reason: err.message }
+      sendJson(res, 503, body, { 'retry-after': String(err.retryAfter) })
+      return
+    }
+    sendJson(res, 500, { error: 'router request failed' })
   }
 
-  saveOwners() {
-    const owners = {}
-    for (const [sessionID, entry] of this.owners) {
-      owners[sessionID] = {
-        pid: entry.pid,
-        port: entry.port,
-        directory: entry.directory,
-        sessionDirectory: entry.sessionDirectory,
-        startedAt: entry.startedAt,
-      }
-    }
-    atomicWrite(ownerFile(this.dir, this.db), JSON.stringify({ owners }, null, 2))
+  /** Remembers which session asked a permission or question, so that the reply reaches it. */
+  trackRequest(payload, sessionID) {
+    const event = payload.type?.match(/^(?:permission|question)\.(?:v2\.)?(asked|replied|rejected)$/)?.[1]
+    if (!event) return
+    const { id, requestID } = payload.properties ?? {}
+    const key = event === 'asked' ? (id ?? requestID) : (requestID ?? id)
+    if (typeof key !== 'string') return
+    if (event !== 'asked') this.requestOwners.delete(key)
+    else if (sessionID) this.requestOwners.set(key, sessionID)
   }
 
-  async spawnServe(cwd) {
-    const port = await allocatePort()
-    const logPath = path.join(this.dir, `oc-serve-${dbFileKey(this.db)}-${port}.log`)
-    const fd = openSync(logPath, 'a', 0o600)
-    let cwdPath = process.cwd()
-    if (cwd) {
-      try {
-        if (statSync(cwd).isDirectory()) cwdPath = cwd
-      } catch (err) {
-        if (err?.code !== 'ENOENT') this.log(`cwd check failed ${cwd}: ${err.message}`)
-      }
-    }
-    const child = spawn(
-      this.opencode,
-      ['serve', '--hostname', '127.0.0.1', '--port', String(port)],
-      {
-        cwd: cwdPath,
-        env: { ...process.env, OPENCODE_DB: this.db },
-        detached: true,
-        stdio: ['ignore', fd, fd],
-      },
-    )
-    closeSync(fd)
-    child.unref()
-    const ok = await waitHealth(port)
-    if (!ok) {
-      try {
-        process.kill(child.pid, 'SIGKILL')
-      } catch (err) {
-        if (err?.code !== 'ESRCH') this.log(`kill failed for ${child.pid}: ${err.message}`)
-      }
-      throw new Error(`opencode serve did not become healthy on port ${port}`)
-    }
-    return { pid: child.pid, port, child }
-  }
-
-  async ensureControl() {
-    if (this.control && pidAlive(this.control.pid) && (await health(this.control.port))) {
-      return this.control
-    }
-    if (this.control && !pidAlive(this.control.pid)) this.control = undefined
-    if (!this.startingControl) {
-      this.startingControl = this.spawnServe(undefined)
-        .then((entry) => {
-          this.control = entry
-          this.attachUpstream('control', entry.port)
-          return entry
-        })
-        .finally(() => {
-          this.startingControl = undefined
-        })
-    }
-    return this.startingControl
-  }
-
-  async ensureOwner(sessionID, directory, validateSession = false) {
-    const existing = this.owners.get(sessionID)
-    if (existing && pidAlive(existing.pid) && (await health(existing.port))) {
-      this.lastUsed.set(sessionID, Date.now())
-      this.log(`load owner-reuse session=${sessionID} pid=${existing.pid} port=${existing.port}`)
-      return existing
-    }
-    if (existing) {
-      this.owners.delete(sessionID)
-      this.saveOwners()
-      this.detachUpstream(`owner:${sessionID}`)
-    }
-    let sessionDirectory = directory
-    if (validateSession) {
-      const control = await this.ensureControl()
-      const search = directory ? `?directory=${encodeURIComponent(directory)}` : ''
-      const check = await fetchJson(
-        control.port,
-        `/session/${encodeURIComponent(sessionID)}${search}`,
-      )
-      this.log(`load validate session=${sessionID} status=${check.status}`)
-      if (check.status === 404) {
-        const error = new Error(`session not found: ${sessionID}`)
-        error.response = check
-        throw error
-      }
-      if (typeof check.parsed?.directory === 'string') sessionDirectory = check.parsed.directory
-    }
-    if (!this.startingOwners.has(sessionID)) {
-      const spawnStartedAt = Date.now()
-      this.log(`load owner-spawn-start session=${sessionID} directory=${directory ?? ''}`)
-      const task = this.spawnServe(sessionDirectory)
-        .then((entry) => {
-          const record = { ...entry, directory: directory ?? '', sessionDirectory, startedAt: Date.now() }
-          this.owners.set(sessionID, record)
-          this.lastUsed.set(sessionID, Date.now())
-          this.saveOwners()
-          this.attachUpstream(`owner:${sessionID}`, record.port, sessionID)
-          this.log(`load owner-spawn-ready session=${sessionID} pid=${record.pid} port=${record.port} ms=${Date.now() - spawnStartedAt}`)
-          return record
-        })
-        .finally(() => {
-          this.startingOwners.delete(sessionID)
-        })
-      this.startingOwners.set(sessionID, task)
-    }
-    return this.startingOwners.get(sessionID)
-  }
-
-  attachUpstream(key, port, sessionID) {
-    if (this.upstreams.has(key)) return
-    const state = {
-      closed: false,
-      request: undefined,
-      retry: undefined,
-      close: () => {
-        state.closed = true
-        if (state.retry) clearTimeout(state.retry)
-        state.retry = undefined
-        state.request?.destroy()
-      },
-    }
-    this.upstreams.set(key, state)
-    const scheduleReconnect = () => {
-      if (state.closed || state.retry) return
-      state.retry = setTimeout(() => {
-        state.retry = undefined
-        connect()
-      }, 500)
-      state.retry.unref?.()
-    }
-    const connect = () => {
-      if (state.closed) return
-      const req = http.request(
-        {
-          host: '127.0.0.1',
-          port,
-          path: '/global/event',
-          method: 'GET',
-          headers: { accept: 'text/event-stream', host: `127.0.0.1:${port}` },
-        },
-        (res) => {
-          if (state.closed) {
-            res.resume()
-            return
-          }
-          res.setEncoding('utf8')
-          let buffer = ''
-          res.on('data', (chunk) => {
-            buffer += chunk
-            for (;;) {
-              const lf = buffer.indexOf('\n\n')
-              const crlf = buffer.indexOf('\r\n\r\n')
-              let index = -1
-              let length = 0
-              if (lf >= 0 && (crlf < 0 || lf < crlf)) {
-                index = lf
-                length = 2
-              } else if (crlf >= 0) {
-                index = crlf
-                length = 4
-              }
-              if (index < 0) break
-              const block = buffer.slice(0, index)
-              buffer = buffer.slice(index + length)
-              this.onUpstreamBlock(block, key, sessionID)
-            }
-          })
-          res.on('end', scheduleReconnect)
-          res.on('error', scheduleReconnect)
-        },
-      )
-      state.request = req
-      req.on('error', scheduleReconnect)
-      req.end()
-    }
-    connect()
-  }
-
-  detachUpstream(key) {
-    const upstream = this.upstreams.get(key)
-    if (upstream) upstream.close()
-    this.upstreams.delete(key)
-  }
-
-  onUpstreamBlock(block, key, sessionID) {
-    if (!block.trim()) return
-    const frame = parseSseBlock(block)
-    if (frame?.parsed) {
-      const payload = frame.parsed.payload ?? frame.parsed
-      if (payload.type === 'server.connected' || payload.type === 'server.heartbeat') return
-      if (payload.type === 'permission.asked' || payload.type === 'permission.v2.asked') {
-        const id = payload.properties?.id ?? payload.properties?.requestID
-        if (typeof id === 'string' && sessionID) this.requestOwners.set(id, sessionID)
-      }
-      if (payload.type === 'question.asked' || payload.type === 'question.v2.asked') {
-        const id = payload.properties?.id ?? payload.properties?.requestID
-        if (typeof id === 'string' && sessionID) this.requestOwners.set(id, sessionID)
-      }
-      if (payload.type === 'permission.replied' || payload.type === 'permission.v2.replied') {
-        const id = payload.properties?.requestID ?? payload.properties?.id
-        if (typeof id === 'string') this.requestOwners.delete(id)
-      }
-      if (payload.type === 'question.replied' || payload.type === 'question.rejected' || payload.type === 'question.v2.replied' || payload.type === 'question.v2.rejected') {
-        const id = payload.properties?.requestID ?? payload.properties?.id
-        if (typeof id === 'string') this.requestOwners.delete(id)
-      }
-    }
-    this.broadcast(block)
-  }
-
-  broadcast(block) {
-    const frame = `${block}\n\n`
-    for (const client of this.clients) {
-      if (!client.destroyed) {
-        try {
-          client.write(frame)
-        } catch (err) {
-          if (err?.code !== 'EPIPE' && err?.code !== 'ECONNRESET') {
-            this.log(`client write failed: ${err.message}`)
-          }
-          client.destroyed = true
-        }
-      }
-    }
-  }
-
-  handleEventStream(req, res) {
-    res.writeHead(200, {
-      'content-type': 'text/event-stream',
-      'cache-control': 'no-cache, no-transform',
-      connection: 'keep-alive',
-      'x-accel-buffering': 'no',
-    })
-    res.write(
-      sseFrame({
-        directory: 'global',
-        payload: { id: `evt_${randomUUID().replaceAll('-', '')}`, type: 'server.connected', properties: {} },
-      }),
-    )
-    const client = { write: (data) => res.write(data), destroy: () => res.end(), destroyed: false }
-    this.clients.add(client)
-    const heartbeat = setInterval(() => {
-      if (client.destroyed) return
-      client.write(
-        sseFrame({
-          directory: 'global',
-          payload: { id: `evt_${randomUUID().replaceAll('-', '')}`, type: 'server.heartbeat', properties: {} },
-        }),
-      )
-    }, 10_000)
-    heartbeat.unref?.()
-    return new Promise((resolve) => {
-      const cleanup = () => {
-        clearInterval(heartbeat)
-        client.destroyed = true
-        this.clients.delete(client)
-        resolve()
-      }
-      req.on('aborted', cleanup)
-      res.on('close', cleanup)
-      res.on('error', cleanup)
+  sendOwners(res) {
+    const { control, events, owners } = this.pool
+    const clients = events.clients.size
+    sendJson(res, 200, {
+      db: this.db,
+      routerPid: process.pid,
+      controlPid: control?.pid,
+      controlPort: control?.port,
+      clients,
+      owners: [...owners].map(([sessionID, { pid, port, directory }]) => ({
+        sessionID,
+        pid,
+        port,
+        directory,
+        status: 'unknown',
+        clients,
+      })),
     })
   }
 
-  /**
-   * OpenCode reports status per directory, and an owner may have started in another one.
-   * A failed lookup is returned as it is, so callers never mistake it for an idle session.
-   */
-  async ownerStatus(sessionID, owner) {
-    if (!owner.sessionDirectory) {
-      const session = await fetchJson(owner.port, `/session/${encodeURIComponent(sessionID)}`)
-      if (typeof session.parsed?.directory === 'string') {
-        owner.sessionDirectory = session.parsed.directory
-        if (this.owners.get(sessionID) === owner) this.saveOwners()
-      } else if (session.status !== 404) {
-        this.log(`directory lookup failed session=${sessionID} status=${session.status}`)
-        return { status: 502, parsed: undefined }
+  /** Requests that restart the idle server of one session with other settings. */
+  async handleSessionSetting({ pathname, searchParams }, res) {
+    const sessionID = searchParams.get('session')
+    if (!sessionID) return sendJson(res, 400, { error: 'session is required' })
+    const directory = searchParams.get('directory') ?? undefined
+    let apply = () => this.pool.runModerator(sessionID, directory, searchParams.get('force') === '1')
+    if (pathname === '/__oc/context') {
+      let config
+      try {
+        config = contextConfig(searchParams)
+      } catch (err) {
+        return sendJson(res, 400, { error: err.message })
       }
+      apply = () => this.pool.setContext(sessionID, directory, config)
     }
-    const search = owner.sessionDirectory
-      ? `?directory=${encodeURIComponent(owner.sessionDirectory)}`
-      : ''
-    return fetchJson(owner.port, `/session/status${search}`)
+    try {
+      if (await apply()) return sendJson(res, 200, { sessionID })
+      return sendJson(res, 409, { error: `session ${sessionID} is busy; try again when it is idle` })
+    } catch (err) {
+      this.log(`${pathname} failed session=${sessionID}: ${err.message}`)
+      return sendJson(res, err.response?.status === 404 ? 404 : 502, { error: err.message })
+    }
   }
 
-  async aggregateStatus() {
-    const merged = {}
-    const control = await this.ensureControl()
-    const results = await Promise.all([
-      fetchJson(control.port, '/session/status'),
-      ...[...this.owners].map(([sessionID, owner]) => this.ownerStatus(sessionID, owner)),
-    ])
-    for (const result of results) {
-      if (result.status === 200 && result.parsed && typeof result.parsed === 'object' && !Array.isArray(result.parsed)) {
-        Object.assign(merged, result.parsed)
-      }
-    }
-    return merged
-  }
-
-  async aggregateList(kind, search) {
-    const merged = new Map()
-    const control = await this.ensureControl()
+  async handleList(kind, url, res) {
+    const api = url.pathname.startsWith('/api/')
+    const control = await this.pool.ensureControl()
     // Asking an owner about another directory makes it load that whole project first.
-    const wanted = new URLSearchParams(search).get('directory')
-    const owners = [...this.owners.values()].filter(
+    const wanted = url.searchParams.get('directory')
+    const owners = [...this.pool.owners.values()].filter(
       (o) => !wanted || !o.sessionDirectory || path.resolve(o.sessionDirectory) === path.resolve(wanted),
     )
-    const ports = [control.port, ...owners.map((o) => o.port)]
-    const pathname = `${kind === 'permission' ? (search.includes('api=1') ? '/api/permission/request' : '/permission') : search.includes('api=1') ? '/api/question/request' : '/question'}`
-    const target = `${pathname}${search ? `?${search}` : ''}`
-    const results = await Promise.all(ports.map((port) => fetchJson(port, target)))
-    for (const result of results) {
-      if (result.status !== 200) continue
-      const items = Array.isArray(result.parsed)
-        ? result.parsed
-        : Array.isArray(result.parsed?.data)
-          ? result.parsed.data
-          : []
+    const target = `${api ? `/api/${kind}/request` : `/${kind}`}${url.search}`
+    const results = await Promise.all([control, ...owners].map(({ port }) => fetchJson(port, target)))
+    const merged = new Map()
+    for (const { status, parsed } of results) {
+      if (status !== 200) continue
+      const items = [parsed, parsed?.data].find(Array.isArray) ?? []
       for (const item of items) {
         const id = item?.id ?? item?.requestID
         if (typeof id === 'string' && !merged.has(id)) merged.set(id, item)
       }
     }
-    return [...merged.values()]
+    const items = [...merged.values()]
+    sendJson(res, 200, api ? { data: items } : items)
+  }
+
+  async handleCreate(req, url, res) {
+    const limit = req.headers['x-oc-context']
+    const config = limit && contextConfig(new URLSearchParams(limit))
+    const control = await this.pool.ensureControl()
+    const body = await readBody(req)
+    const result = await fetchJson(control.port, `${url.pathname}${url.search}`, 'POST', body)
+    const session = result.parsed?.data ?? result.parsed
+    if (result.status >= 200 && result.status < 300 && typeof session?.id === 'string') {
+      if (config) this.pool.contexts.set(session.id, config)
+      const directory = session.directory ?? url.searchParams.get('directory') ?? undefined
+      // The session exists now, so its next request can start the owner if this fails.
+      await this.pool
+        .ensureOwner(session.id, directory)
+        .catch((err) => this.log(`owner start failed ${session.id}: ${err.message}`))
+    }
+    sendReply(res, result)
+  }
+
+  async handleSession(sessionID, req, url, res) {
+    const { pathname, search } = url
+    const directory = url.searchParams.get('directory') ?? undefined
+    const startedAt = Date.now()
+    this.log(`load request-start session=${sessionID} ${req.method} ${pathname}${search}`)
+    if (isPrompt(req.method, pathname)) this.pool.replaceOutdatedOwner(sessionID)
+    const owner = await this.pool.ensureOwner(sessionID, directory, true)
+    this.pool.lastUsed.set(sessionID, Date.now())
+    const forwarded = forwardRequest(req, res, owner.port, `${pathname}${search}`)
+    if (isAbort(req.method, pathname) && !owner.turnStarted) {
+      this.pool.queueReset(sessionID, owner, 'abort during first load', forwarded)
+    }
+    const status = await forwarded
+    const deleted = req.method === 'DELETE' && pathname.endsWith(`/session/${sessionID}`) && status < 300
+    if (deleted) this.pool.contexts.set(sessionID, undefined)
+    this.log(`load request-done session=${sessionID} status=${status} ms=${Date.now() - startedAt}`)
+  }
+
+  /** Sends a permission or question reply to the owner that asked. */
+  async handleReply(requestID, req, url, res) {
+    const target = `${url.pathname}${url.search}`
+    const known = this.pool.owners.get(this.requestOwners.get(requestID))
+    if (known) {
+      await forwardRequest(req, res, known.port, target)
+      return
+    }
+    const body = await readBody(req)
+    for (const owner of this.pool.owners.values()) {
+      const result = await fetchJson(owner.port, target, req.method, body)
+      if (result.status >= 200 && result.status < 300) {
+        sendReply(res, result)
+        return
+      }
+    }
+    const control = await this.pool.ensureControl()
+    sendReply(res, await fetchJson(control.port, target, req.method, body))
   }
 
   async handle(req, res) {
     const url = new URL(req.url ?? '/', 'http://127.0.0.1')
-    const pathname = url.pathname
-    if (pathname === '/__oc/owners') {
-      const owners = [...this.owners.entries()].map(([sessionID, entry]) => ({
-        sessionID,
-        pid: entry.pid,
-        port: entry.port,
-        directory: entry.directory,
-        status: 'unknown',
-        clients: this.clients.size,
-      }))
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          db: this.db,
-          routerPid: process.pid,
-          controlPid: this.control?.pid,
-          controlPort: this.control?.port,
-          owners,
-        }),
-      )
-      return
+    const { pathname } = url
+    if (pathname === '/__oc/owners') return this.sendOwners(res)
+    if (req.method === 'POST' && SETTING_PATHS.has(pathname)) return this.handleSessionSetting(url, res)
+    if (pathname === '/global/health' && !this.pool.control) return sendJson(res, 200, { healthy: true })
+    if (req.method === 'GET') {
+      if (pathname === '/global/event') return this.pool.events.serve(req, res)
+      if (isStatusPath(pathname)) return sendJson(res, 200, await this.pool.aggregateStatus())
+      const kind = listKind(pathname)
+      if (kind) return this.handleList(kind, url, res)
     }
-    if (pathname === '/global/health' && !this.control) {
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify({ healthy: true }))
-      return
-    }
-    if (req.method === 'GET' && pathname === '/global/event') {
-      return this.handleEventStream(req, res)
-    }
-    if (req.method === 'GET' && isStatusPath(pathname)) {
-      const merged = await this.aggregateStatus()
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(merged))
-      return
-    }
-    const listKind = req.method === 'GET' ? isListPath(pathname) : undefined
-    if (listKind) {
-      const params = new URLSearchParams(url.search)
-      const api = pathname.startsWith('/api/')
-      params.delete('api')
-      if (api) params.set('api', '1')
-      const items = await this.aggregateList(listKind, params.toString())
-      res.writeHead(200, { 'content-type': 'application/json' })
-      if (api) res.end(JSON.stringify({ data: items }))
-      else res.end(JSON.stringify(items))
-      return
-    }
-    if (isSessionCreate(req.method, pathname)) {
-      const control = await this.ensureControl()
-      const chunks = []
-      req.on('data', (chunk) => chunks.push(Buffer.from(chunk)))
-      await new Promise((resolve) => req.on('end', resolve))
-      const body = Buffer.concat(chunks)
-      const result = await fetchJson(control.port, `${pathname}${url.search}`, 'POST', body)
-      const sessionID = result.parsed?.id ?? result.parsed?.data?.id
-      if (result.status >= 200 && result.status < 300 && typeof sessionID === 'string') {
-        const directory =
-          result.parsed?.directory ??
-          result.parsed?.data?.directory ??
-          url.searchParams.get('directory') ??
-          undefined
-        await this.ensureOwner(sessionID, directory).catch((err) => this.log(`owner start failed ${sessionID}: ${err.message}`))
-      }
-      res.writeHead(result.status, { 'content-type': result.headers['content-type'] ?? 'application/json' })
-      res.end(result.raw)
-      return
-    }
+    if (isSessionCreate(req.method, pathname)) return this.handleCreate(req, url, res)
     const sessionID = sessionIdFromPath(pathname)
-    if (sessionID) {
-      const directory = url.searchParams.get('directory') ?? undefined
-      const startedAt = Date.now()
-      this.log(`load request-start session=${sessionID} ${req.method} ${pathname}${url.search}`)
-      let owner
-      try {
-        owner = await this.ensureOwner(sessionID, directory, true)
-      } catch (err) {
-        if (err?.response) {
-          this.log(`load request-done session=${sessionID} status=${err.response.status} ms=${Date.now() - startedAt}`)
-          res.writeHead(err.response.status, {
-            'content-type': err.response.headers['content-type'] ?? 'application/json',
-          })
-          res.end(err.response.raw)
-          return
-        }
-        throw err
-      }
-      this.lastUsed.set(sessionID, Date.now())
-      const status = await forwardRequest(req, res, owner.port, `${pathname}${url.search}`)
-      this.log(`load request-done session=${sessionID} status=${status} ms=${Date.now() - startedAt}`)
-      return
+    if (sessionID) return this.handleSession(sessionID, req, url, res)
+    const requestID = requestIdFromPath(pathname)
+    if (requestID && (req.method === 'POST' || req.method === 'DELETE')) {
+      return this.handleReply(requestID, req, url, res)
     }
-    const requestInfo = requestIdFromPath(pathname)
-    if (requestInfo.id && (req.method === 'POST' || req.method === 'DELETE')) {
-      const session = this.requestOwners.get(requestInfo.id)
-      if (session && this.owners.has(session)) {
-        await forwardRequest(req, res, this.owners.get(session).port, `${pathname}${url.search}`)
-        return
-      }
-      const chunks = []
-      req.on('data', (chunk) => chunks.push(Buffer.from(chunk)))
-      await new Promise((resolve) => req.on('end', resolve))
-      const body = Buffer.concat(chunks)
-      for (const owner of this.owners.values()) {
-        const result = await fetchJson(owner.port, `${pathname}${url.search}`, req.method, body)
-        if (result.status >= 200 && result.status < 300) {
-          res.writeHead(result.status, { 'content-type': result.headers['content-type'] ?? 'application/json' })
-          res.end(result.raw)
-          return
-        }
-      }
-    }
-    const control = await this.ensureControl()
+    const control = await this.pool.ensureControl()
     await forwardRequest(req, res, control.port, `${pathname}${url.search}`)
   }
 
-  startReaper() {
-    const timer = setInterval(() => {
-      const now = Date.now()
-      for (const [sessionID, owner] of [...this.owners]) {
-        if (!pidAlive(owner.pid)) {
-          this.owners.delete(sessionID)
-          this.saveOwners()
-          this.detachUpstream(`owner:${sessionID}`)
-          continue
-        }
-        const last = this.lastUsed.get(sessionID) ?? owner.startedAt
-        if (now - owner.startedAt < OWNER_MIN_LIFETIME_MS) continue
-        if (now - last < OWNER_IDLE_REAP_MS) continue
-        this.reapOwner(sessionID, owner)
-      }
-    }, 60_000)
-    timer.unref?.()
-  }
-
-  async reapOwner(sessionID, owner) {
-    const result = await this.ownerStatus(sessionID, owner)
-    if (result.status !== 200 || !result.parsed || typeof result.parsed !== 'object') {
-      this.log(`reap skipped session=${sessionID}: status check failed (${result.status})`)
-      return
-    }
-    // Any running session counts, because subagents run in the same owner.
-    const busy = Object.values(result.parsed).some((s) => s?.type === 'busy' || s?.type === 'retry')
-    if (busy) return
-    this.stopOwner(sessionID, owner)
-  }
-
-  stopOwner(sessionID, owner) {
-    try {
-      process.kill(owner.pid, 'SIGTERM')
-    } catch (err) {
-      if (err?.code !== 'ESRCH') this.log(`stop owner failed for ${owner.pid}: ${err.message}`)
-    }
-    const timer = setTimeout(() => {
-      try {
-        process.kill(owner.pid, 'SIGKILL')
-      } catch (err) {
-        if (err?.code !== 'ESRCH') this.log(`kill owner failed for ${owner.pid}: ${err.message}`)
-      }
-    }, 2000)
-    timer.unref?.()
-    this.owners.delete(sessionID)
-    this.saveOwners()
-    this.detachUpstream(`owner:${sessionID}`)
-  }
-
   async listen(port) {
-    this.loadOwners()
+    process.on('SIGTERM', () => this.shutdown())
+    process.on('SIGINT', () => this.shutdown())
+    await this.pool.load()
     await new Promise((resolve, reject) => {
       this.server.once('error', reject)
       this.server.listen(port, '127.0.0.1', resolve)
     })
-    const address = this.server.address()
-    const actualPort = typeof address === 'object' && address ? address.port : port
-    await this.ensureControl().catch((err) => this.log(`control start failed: ${err.message}`))
-    for (const [sessionID, owner] of this.owners) {
-      this.attachUpstream(`owner:${sessionID}`, owner.port, sessionID)
-    }
-    this.startReaper()
-    this.log(`listening port=${actualPort}`)
-    process.on('SIGTERM', () => this.shutdown())
-    process.on('SIGINT', () => this.shutdown())
-    return actualPort
+    this.pool.startTimers()
+    this.log(`listening port=${port}`)
+    await this.pool.ensureControl().catch((err) => this.log(`control start failed: ${err.message}`))
   }
 
   shutdown() {
-    for (const owner of this.owners.values()) {
-      try {
-        process.kill(owner.pid, 'SIGTERM')
-      } catch (err) {
-        if (err?.code !== 'ESRCH') this.log(`shutdown owner failed for ${owner.pid}: ${err.message}`)
-      }
-    }
-    if (this.control) {
-      try {
-        process.kill(this.control.pid, 'SIGTERM')
-      } catch (err) {
-        if (err?.code !== 'ESRCH') this.log(`shutdown control failed for ${this.control.pid}: ${err.message}`)
-      }
-    }
+    this.pool.signalAll()
     this.server.close()
     process.exit(0)
   }
@@ -918,53 +288,65 @@ function parseArgs(argv) {
     else if (arg === '--opencode') args.opencode = argv[++i]
     else if (arg === '--port') args.port = Number(argv[++i])
     else if (arg === '--foreground') args.foreground = true
+    else if (arg === '--policy') args.policy = argv[++i]
+    else if (arg === '--url') args.url = argv[++i]
+    else if (arg === '--session') args.session = argv[++i]
+    else if (arg === '--directory') args.directory = argv[++i]
+    else if (arg === '--force') args.force = true
   }
   return args
 }
 
+function policyFile(args) {
+  return args.policy ?? policyPath(process.env.WORKSPACE_ROOT)
+}
+
 async function ensureRouter(args) {
   const dir = runtimeDir()
-  ensureRuntimeDir(dir)
   const db = args.db
   if (!db) throw new Error('--db is required')
   const opencode = opencodeBin(args.opencode)
-  const release = acquireLock(lockFile(dir, 'routers'))
+  const release = await acquireLock(lockFile(dir, 'routers'), LOCK_TIMEOUT_MS)
   try {
     const data = readRouters(dir)
-    const existing = data.entries?.[db]
-    if (existing && pidAlive(existing.pid) && (await routerReady(existing.port))) {
-      return `http://127.0.0.1:${existing.port}`
-    }
+    const existing = data.entries[db]
+    const isLive = () =>
+      waitForLive(
+        `the router for ${db}`,
+        existing.pid,
+        routerCommandWords(db),
+        () => routerReady(existing.port),
+        LIVE_TIMEOUT_MS,
+      )
+    if (existing && (await isLive())) return `http://127.0.0.1:${existing.port}`
     requireWorkspaceRoot()
-    if (existing) delete data.entries[db]
+    const file = policyFile(args)
+    loadPolicy(file)
     const port = args.port || (await allocatePort())
-    const logPath = path.join(dir, `router-${dbFileKey(db)}.log`)
-    const fd = openSync(logPath, 'a', 0o600)
+    const fd = openSync(path.join(dir, `router-${dbFileKey(db)}.log`), 'a', 0o600)
     const script = fileURLToPath(import.meta.url)
     const child = spawn(
       process.execPath,
-      [script, 'serve', '--db', db, '--opencode', opencode, '--port', String(port)],
+      [script, 'serve', '--db', db, '--opencode', opencode, '--port', String(port), '--policy', file],
       { env: { ...process.env }, detached: true, stdio: ['ignore', fd, fd] },
     )
     closeSync(fd)
     child.unref()
-    const deadline = Date.now() + 20_000
-    let ready = false
-    while (Date.now() < deadline) {
-      if (!pidAlive(child.pid)) throw new Error('router daemon exited during startup')
-      if (await routerReady(port)) {
-        ready = true
-        break
-      }
-      await new Promise((resolve) => setTimeout(resolve, 150))
-    }
-    if (!ready) throw new Error('router daemon did not become healthy')
-    data.entries = data.entries ?? {}
+    if (!child.pid) throw new Error('router daemon could not be started')
+    // Saved before it is ready, so that a slow router is found again and not started twice.
     data.entries[db] = { pid: child.pid, port, startedAt: Date.now(), opencode }
     writeRouters(dir, data)
-    return `http://127.0.0.1:${port}`
+    const deadline = Date.now() + ROUTER_START_TIMEOUT_MS
+    while (Date.now() < deadline) {
+      if (await routerReady(port)) return `http://127.0.0.1:${port}`
+      if (child.exitCode !== null || child.signalCode !== null) {
+        throw new Error('router daemon exited during startup')
+      }
+      await sleep(150)
+    }
+    throw new Error('router daemon did not become healthy')
   } finally {
-    release()
+    await release()
   }
 }
 
@@ -972,66 +354,63 @@ async function stopRouter(args) {
   const dir = runtimeDir()
   const db = args.db
   if (!db) throw new Error('--db is required')
-  const release = acquireLock(lockFile(dir, 'routers'))
+  const release = await acquireLock(lockFile(dir, 'routers'), LOCK_TIMEOUT_MS)
   try {
     const data = readRouters(dir)
-    const existing = data.entries?.[db]
+    const existing = data.entries[db]
     if (!existing) return
-    if (pidAlive(existing.pid)) {
-      try {
-        process.kill(existing.pid, 'SIGTERM')
-      } catch (err) {
-        if (err?.code !== 'ESRCH') {
-          process.stderr.write(`oc-session-router: stop router ${existing.pid} failed: ${err.message}\n`)
-        }
-      }
-    }
+    await stopProcess(existing.pid, routerCommandWords(db))
+    await stopSavedServers(dir, db)
     delete data.entries[db]
     writeRouters(dir, data)
   } finally {
-    release()
+    await release()
   }
 }
 
 async function serveRouter(args) {
   requireWorkspaceRoot()
-  const dir = runtimeDir()
-  ensureRuntimeDir(dir)
   const db = args.db
   if (!db) throw new Error('--db is required')
-  const opencode = opencodeBin(args.opencode)
-  const router = new Router(db, opencode, dir)
-  const port = args.port || (await allocatePort())
-  await router.listen(port)
+  const file = policyFile(args)
+  loadPolicy(file)
+  // A replay request belongs to one session, so it must never reach every server.
+  for (const name of ['AGENTCI_RUN_MOD', 'AGENTCI_RUN_MOD_SESSION', 'AGENTCI_RUN_MOD_FORCE']) delete process.env[name]
+  const router = new Router(db, opencodeBin(args.opencode), runtimeDir(), file)
+  await router.listen(args.port || (await allocatePort()))
+}
+
+async function requestRunModerator(args) {
+  if (!args.url || !args.session) throw new Error('--url and --session are required')
+  const query = new URLSearchParams({ session: args.session })
+  if (args.directory) query.set('directory', args.directory)
+  if (args.force) query.set('force', '1')
+  const response = await fetch(`${args.url}/__oc/run-mod?${query}`, { method: 'POST' })
+  const raw = await response.text()
+  // A router started before this request existed passes it on to OpenCode, which may answer 200.
+  if (!response.headers.get('content-type')?.includes('application/json')) {
+    throw new Error('this router is too old for --run-mod; restart it with make restart-oc-routers')
+  }
+  const body = JSON.parse(raw)
+  if (response.ok && body.sessionID === args.session) return
+  throw new Error(body.error ?? `run-mod failed with status ${response.status}`)
+}
+
+async function printOwners(args) {
+  const existing = readRouters(runtimeDir()).entries[args.db]
+  const running = existing && runsCommand(existing.pid, routerCommandWords(args.db))
+  const body = running ? await requestJson(existing.port, '/__oc/owners', 5000) : undefined
+  process.stdout.write(`${JSON.stringify(body ?? {})}\n`)
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2))
-  if (args.command === 'ensure') {
-    const url = await ensureRouter(args)
-    process.stdout.write(`${url}\n`)
-    return
-  }
-  if (args.command === 'stop') {
-    await stopRouter(args)
-    return
-  }
-  if (args.command === 'serve') {
-    await serveRouter(args)
-    return
-  }
-  if (args.command === 'owners') {
-    const dir = runtimeDir()
-    const existing = readRouters(dir).entries?.[args.db]
-    if (!existing || !pidAlive(existing.pid)) {
-      process.stdout.write('{}\n')
-      return
-    }
-    const body = await requestJson(existing.port, '/__oc/owners', 5000)
-    process.stdout.write(`${JSON.stringify(body ?? {})}\n`)
-    return
-  }
-  throw new Error('usage: oc-session-router.mjs ensure|stop|serve|owners --db <db> [--opencode <path>] [--port <n>]')
+  if (args.command === 'ensure') process.stdout.write(`${await ensureRouter(args)}\n`)
+  else if (args.command === 'stop') await stopRouter(args)
+  else if (args.command === 'run-mod') await requestRunModerator(args)
+  else if (args.command === 'serve') await serveRouter(args)
+  else if (args.command === 'owners') await printOwners(args)
+  else throw new Error('usage: oc-session-router.mjs ensure|stop|serve|owners --db <db> [--opencode <path>] [--port <n>]')
 }
 
 main().catch((err) => {

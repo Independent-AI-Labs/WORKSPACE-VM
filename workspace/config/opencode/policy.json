@@ -1,0 +1,12 @@
+{
+  "subagents": {
+    "enabled": false,
+    "maxDepth": 1
+  },
+  "webSearch": true,
+  "bashTimeoutMs": 600000,
+  "agentColors": {
+    "build": "#FFFFFF",
+    "plan": "#A855F7"
+  }
+}

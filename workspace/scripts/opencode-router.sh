@@ -12,13 +12,14 @@ oc_wrapper_session_arg() {
 
 oc_wrapper_ensure_router() {
     local opencode="$1"
+    shift
     local node_bin
     if ! node_bin="$(command -v node)"; then
         printf 'oc: node is required to run the session router\n' >&2
         return 1
     fi
     local db="${OPENCODE_DB:-opencode.db}"
-    "$node_bin" "${_OC_WRAPPER_DIR}/oc-session-router.mjs" ensure --db "$db" --opencode "$opencode"
+    "$node_bin" "${_OC_WRAPPER_DIR}/oc-session-router.mjs" ensure --db "$db" --opencode "$opencode" "$@"
 }
 
 oc_wrapper_has_raw_flag() {

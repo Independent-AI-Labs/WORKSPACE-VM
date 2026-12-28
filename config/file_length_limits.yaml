@@ -11,3 +11,4 @@ extensions:
   - ".rs"
   - ".css"
   - ".lua"
+max_submodules_per_module: 12

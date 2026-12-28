@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import signal
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -191,6 +193,7 @@ def stack(tmp_path: Path) -> Iterator[Stack]:
         if not key.startswith(("OPENCODE", "OC2_", "OC_"))
     }
     env |= {
+        "WORKSPACE_ROOT": str(ROOT),
         "HOME": str(tmp_path / "home"),
         "OC2_HOME": str(home),
         "OC2_BINARY": resolved.stdout.strip(),
@@ -262,6 +265,82 @@ def test_idle_owner_stops_and_busy_owner_stays(stack: Stack) -> None:
     assert session not in stack.owners(), "a read must not start an owner"
     stack.api("POST", f"/api/session/{session}/prompt", {"text": "again"})
     assert stack.owners()[session]["pid"] != owner["pid"]
+
+
+def _subagent_effects(stack: Stack, port: int) -> dict[str, str]:
+    """Ask a live server which agents may start subagents. The last rule wins."""
+    credentials = base64.b64encode(f"opencode:{PASSWORD}".encode()).decode()
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/api/agent?location[directory]={stack.project}",
+        headers={"Authorization": f"Basic {credentials}"},
+    )
+    with urllib.request.urlopen(request, timeout=30) as response:
+        agents = json.loads(response.read())["data"]
+    return {
+        agent["id"]: [
+            rule["effect"]
+            for rule in agent["permissions"]
+            if rule["action"] in ("subagent", "*") and rule["resource"] == "*"
+        ][-1]
+        for agent in agents
+    }
+
+
+def test_policy_beats_the_environment_that_started_the_router(stack: Stack) -> None:
+    allow = {"action": "subagent", "resource": "*", "effect": "allow"}
+    stack.env["OPENCODE_CONFIG_CONTENT"] = json.dumps({"permissions": [allow]})
+    stack.start()
+    session = stack.new_session()
+    stack.api("POST", f"/api/session/{session}/prompt", {"text": "hello"})
+
+    effects = _subagent_effects(stack, stack.owners()[session]["port"])
+
+    assert effects["build"] == "deny"
+    assert set(effects.values()) == {"deny"}
+    assert not {"explore", "general"} & set(effects)
+
+
+def test_server_that_breaks_the_policy_is_not_used(stack: Stack) -> None:
+    allow = {"action": "subagent", "resource": "*", "effect": "allow"}
+    (stack.project / "opencode.json").write_text(
+        json.dumps({"agents": {"build": {"permissions": [allow]}}}), encoding="utf-8"
+    )
+    # The policy check gives up after 20 seconds, so the request must wait longer.
+    stack.env["OC2_ROUTER_START_WAIT_MS"] = "29000"
+    stack.start()
+    session = stack.new_session()
+
+    with pytest.raises(urllib.error.HTTPError) as failure:
+        stack.api("POST", f"/api/session/{session}/prompt", {"text": "hello"})
+
+    assert "policy forbids subagents" in failure.value.read().decode()
+    assert stack.owners() == {}
+    assert stack.endpoint.requests == []
+
+
+def test_changed_policy_replaces_the_idle_owner(stack: Stack, tmp_path: Path) -> None:
+    name = Path("workspace", "config", "opencode", "policy.json")
+    policy = tmp_path / "root" / name
+    policy.parent.mkdir(parents=True)
+    content = json.loads((ROOT / name).read_text(encoding="utf-8"))
+    policy.write_text(json.dumps(content), encoding="utf-8")
+    stack.env |= {
+        "WORKSPACE_ROOT": str(tmp_path / "root"),
+        "OC2_OWNER_IDLE_MS": "600000",
+    }
+    stack.start()
+    session = stack.new_session()
+    stack.api("POST", f"/api/session/{session}/prompt", {"text": "hello"})
+    _wait(lambda: not stack.api("GET", "/api/session/active")["data"])
+    before = stack.owners()[session]
+
+    content["subagents"]["enabled"] = True
+    policy.write_text(json.dumps(content), encoding="utf-8")
+    stack.api("POST", f"/api/session/{session}/prompt", {"text": "again"})
+
+    after = stack.owners()[session]
+    assert after["pid"] != before["pid"]
+    assert _subagent_effects(stack, after["port"])["build"] == "allow"
 
 
 def test_client_stream_receives_owner_events(stack: Stack) -> None:

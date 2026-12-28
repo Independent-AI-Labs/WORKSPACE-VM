@@ -12,17 +12,16 @@ oc_wrapper_set_mod() {
 
 oc_wrapper_run_mod() {
     local sid="$1" force="$2" opencode="$3" original_pwd="$4"
-    unset AGENTCI_RUN_MOD AGENTCI_RUN_MOD_SESSION AGENTCI_RUN_MOD_FORCE
-    export AGENTCI_RUN_MOD=1
-    export AGENTCI_RUN_MOD_SESSION="$sid"
+    local -a request=(--session "$sid" --directory "$original_pwd")
     if [[ "$force" == 1 ]]; then
-        export AGENTCI_RUN_MOD_FORCE=1
+        request+=(--force)
         printf '[oc] run-mod-force: judging the last response for %s\n' "$sid" >&2
     else
         printf '[oc] run-mod: replaying the last moderation decision for %s\n' "$sid" >&2
     fi
     local router_url
-    router_url="$(oc_wrapper_ensure_router "$opencode")"
+    router_url="$(oc_wrapper_ensure_router "$opencode")" || return 1
+    node "${_OC_WRAPPER_DIR}/oc-session-router.mjs" run-mod --url "$router_url" "${request[@]}" || return 1
     exec "$opencode" attach "$router_url" --dir "$original_pwd" --session "$sid"
 }
 

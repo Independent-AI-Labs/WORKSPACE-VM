@@ -17,6 +17,8 @@ features:
     enabled: false
   diagnostics:
     enabled: true
+  user-units:
+    enabled: true
   moderator:
     enabled: true
   dataops-profiles:

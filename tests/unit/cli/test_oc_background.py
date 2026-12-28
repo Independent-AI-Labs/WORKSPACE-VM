@@ -52,6 +52,12 @@ def _fake_systemd(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
         #!/bin/bash
         set -euo pipefail
         action="$2"
+        if [[ "$3" == workspace-jobs.slice ]]; then
+            if [[ ! -e "$FAKE_SYSTEMD_DIR/no-slice" ]]; then
+                printf '/units/workspace-jobs.slice\\n'
+            fi
+            exit 0
+        fi
         state="$(cat "$FAKE_SYSTEMD_DIR/state")"
         emit() {
             printf 'LoadState=%s\\n' "$1"
@@ -412,6 +418,26 @@ def test_start_cleans_up_when_systemd_run_fails(
     assert "systemd-run failed" in err
     jobs = paths["state_home"] / "workspace-oc" / "jobs"
     assert list(jobs.iterdir()) == []
+
+
+def test_start_needs_the_memory_capped_slice(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    paths = _fake_systemd(tmp_path, monkeypatch)
+    start = ["--entrypoint", str(paths["entrypoint"]), "start", "--", "task"]
+    missing = paths["state"] / "no-slice"
+    missing.touch()
+
+    assert bg.main(start) == 1
+    assert "make install-jobs-slice" in _capsys_text(capsys)[1]
+    assert not (paths["state"] / "args").exists()
+
+    missing.unlink()
+    assert bg.main(start) == 0
+    args = (paths["state"] / "args").read_text(encoding="utf-8").splitlines()
+    assert "--slice=workspace-jobs.slice" in args
 
 
 def test_missing_command_and_nonzero_without_output(tmp_path: Path) -> None:

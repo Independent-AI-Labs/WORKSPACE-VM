@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build opencode from source (projects/opencode) into a single Linux x64 binary.
+# Build opencode from source (projects/TOOLS/opencode) into a single Linux x64 binary.
 # Leaves the npm-installed 'oc' release untouched.
 set -euo pipefail
 
@@ -10,7 +10,7 @@ PROJECT_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 BUN_VERSION="1.3.14"
 BUN_BIN="${HOME}/.bun/bin/bun"
-OC_DIR="${PROJECT_ROOT}/projects/opencode"
+OC_DIR="${PROJECT_ROOT}/projects/TOOLS/opencode"
 OC_PKG_DIR="${OC_DIR}/packages/opencode"
 DIST_BIN="${OC_PKG_DIR}/dist/opencode-linux-x64/bin/opencode"
 
@@ -33,7 +33,7 @@ fi
 
 if [ ! -d "$OC_DIR" ]; then
     echo "[build-opencode] ERROR: opencode source not found at ${OC_DIR}" >&2
-    echo "[build-opencode]        Run: make ensure-repos" >&2
+    echo "[build-opencode]        Clone the opencode source to that path, then retry." >&2
     exit 1
 fi
 

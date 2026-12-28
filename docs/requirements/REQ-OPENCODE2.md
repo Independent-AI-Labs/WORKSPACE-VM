@@ -123,8 +123,9 @@ The `ocb` source-build wrapper SHALL NOT be modified.
 - REQ-OC2-02.09: `--set-ctx` SHALL validate positive integer sizes.
 - REQ-OC2-02.10: `--persist` SHALL require `--set-ctx` and SHALL update the V2
   config file with a backup.
-- REQ-OC2-02.11: `--set-ctx` without `--persist` SHALL affect one invocation
-  only.
+- REQ-OC2-02.11: `--set-ctx` SHALL change one session only, also on a running
+  router. It SHALL fail when that session is busy. The size SHALL hold when the
+  session's server or the router restarts.
 - REQ-OC2-02.12: `oc2`, a bare `--`, then arguments SHALL bypass task conversion and dispatch
   the given V2 command.
 - REQ-OC2-02.13: Help, version, and explicit server administration SHALL remain
@@ -239,6 +240,8 @@ The `ocb` source-build wrapper SHALL NOT be modified.
 - REQ-OC2-04.32: Host and VM deployments SHALL use the same router and owner
   contract.
 - REQ-OC2-04.33: Owner keys SHALL include source, database, and session ID.
+- REQ-OC2-04.34: Silent servers, slow or failed starts, and crashed routers SHALL
+  be handled as in REQ-OS02.4a to REQ-OS02.4c and REQ-OS03.11.
 
 ### 4.5 Gateway Auth and Provider Config Generation
 
@@ -619,7 +622,8 @@ The `ocb` source-build wrapper SHALL NOT be modified.
 - AC-OC2-5.1: TODO timer updates elapsed values across TODO operations.
 - AC-OC2-5.2: Agent control bridge handles ping, abort, close, and prompt.
 - AC-OC2-5.3: Thinking effort applies to new and resumed sessions.
-- AC-OC2-5.4: `--set-ctx` affects one run or persists as requested.
+- AC-OC2-5.4: `--set-ctx` changes the requested session only, persists as
+  requested, and fails when the session is busy.
 - AC-OC2-5.5: Portal full parity and VM router path pass live tests.
 - AC-OC2-5.6: All new package tests, lint, type-check, format, length, and
   targeted live tests pass.

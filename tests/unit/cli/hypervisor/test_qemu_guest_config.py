@@ -70,15 +70,20 @@ def test_web_ui_writes_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert "Environment=WORKSPACE_ROOT=/opt/workspace\n" in "\n".join(scripts)
     assert "oc-session-router.mjs serve --db opencode.db" in "\n".join(scripts)
     assert "bin/opencode web" not in "\n".join(scripts)
-    assert copied == [
-        (
-            gc.find_workspace_root()
-            / "workspace"
-            / "scripts"
-            / "oc-session-router.mjs",
-            "/opt/workspace/workspace/scripts/oc-session-router.mjs",
-        )
+    names = [
+        "workspace/scripts/oc-session-router.mjs",
+        "workspace/scripts/oc-router-servers.mjs",
+        "workspace/scripts/oc-router-events.mjs",
+        "workspace/scripts/oc-router-files.mjs",
+        "workspace/scripts/oc-router-http.mjs",
+        "workspace/scripts/oc-process.mjs",
+        "workspace/scripts/oc-context.mjs",
+        "workspace/scripts/oc-policy.mjs",
+        "workspace/config/opencode/policy.json",
     ]
+    root = gc.find_workspace_root()
+    assert copied == [(root / name, f"/opt/workspace/{name}") for name in names]
+    assert all(source.is_file() for source, _ in copied)
 
 
 def test_openvpn_writes_service(

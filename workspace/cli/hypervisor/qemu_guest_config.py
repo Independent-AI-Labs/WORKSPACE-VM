@@ -20,6 +20,18 @@ from workspace.cli.vpn_core import (
 from workspace.types.vm import VM_INSTALL_ROOT, VMConfig
 
 _ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# The session router, the modules it imports, and the policy it enforces.
+ROUTER_FILES = (
+    "workspace/scripts/oc-session-router.mjs",
+    "workspace/scripts/oc-router-servers.mjs",
+    "workspace/scripts/oc-router-events.mjs",
+    "workspace/scripts/oc-router-files.mjs",
+    "workspace/scripts/oc-router-http.mjs",
+    "workspace/scripts/oc-process.mjs",
+    "workspace/scripts/oc-context.mjs",
+    "workspace/scripts/oc-policy.mjs",
+    "workspace/config/opencode/policy.json",
+)
 _SSH_OPTS = (
     "-o",
     "StrictHostKeyChecking=no",
@@ -309,16 +321,19 @@ def _apply_web_ui(port: int, key: Path, cfg: VMConfig, vm_dir: Path) -> None:
     if not cfg.web_ui:
         return
     password = (vm_dir / "password").read_text().strip()
-    helper = find_workspace_root() / "workspace" / "scripts" / "oc-session-router.mjs"
+    root = find_workspace_root()
     remote_helper = f"{VM_INSTALL_ROOT}/workspace/scripts/oc-session-router.mjs"
     node = f"{VM_INSTALL_ROOT}/.boot-linux/node-env/bin/node"
     opencode = f"{VM_INSTALL_ROOT}/.boot-linux/bin/opencode"
     _ssh(
         port,
         key,
-        f"set -euo pipefail\ninstall -d -m 0755 {VM_INSTALL_ROOT}/workspace/scripts\n",
+        "set -euo pipefail\n"
+        f"install -d -m 0755 {VM_INSTALL_ROOT}/workspace/scripts "
+        f"{VM_INSTALL_ROOT}/workspace/config/opencode\n",
     )
-    _copy_file(port, key, helper, remote_helper)
+    for name in ROUTER_FILES:
+        _copy_file(port, key, root / name, f"{VM_INSTALL_ROOT}/{name}")
     service = (
         "[Unit]\n"
         "Description=opencode web UI\n"

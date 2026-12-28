@@ -64,8 +64,8 @@ exemptions:
     reason: "Third-party mirror (anomaly opencode); not part of the workspace CI contract"
 
   - path: projects/WORKSPACE-STREAMS/himalaya/
-    tier: vendored
-    reason: "Third-party mirror (himalaya email client); not part of the workspace CI contract"
+    tier: poc
+    reason: "Actively developed fork of pimalaya himalaya"
 
   - path: projects/WORKSPACE-STREAMS/ansible/matrix-docker-ansible-deploy/
     tier: vendored

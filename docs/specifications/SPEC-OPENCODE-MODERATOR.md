@@ -28,7 +28,7 @@ workspace/moderator/
     types.ts          shared state, event, effect, verdict types
     fsm.ts            pure reducer
     context.ts        message selection and classifier input
-    classifier.ts     in-process LLM.generate caller
+    classifier.ts     in-process generateWithLLM caller
     alignment.ts      multi-step Task Alignment moderator and tool loop
     alignment-tools.ts read-only filesystem and internet tools
     alignment-hook.ts todowrite validation hook
@@ -118,7 +118,7 @@ classify(models, input) -> ClassifierOutcome
 - `error` or `undefined`
 - `capture` with selector, attempts, and duration
 
-The classifier port imports `LLM.generate` and calls it in-process.
+The classifier port calls `generateWithLLM` in-process.
 
 It does not spawn a process.
 
@@ -174,7 +174,7 @@ validateTodoWrite(client, sessionID, proposedTodos, selectors, generateTools) ->
 Actions are `prompt_agent` and `show_user` for the `stall` trigger, and `allow`
 and `block` for the `todowrite` trigger.
 
-The port imports `LLM.request`/`LLMClient.generate` and calls them in-process.
+The port calls `generateToolsWithLLM` (`src/generate.ts`) in-process.
 It uses the shared `config.json` selectors and provider routes.
 
 ## 4. Runtime Configuration
@@ -729,7 +729,7 @@ message metadata. A missing session or working directory is an explicit error.
 
 ### 10.1 Generate Call
 
-The classifier imports `LLM.generate` and calls it once per selector in the same process.
+The classifier calls `generateWithLLM` once per selector in the same process.
 
 It does not spawn `bun` or any other process.
 
@@ -969,7 +969,7 @@ reason: WORK_COMPLETE | WORK_REMAINS | NO_PROGRESS | AWAITING_USER | AWAITING_OP
 
 Only the six valid pairs are accepted.
 
-The parser reads the `moderator_verdict` tool call from the `LLM.generate` response.
+The parser reads the `moderator_verdict` tool call from the `generateWithLLM` response.
 
 It reads the call input and requires exactly `decision` and `reason`.
 
@@ -991,7 +991,8 @@ The moderator owns transport retries for its own classifier calls. A transport
 failure retries the same selector up to its configured `attempts` before the
 list advances.
 
-`packages/llm` still retries the HTTP statuses it owns.
+`src/chat-client.ts` retries HTTP 429, 503, 504 and 529 up to twice. It uses only
+the platform `fetch`; the installed release loads no code from a source checkout.
 
 The adapter never converts an exhausted list to `AGENT_COMPLETE`.
 
@@ -1225,7 +1226,7 @@ The replay flow:
 1. Restore the session state before building context.
 2. Read the visible client message list and select the newest terminal assistant.
 3. `--run-mod` reverts the first moderator message after that assistant, which hides it and every message after it, including the last moderation message. `--run-mod-force` does not.
-4. Re-read the visible message list after the revert, scope it through the selected terminal assistant, and build context from it. Enqueue `REPLAY` from `IDLE` or `ERROR`. Do not synthesize `STATUS_BUSY`. Call `LLM.generate` in-process.
+4. Re-read the visible message list after the revert, scope it through the selected terminal assistant, and build context from it. Enqueue `REPLAY` from `IDLE` or `ERROR`. Do not synthesize `STATUS_BUSY`. Call `generateWithLLM` in-process.
 5. Apply section 8.5 or 8.6. Continuation is one `promptAsync` with one or two parts, each carrying `metadata.moderation`.
 6. Append a `REPLAY` audit record and clear the in-flight replay flag.
 7. If replay is skipped or fails before writing a replacement moderation message, restore the revert state replay changed. A failure also clears the in-flight replay flag.
@@ -1240,7 +1241,7 @@ The server entry point:
 1. Reads the user-configurable runtime model source.
 2. Registers live moderation hooks.
 3. Creates the audit store.
-4. Creates the `LLM.generate` classifier and Task Alignment tool loop.
+4. Creates the `generateWithLLM` classifier and Task Alignment tool loop.
 5. Creates the adapter and the `todowrite` Task Alignment hook.
 6. Returns the hooks.
 
@@ -1284,7 +1285,7 @@ Startup fails when the runtime source is missing or invalid.
 - classifier writes no OpenCode session
 - selector validation through `client.provider.list()`
 - CLI JSONC comment stripping
-- replay uses `LLM.generate`
+- replay uses `generateWithLLM`
 - user note read, oversize rejection, and missing-file rejection
 - user note appends exactly once to every user message and never to assistants
 - goal chain ancestor order, sparse paths, file goals, and session goals
@@ -1447,7 +1448,7 @@ implementations active.
 
 ## 18. Implementation Choices
 
-- The classifier imports `LLM.generate` and calls it in-process.
+- The classifier calls `generateWithLLM` in-process.
 - The classifier does not spawn a process.
 - The classifier does not create a session.
 - The classifier does not start a server.
@@ -1455,7 +1456,7 @@ implementations active.
 - Control traces still use the plugin client on the working session.
 - Audit records live in `decisions.jsonl`.
 - Replay is `oc --run-mod` or `oc --run-mod-force` in the working OpenCode process. Replay consumes its request flags once and restores replay-created revert if no replacement moderation message is written.
-- Replay classifies with `LLM.generate`.
+- Replay classifies with `generateWithLLM`.
 
 ## 19. Path Access Moderation
 
@@ -1580,7 +1581,7 @@ session title.
 
 ## 21. Task Alignment
 
-Task Alignment is an in-process multi-step moderator using OpenCode LLM tool
+Task Alignment is an in-process multi-step moderator using streamed tool
 calling. It reuses the ordered selectors and routes from `config.json`. Each
 model step uses `timeouts.alignmentStepMs`, default 90000.
 

@@ -3,9 +3,10 @@ set -euo pipefail
 
 oc2_wrapper_ensure_router() {
     local opencode="$1"
+    shift
     local db="${OPENCODE_DB:-opencode.db}"
     local script="${_OC2_WRAPPER_DIR}/../opencode2/router/oc2-router.mjs"
-    "$_OC2_NODE" "$script" ensure --db "$db" --binary "$opencode" --oc2-home "$OC2_HOME"
+    "$_OC2_NODE" "$script" ensure --db "$db" --binary "$opencode" --oc2-home "$OC2_HOME" "$@"
 }
 
 oc2_wrapper_has_attach_arg() {

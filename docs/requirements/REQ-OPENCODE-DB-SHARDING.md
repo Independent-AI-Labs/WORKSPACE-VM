@@ -2,7 +2,7 @@
 
 **Document ID:** WS-REQ-OPENCODE-DB-SHARDING-v0.1
 **Status:** Approved:operator decision 2026-09-17, implemented same day
-**Parent Docs:** workspace/scripts/opencode-wrapper.sh, projects/opencode/packages/core/src/database/database.ts
+**Parent Docs:** workspace/scripts/opencode-wrapper.sh, projects/TOOLS/opencode/packages/core/src/database/database.ts
 **Last Updated:** 2026-10-10
 
 ## 1. Purpose

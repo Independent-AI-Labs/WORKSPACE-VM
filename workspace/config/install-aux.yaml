@@ -76,6 +76,16 @@ features:
     enabled_by_default: true
     detect_path: ~/.config/systemd/user/hang-evidence-sampler.service
 
+  - id: user-units
+    label: Shared user units
+    description: Install the oc bg memory cap and the failure alert unit
+    group: Host Services
+    scope: agent
+    action: install-user-units
+    order: 65
+    enabled_by_default: true
+    detect_path: ~/.config/systemd/user/workspace-jobs.slice
+
   - id: moderator
     label: Response moderator
     description: Install and verify the OpenCode response moderator release

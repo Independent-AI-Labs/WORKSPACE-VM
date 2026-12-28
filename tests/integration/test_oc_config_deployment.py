@@ -122,19 +122,6 @@ class TestOcWrappers:
         assert args == ["--version"]
 
     @pytest.mark.parametrize("wrapper", WRAPPERS)
-    def test_run_mod_attaches_to_router(self, tmp_path: Path, wrapper: Path):
-        """The run-mod path attaches to the session router instead of local serve."""
-        _, args, _ = run_wrapper(tmp_path, wrapper, ["--run-mod", "ses_Test123"])
-        assert _normalized_args(args) == [
-            "attach",
-            "<router>",
-            "--dir",
-            str(tmp_path / f"caller-{wrapper.name}"),
-            "--session",
-            "ses_Test123",
-        ]
-
-    @pytest.mark.parametrize("wrapper", WRAPPERS)
     def test_separator_run_attaches_to_router(self, tmp_path: Path, wrapper: Path):
         """A direct run subcommand is routed through the session router."""
         _, args, _ = run_wrapper(

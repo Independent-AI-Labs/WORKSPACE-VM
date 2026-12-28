@@ -320,6 +320,23 @@ install-diagnostics: ## Install + start the hang-evidence sampler user unit
 	sleep 3
 	systemctl --user --no-pager status hang-evidence-sampler.service
 
+.PHONY: install-user-units
+install-user-units: install-jobs-slice install-failure-notify ## Install the shared systemd user units
+
+.PHONY: install-jobs-slice
+install-jobs-slice: ## Install the shared memory cap for oc bg jobs
+	install -D -m 644 scripts/services/workspace-jobs.slice \
+		"$(HOME)/.config/systemd/user/workspace-jobs.slice"
+	systemctl --user daemon-reload
+
+.PHONY: install-failure-notify
+install-failure-notify: ## Install the alert unit that OnFailure= lines refer to
+	install -D -m 755 scripts/services/workspace_failure_notify.sh \
+		"$(HOME)/.local/bin/workspace_failure_notify.sh"
+	install -D -m 644 scripts/services/workspace-failure-notify@.service \
+		"$(HOME)/.config/systemd/user/workspace-failure-notify@.service"
+	systemctl --user daemon-reload
+
 .PHONY: diagnostics-status
 diagnostics-status: ## Tail the hang-evidence sampler output
 	ls -la /mnt/ws-fast/diag/
@@ -452,7 +469,7 @@ rotate-oc2-shard: ## Back up this repo's OpenCode 2.x DB shard and create a fres
 		--backup-dir "$(SHARD_BACKUP_DIR)"
 
 .PHONY: restart-oc-routers
-restart-oc-routers: ## Restart idle OpenCode routers that lack WORKSPACE_ROOT (ARGS="--all | --db <db> [--wait <s>] [--dry-run]")
+restart-oc-routers: ## Restart idle OpenCode routers that lack WORKSPACE_ROOT (ARGS="--all | --db <db> [--wait <s>] [--force] [--stop-unused] [--dry-run]")
 	WORKSPACE_ROOT="$(patsubst %/,%,$(MAKEFILE_DIR))" \
 		"$(MAKEFILE_DIR)/.boot-linux/node-env/bin/node" \
 		workspace/scripts/oc-router-restart.mjs $(or $(ARGS),--missing-root)

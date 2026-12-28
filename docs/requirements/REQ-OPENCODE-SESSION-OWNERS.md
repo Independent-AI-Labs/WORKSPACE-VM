@@ -66,7 +66,17 @@ multi-process synthetic live-sync topology for the normal session path.
   owners.
 - REQ-OS02.3: Startup SHALL reuse a registry owner only after PID, identity, and
   `/global/health` checks pass.
-- REQ-OS02.4: Stale registry entries SHALL be removed.
+- REQ-OS02.4: Stale registry entries SHALL be removed. An entry is stale only when
+  its process is gone or its PID now runs another command. A live router that does
+  not answer SHALL cause an error and SHALL NOT be replaced.
+- REQ-OS02.4a: A server that does not answer SHALL be kept, and its requests SHALL
+  fail with a retry hint. It SHALL be stopped and replaced only after unbroken
+  silence for a set limit, 3 minutes by default. This holds for owners and the
+  control server.
+- REQ-OS02.4b: A new router SHALL take over the running servers of a crashed one.
+  It SHALL stop servers that were still starting.
+- REQ-OS02.4c: A slow start SHALL continue in the background and SHALL NOT be
+  repeated. Failed starts SHALL be spaced out.
 - REQ-OS02.5: The supervisor SHALL allocate a free loopback port for each owner.
 - REQ-OS02.6: Closing a TUI or portal view SHALL NOT stop the owner.
 - REQ-OS02.7: Disconnecting the last client SHALL NOT stop the owner while a
@@ -100,7 +110,8 @@ multi-process synthetic live-sync topology for the normal session path.
 - REQ-OS03.10: Router requests for a session with no owner SHALL trigger owner
   startup when the request can start or update a session.
 - REQ-OS03.11: Router errors SHALL be bounded and SHALL not hang clients when an
-  owner is missing.
+  owner is missing. A temporary failure SHALL return 503 with a reason and a
+  `Retry-After` header.
 
 ### 3.4 Event Fanout
 
@@ -182,6 +193,28 @@ multi-process synthetic live-sync topology for the normal session path.
 - REQ-OS08.5: An owner URL SHALL NOT be accepted from client input.
 - REQ-OS08.6: Request bodies and SSE frames SHALL be forwarded without size
   amplification beyond existing OpenCode limits.
+
+### 3.9 Shared Policy
+
+- REQ-OS09.1: Subagents, web search, the shell timeout and agent colors SHALL be
+  set in one tracked file, `workspace/config/opencode/policy.json`.
+- REQ-OS09.2: The router SHALL apply the policy to every server it starts. The
+  environment of the client that started the router SHALL NOT change it.
+- REQ-OS09.3: Subagents SHALL be off by default while child sessions do not pass
+  the same moderation and alignment gates as their parent.
+- REQ-OS09.4: A missing or invalid policy SHALL prevent the router from starting.
+- REQ-OS09.5: The router SHALL check the live agent permissions of a new server
+  and SHALL NOT use a server that breaks the policy.
+- REQ-OS09.6: After a policy change, an idle owner SHALL be replaced before its
+  next prompt. A busy owner SHALL NOT be interrupted.
+- REQ-OS09.7: `--set-ctx` SHALL change the context size of one session only: the
+  session the command resumes, or a new session. It SHALL work on a running
+  router. A busy session SHALL cause an error, and no file SHALL change then. The
+  size SHALL hold when the session's server or the router restarts.
+- REQ-OS09.9: `--run-mod` and `--run-mod-force` SHALL affect only the requested
+  session, also on a running router. A busy session SHALL cause an error.
+- REQ-OS09.8: These rules SHALL hold for OpenCode 1 and OpenCode 2, on the host
+  and in VMs.
 
 ---
 

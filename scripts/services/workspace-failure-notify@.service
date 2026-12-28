@@ -1,0 +1,8 @@
+[Unit]
+Description=Failure notification for %i
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/workspace_failure_notify.sh %i.service
+TimeoutStartSec=5min
+SyslogIdentifier=workspace-failure-notify
