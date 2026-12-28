@@ -51,13 +51,14 @@ dependencies = [
 testpaths = ["tests"]
 python_files = ["test_*.py"]
 xfail_strict = true
-# `-n 1` runs the suite in a single xdist worker process so test bodies
+# xdist runs the suite in worker processes so test bodies
 # execute outside the main pytest interpreter. Without this, coverage.py's
 # C tracer plus the YAML-loading test
 # tests/integration/test_hooks_integration.py::TestHookIntegration::test_tier_scope_override_elevates
 # segfault when run in the same process. Costs one fork; restores
-# deterministic test runs under `--cov`.
-addopts = "-n 1"
+# deterministic test runs under `--cov`. Four workers because many router tests
+# wait for timeouts, and the push hook is stopped after 10 minutes.
+addopts = "-n 4"
 asyncio_mode = "strict"
 asyncio_default_fixture_loop_scope = "function"
 timeout = 60
