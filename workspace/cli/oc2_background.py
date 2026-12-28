@@ -239,6 +239,8 @@ def _logs(job_id: str, follow: bool = False) -> int:
         return 0
     position = 0
     while True:
+        # Read the state first, so output written just before the end is not lost.
+        state = _state(_refresh(_read_job(job_id)))
         with log_path.open("r", encoding="utf-8", errors="replace") as handle:
             handle.seek(position)
             chunk = handle.read()
@@ -246,9 +248,8 @@ def _logs(job_id: str, follow: bool = False) -> int:
         if chunk:
             sys.stdout.write(chunk)
             sys.stdout.flush()
-        job = _refresh(_read_job(job_id))
-        if _state(job) in TERMINAL_STATES:
-            return 0 if _state(job) == "succeeded" else 1
+        if state in TERMINAL_STATES:
+            return 0 if state == "succeeded" else 1
         time.sleep(0.2)
 
 
