@@ -7,7 +7,7 @@ import { applyPolicy, loadPolicy, policyViolations } from './oc-policy.mjs'
 import { Liveness, StartBackoff, Unavailable, bounded, envMs } from './oc-process.mjs'
 import { EventHub } from './oc-router-events.mjs'
 import { contextFile, dbFileKey, readServers, serverRuns, stopServer, writeServers } from './oc-router-files.mjs'
-import { allocatePort, fetchJson, health, sleep } from './oc-router-http.mjs'
+import { fetchJson, health, sleep, withFreePort } from './oc-router-http.mjs'
 
 const POLICY_CHECK_TIMEOUT_MS = 60_000
 const VALIDATE_TIMEOUT_MS = 10_000
@@ -122,9 +122,12 @@ export class ServerPool {
   }
 
   /** The new server stays in `unassigned` until the caller has given it a role and saved. */
-  async spawnServer(cwd, sessionEnv, context) {
+  spawnServer(cwd, sessionEnv, context) {
+    return withFreePort((port) => this.startServer(port, cwd, sessionEnv, context))
+  }
+
+  async startServer(port, cwd, sessionEnv, context) {
     const policy = loadPolicy(this.policyFile)
-    const port = await allocatePort()
     const isDirectory = cwd && statSync(cwd, { throwIfNoEntry: false })?.isDirectory()
     const cwdPath = isDirectory ? cwd : process.cwd()
     const fd = openSync(path.join(this.dir, `oc-serve-${dbFileKey(this.db)}-${port}.log`), 'a', 0o600)
@@ -141,7 +144,8 @@ export class ServerPool {
       failure ??= new Error(`cannot start ${this.opencode}: ${err.message}`)
     })
     child.on('exit', (code, signal) => {
-      failure ??= new Error(`opencode serve on port ${port} exited (${signal ?? code})`)
+      const error = new Error(`opencode serve on port ${port} exited (${signal ?? code})`)
+      failure ??= Object.assign(error, { exited: true })
     })
     child.unref()
     const entry = { pid: child.pid, port, policyVersion: policy.version }

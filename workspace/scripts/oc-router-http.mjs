@@ -6,7 +6,43 @@ export function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-export function allocatePort() {
+// fetch refuses these ports, so a server on one of them cannot be reached by its clients.
+const REFUSED_PORTS = new Set([
+  1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+])
+const PORT_ATTEMPTS = 3
+
+export async function allocatePort() {
+  for (;;) {
+    const port = await freePort()
+    if (!REFUSED_PORTS.has(port)) return port
+  }
+}
+
+function portInUse(port) {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer()
+    server.on('error', (err) => (err.code === 'EADDRINUSE' ? resolve(true) : reject(err)))
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(false)))
+  })
+}
+
+/**
+ * Another program can take a port before the new process uses it. Then start runs again with
+ * another port. start marks its error with `exited` when the new process has ended.
+ */
+export async function withFreePort(start) {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await allocatePort()
+    try {
+      return await start(port)
+    } catch (err) {
+      if (attempt === PORT_ATTEMPTS || !err.exited || !(await portInUse(port))) throw err
+    }
+  }
+}
+
+function freePort() {
   return new Promise((resolve, reject) => {
     const server = net.createServer()
     server.unref()

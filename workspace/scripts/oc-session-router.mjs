@@ -34,6 +34,7 @@ import {
   sendReply,
   sessionIdFromPath,
   sleep,
+  withFreePort,
 } from './oc-router-http.mjs'
 import { ServerPool } from './oc-router-servers.mjs'
 
@@ -322,32 +323,36 @@ async function ensureRouter(args) {
     requireWorkspaceRoot()
     const file = policyFile(args)
     loadPolicy(file)
-    const port = args.port || (await allocatePort())
-    const fd = openSync(path.join(dir, `router-${dbFileKey(db)}.log`), 'a', 0o600)
-    const script = fileURLToPath(import.meta.url)
-    const child = spawn(
-      process.execPath,
-      [script, 'serve', '--db', db, '--opencode', opencode, '--port', String(port), '--policy', file],
-      { env: { ...process.env }, detached: true, stdio: ['ignore', fd, fd] },
-    )
-    closeSync(fd)
-    child.unref()
-    if (!child.pid) throw new Error('router daemon could not be started')
-    // Saved before it is ready, so that a slow router is found again and not started twice.
-    data.entries[db] = { pid: child.pid, port, startedAt: Date.now(), opencode }
-    writeRouters(dir, data)
-    const deadline = Date.now() + ROUTER_START_TIMEOUT_MS
-    while (Date.now() < deadline) {
-      if (await routerReady(port)) return `http://127.0.0.1:${port}`
-      if (child.exitCode !== null || child.signalCode !== null) {
-        throw new Error('router daemon exited during startup')
-      }
-      await sleep(150)
-    }
-    throw new Error('router daemon did not become healthy')
+    const start = (port) => startRouter({ dir, db, opencode, file, port, data })
+    return await (args.port ? start(args.port) : withFreePort(start))
   } finally {
     await release()
   }
+}
+
+async function startRouter({ dir, db, opencode, file, port, data }) {
+  const fd = openSync(path.join(dir, `router-${dbFileKey(db)}.log`), 'a', 0o600)
+  const script = fileURLToPath(import.meta.url)
+  const child = spawn(
+    process.execPath,
+    [script, 'serve', '--db', db, '--opencode', opencode, '--port', String(port), '--policy', file],
+    { env: { ...process.env }, detached: true, stdio: ['ignore', fd, fd] },
+  )
+  closeSync(fd)
+  child.unref()
+  if (!child.pid) throw new Error('router daemon could not be started')
+  // Saved before it is ready, so that a slow router is found again and not started twice.
+  data.entries[db] = { pid: child.pid, port, startedAt: Date.now(), opencode }
+  writeRouters(dir, data)
+  const deadline = Date.now() + ROUTER_START_TIMEOUT_MS
+  while (Date.now() < deadline) {
+    if (await routerReady(port)) return `http://127.0.0.1:${port}`
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw Object.assign(new Error('router daemon exited during startup'), { exited: true })
+    }
+    await sleep(150)
+  }
+  throw new Error('router daemon did not become healthy')
 }
 
 async function stopRouter(args) {
