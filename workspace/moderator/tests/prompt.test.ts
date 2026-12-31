@@ -7,6 +7,8 @@ import {
   CONTINUATION_LINE,
   CONTINUATION_NOTE,
   formatTodoList,
+  formatTodoTransitions,
+  TODO_STATUS_NOT_APPLIED_LABEL,
   MODERATOR_BREVITY_RULES,
   modeMessage,
   OPERATOR_LINE,
@@ -139,5 +141,44 @@ test("todo list renders with status markers and omits when empty", () => {
       { content: "Untitled" },
     ]),
     "Current todo list:\n- [~] Strip tags\n- [ ] Commit\n- [x] Audit greps\n- [ ] Untitled",
+  );
+});
+
+test("todo transitions show changed, unchanged, added and removed items", () => {
+  assert.equal(formatTodoTransitions([], []), "");
+  assert.equal(
+    formatTodoTransitions(
+      [
+        { content: "\u23f35m \u22c4 Check tree", status: "in_progress" },
+        { content: "\u23f30m \u22c4 Run tests", status: "pending" },
+        { content: "\u23f30m \u22c4 Old item", status: "completed" },
+        { content: "\u23f30m \u22c4 Skip me", status: "pending" },
+      ],
+      [
+        { content: "Check tree.", status: "completed" },
+        { content: "\u23f31m \u22c4 Run tests", status: "pending" },
+        { content: "Skip me", status: "cancelled" },
+        { content: "Write docs", status: "pending" },
+      ],
+    ),
+    [
+      "TODO status:",
+      "- [~] -> [x] \u23f35m \u22c4 Check tree.",
+      "- [ ] \u23f31m \u22c4 Run tests",
+      "- [ ] -> [-] \u23f30m \u22c4 Skip me",
+      "- new -> [ ] Write docs",
+      "- [x] -> removed \u23f30m \u22c4 Old item",
+    ].join("\n"),
+  );
+});
+
+test("todo transitions pair duplicate items in order", () => {
+  assert.equal(
+    formatTodoTransitions(
+      [{ content: "Retry", status: "completed" }, { content: "Retry", status: "pending" }],
+      [{ content: "Retry", status: "completed" }, { content: "Retry", status: "in_progress" }],
+      TODO_STATUS_NOT_APPLIED_LABEL,
+    ),
+    "TODO status (not applied):\n- [x] Retry\n- [ ] -> [~] Retry",
   );
 });

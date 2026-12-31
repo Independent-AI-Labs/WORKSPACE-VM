@@ -1716,12 +1716,29 @@ Every result writes one visible passive trace through `session.prompt` with
 `noReply`, preserving session identity:
 
 - `allow`: `Task Alignment: PASS (todowrite)`, feedback, goals and
-  `Previous todo list:` when non-empty, and selector footer.
+  `TODO status:` when non-empty, and selector footer.
 - `block`: `Task Alignment: BLOCK (todowrite)`, feedback, goals and
-  `Previous todo list:` when non-empty, and selector footer. The hook then
-  throws with the feedback and the update does not run.
+  `TODO status (not applied):` when non-empty, and selector footer. The hook
+  then throws with the feedback and the update does not run.
 - validation failure or selector exhaustion: `Task Alignment: ERROR (todowrite)`
-  with the error, when session identity is available, then fail closed.
+  with the error and `TODO status (not applied):`, when session identity is
+  available, then fail closed.
+
+`formatTodoTransitions` builds the status block from the stored and proposed
+lists:
+
+```text
+TODO status:
+- [~] -> [x] ⏳5m ⋄ Changed item
+- [ ] ⏳0m ⋄ Unchanged item
+- new -> [ ] Added item
+- [x] -> removed ⏳0m ⋄ Dropped item
+```
+
+Items match on content, ignoring the todo-timer prefix and one trailing period.
+Duplicates pair in order. A proposed item without a timer prefix shows the
+stored one. Lines follow the proposed order, with dropped items last.
+`cancelled` renders as `[-]`.
 
 `allow` records an audited allow decision and returns without changing the
 arguments. `block` records an audited block decision and throws an error

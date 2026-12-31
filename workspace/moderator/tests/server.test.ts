@@ -99,7 +99,8 @@ test("todowrite hook allows and blocks with Task Alignment feedback", async () =
     assert.equal(calls, 1);
     assert.equal(traces.length, 1);
     assert.equal(traces[0]?.includes("Task Alignment: PASS (todowrite)\n\nKeep the active parser task."), true);
-    assert.equal(traces[0]?.includes("Previous todo list:"), true);
+    assert.equal(traces[0]?.includes("TODO status:\n- [~] Fix parser"), true);
+    assert.equal(traces[0]?.includes("Previous todo list:"), false);
     assert.equal(traces[0]?.includes("Current todo list:"), false);
     assert.equal(traces[0]?.includes("Task Alignment Decision (m)"), true);
     assert.equal(bodies[0]?.agent, "plan");
@@ -120,6 +121,7 @@ test("todowrite hook allows and blocks with Task Alignment feedback", async () =
     assert.equal(calls, 2);
     assert.equal(traces.length, 2);
     assert.equal(traces[1]?.includes("Task Alignment: BLOCK (todowrite)\n\nKeep the active parser task."), true);
+    assert.equal(traces[1]?.includes("TODO status (not applied):\n- [~] -> [x] Fix parser"), true);
     assert.equal(bodies[1]?.agent, "plan");
     assert.deepEqual(bodies[1]?.model, { providerID: "p", modelID: "m" });
     assert.equal(bodies[1]?.variant, "high");
@@ -179,6 +181,7 @@ test("todowrite hook auto-allows changes that only move tasks to in_progress", a
     assert.equal(calls, 0);
     assert.equal(traces.length, 1);
     assert.equal(traces[0]?.includes("Task Alignment: PASS (todowrite)\n\nDeterministic pass: all tracked task changes move tasks to in_progress."), true);
+    assert.equal(traces[0]?.includes("TODO status:\n- [ ] -> [~] Fix parser\n- [x] -> [~] Add test"), true);
     assert.equal(traces[0]?.includes("Task Alignment Decision (deterministic)"), true);
   } finally {
     if (oldState === undefined) delete process.env.XDG_STATE_HOME;

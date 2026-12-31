@@ -80,7 +80,8 @@ export function spawnLogged(command, args, logPath, options) {
   return child
 }
 
-export async function ensure({ "oc2-home": home, db, binary }) {
+/** A restarted router passes its old port, so that attached clients reconnect. */
+export async function ensure({ "oc2-home": home, db, binary, port: wantedPort }) {
   const dir = runtimeBase(home)
   mkdirSync(dir, { recursive: true, mode: 0o700 })
   mkdirSync(join(home, "logs"), { recursive: true, mode: 0o700 })
@@ -97,7 +98,7 @@ export async function ensure({ "oc2-home": home, db, binary }) {
       return existing.port
     }
     currentPolicy()
-    const port = await freePort()
+    const port = wantedPort ? Number(wantedPort) : await freePort()
     const logPath = join(home, "logs", `router-${db}.log`)
     const args = [scriptPath, "serve", "--db", db, "--binary", binary, "--port", String(port), "--oc2-home", home]
     const child = spawnLogged(process.execPath, args, logPath, { detached: true, env: childEnv(home, db) })

@@ -31,6 +31,13 @@ import { createWriteStream, existsSync, readFileSync } from 'node:fs'
 const port = Number(process.argv[process.argv.indexOf('--port') + 1])
 http.createServer((req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1')
+  const password = process.env.OPENCODE_SERVER_PASSWORD
+  const login = Buffer.from(`opencode:${password}`).toString('base64')
+  if (password && req.headers.authorization !== `Basic ${login}`) {
+    res.statusCode = 401
+    res.end()
+    return
+  }
   let body = {}
   if (url.pathname === '/global/event' && existsSync(process.env.FAKE_EVENT_FILE)) {
     res.setHeader('content-type', 'text/event-stream')
@@ -43,6 +50,10 @@ http.createServer((req, res) => {
     const action = existsSync(process.env.FAKE_ALLOW_FILE) ? 'allow' : permission.task
     const rule = { permission: 'task', pattern: '*', action }
     body = [{ name: 'build', permission: [rule] }]
+  }
+  else if (url.pathname === '/permission') body = []
+  else if (url.pathname === '/question') {
+    body = existsSync(process.env.FAKE_ASK_FILE) ? [{ id: 'que_1' }] : []
   }
   else if (url.pathname === '/session/status') {
     if (existsSync(process.env.FAKE_BROKEN_FILE)) res.statusCode = 500
@@ -134,6 +145,7 @@ def harness(tmp_path: Path) -> Iterator[RouterHarness]:
         "FAKE_BUSY_FILE": str(busy),
         "FAKE_BROKEN_FILE": str(broken),
         "FAKE_ALLOW_FILE": str(tmp_path / "allow"),
+        "FAKE_ASK_FILE": str(tmp_path / "ask"),
         "FAKE_EVENT_FILE": str(tmp_path / "event"),
         "FAKE_CREATE_FILE": str(tmp_path / "created.json"),
     }

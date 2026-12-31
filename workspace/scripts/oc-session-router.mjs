@@ -19,6 +19,7 @@ import {
 } from './oc-router-files.mjs'
 import {
   allocatePort,
+  clientAuthorization,
   fetchJson,
   forwardRequest,
   isAbort,
@@ -41,7 +42,7 @@ import { ServerPool } from './oc-router-servers.mjs'
 const LOCK_TIMEOUT_MS = 60_000
 const LIVE_TIMEOUT_MS = 15_000
 const ROUTER_START_TIMEOUT_MS = 20_000
-const SETTING_PATHS = new Set(['/__oc/run-mod', '/__oc/context'])
+const SETTING_PATHS = new Set(['/__oc/run-mod', '/__oc/context', '/__oc/restart'])
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const WORKSPACE_ROOT = path.resolve(SCRIPT_DIR, '..', '..')
 
@@ -123,6 +124,8 @@ class Router {
       routerPid: process.pid,
       controlPid: control?.pid,
       controlPort: control?.port,
+      // Older routers pass an unknown restart request on to OpenCode, so callers check this first.
+      canRestart: true,
       clients,
       owners: [...owners].map(([sessionID, { pid, port, directory }]) => ({
         sessionID,
@@ -141,6 +144,7 @@ class Router {
     if (!sessionID) return sendJson(res, 400, { error: 'session is required' })
     const directory = searchParams.get('directory') ?? undefined
     let apply = () => this.pool.runModerator(sessionID, directory, searchParams.get('force') === '1')
+    if (pathname === '/__oc/restart') apply = () => this.pool.rebootOwner(sessionID, directory)
     if (pathname === '/__oc/context') {
       let config
       try {
@@ -159,7 +163,7 @@ class Router {
     }
   }
 
-  async handleList(kind, url, res) {
+  async handleList(kind, req, url, res) {
     const api = url.pathname.startsWith('/api/')
     const control = await this.pool.ensureControl()
     // Asking an owner about another directory makes it load that whole project first.
@@ -168,7 +172,8 @@ class Router {
       (o) => !wanted || !o.sessionDirectory || path.resolve(o.sessionDirectory) === path.resolve(wanted),
     )
     const target = `${api ? `/api/${kind}/request` : `/${kind}`}${url.search}`
-    const results = await Promise.all([control, ...owners].map(({ port }) => fetchJson(port, target)))
+    const ask = ({ port }) => fetchJson(port, target, 'GET', undefined, undefined, clientAuthorization(req))
+    const results = await Promise.all([control, ...owners].map(ask))
     const merged = new Map()
     for (const { status, parsed } of results) {
       if (status !== 200) continue
@@ -187,7 +192,8 @@ class Router {
     const config = limit && contextConfig(new URLSearchParams(limit))
     const control = await this.pool.ensureControl()
     const body = await readBody(req)
-    const result = await fetchJson(control.port, `${url.pathname}${url.search}`, 'POST', body)
+    const target = `${url.pathname}${url.search}`
+    const result = await fetchJson(control.port, target, 'POST', body, undefined, clientAuthorization(req))
     const session = result.parsed?.data ?? result.parsed
     if (result.status >= 200 && result.status < 300 && typeof session?.id === 'string') {
       if (config) this.pool.contexts.set(session.id, config)
@@ -227,15 +233,16 @@ class Router {
       return
     }
     const body = await readBody(req)
+    const ask = ({ port }) => fetchJson(port, target, req.method, body, undefined, clientAuthorization(req))
     for (const owner of this.pool.owners.values()) {
-      const result = await fetchJson(owner.port, target, req.method, body)
+      const result = await ask(owner)
       if (result.status >= 200 && result.status < 300) {
         sendReply(res, result)
         return
       }
     }
     const control = await this.pool.ensureControl()
-    sendReply(res, await fetchJson(control.port, target, req.method, body))
+    sendReply(res, await ask(control))
   }
 
   async handle(req, res) {
@@ -248,7 +255,7 @@ class Router {
       if (pathname === '/global/event') return this.pool.events.serve(req, res)
       if (isStatusPath(pathname)) return sendJson(res, 200, await this.pool.aggregateStatus())
       const kind = listKind(pathname)
-      if (kind) return this.handleList(kind, url, res)
+      if (kind) return this.handleList(kind, req, url, res)
     }
     if (isSessionCreate(req.method, pathname)) return this.handleCreate(req, url, res)
     const sessionID = sessionIdFromPath(pathname)

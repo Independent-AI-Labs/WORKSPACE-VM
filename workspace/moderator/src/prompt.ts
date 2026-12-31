@@ -202,6 +202,50 @@ export function formatTodoList(todos: readonly TodoFact[], label = "Current todo
   return [label, ...lines].join("\n");
 }
 
+export const TODO_STATUS_LABEL = "TODO status:";
+export const TODO_STATUS_NOT_APPLIED_LABEL = "TODO status (not applied):";
+
+const TODO_TIMER_PREFIX = /^\s*\u23f3[^\u22c4\n]+\u22c4\s*/;
+
+function todoKey(todo: TodoFact): string {
+  return (todo.content ?? "").replace(TODO_TIMER_PREFIX, "").trim().replace(/\.$/, "").trimEnd();
+}
+
+function transitionMark(status: string | undefined): string {
+  if (status === "completed") return "[x]";
+  if (status === "in_progress") return "[~]";
+  if (status === "cancelled") return "[-]";
+  return "[ ]";
+}
+
+function transitionText(before: TodoFact | undefined, after: TodoFact): string {
+  const content = after.content ?? "(untitled)";
+  if (TODO_TIMER_PREFIX.test(content)) return content;
+  const timer = before?.content?.match(TODO_TIMER_PREFIX)?.[0].trim();
+  return timer === undefined ? content : `${timer} ${content}`;
+}
+
+export function formatTodoTransitions(
+  previous: readonly TodoFact[],
+  proposed: readonly TodoFact[],
+  label = TODO_STATUS_LABEL,
+): string {
+  const remaining = [...previous];
+  const lines = proposed.map((after) => {
+    const key = todoKey(after);
+    const index = remaining.findIndex((todo) => todoKey(todo) === key);
+    const before = index < 0 ? undefined : remaining.splice(index, 1)[0];
+    const from = before === undefined ? "new" : transitionMark(before.status);
+    const to = transitionMark(after.status);
+    const marks = from === to ? to : `${from} -> ${to}`;
+    return `- ${marks} ${transitionText(before, after)}`;
+  });
+  for (const todo of remaining) {
+    lines.push(`- ${transitionMark(todo.status)} -> removed ${todo.content ?? "(untitled)"}`);
+  }
+  return lines.length === 0 ? "" : [label, ...lines].join("\n");
+}
+
 export function withTodoBlock(line: string, todos: readonly TodoFact[], enabled: boolean): string {
   const block = enabled ? formatTodoList(todos) : "";
   return block.length > 0 ? `${line}\n\n${block}` : line;

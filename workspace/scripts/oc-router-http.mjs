@@ -55,10 +55,31 @@ function freePort() {
   })
 }
 
+/** Servers with a password refuse the router's own checks unless they carry it too. */
+export function serverAuthorization() {
+  const password = process.env.OPENCODE_SERVER_PASSWORD
+  if (!password) return {}
+  const user = process.env.OPENCODE_SERVER_USERNAME || 'opencode'
+  return { authorization: `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}` }
+}
+
+/** The credentials of a client, so that its requests never gain the router's own. */
+export function clientAuthorization(req) {
+  const { authorization } = req.headers
+  return authorization ? { authorization } : {}
+}
+
 /** Resolves with status 502 when the server cannot be reached or does not answer in time. */
-export function fetchJson(port, pathWithQuery, method = 'GET', body = undefined, timeout = 3000) {
+export function fetchJson(
+  port,
+  pathWithQuery,
+  method = 'GET',
+  body = undefined,
+  timeout = 3000,
+  authorization = serverAuthorization(),
+) {
   return new Promise((resolve) => {
-    const headers = { host: `127.0.0.1:${port}`, accept: 'application/json' }
+    const headers = { host: `127.0.0.1:${port}`, accept: 'application/json', ...authorization }
     if (body !== undefined) headers['content-type'] = 'application/json'
     const req = http.request(
       { host: '127.0.0.1', port, path: pathWithQuery, method, headers, timeout },

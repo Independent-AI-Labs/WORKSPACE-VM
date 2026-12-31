@@ -7,7 +7,7 @@ import { applyPolicy, loadPolicy, policyViolations } from './oc-policy.mjs'
 import { Liveness, StartBackoff, Unavailable, bounded, envMs } from './oc-process.mjs'
 import { EventHub } from './oc-router-events.mjs'
 import { contextFile, dbFileKey, readServers, serverRuns, stopServer, writeServers } from './oc-router-files.mjs'
-import { fetchJson, health, sleep, withFreePort } from './oc-router-http.mjs'
+import { fetchJson, health, serverAuthorization, sleep, withFreePort } from './oc-router-http.mjs'
 
 const POLICY_CHECK_TIMEOUT_MS = 60_000
 const VALIDATE_TIMEOUT_MS = 10_000
@@ -32,12 +32,7 @@ function isStatusReply(reply) {
 
 /** Asks a new server which permissions are really in force, because project config can add rules. */
 async function verifyPolicy(port, directory, policy) {
-  const headers = {}
-  const password = process.env.OPENCODE_SERVER_PASSWORD
-  if (password) {
-    const user = process.env.OPENCODE_SERVER_USERNAME || 'opencode'
-    headers.authorization = `Basic ${Buffer.from(`${user}:${password}`).toString('base64')}`
-  }
+  const headers = serverAuthorization()
   const url = `http://127.0.0.1:${port}/agent?directory=${encodeURIComponent(directory)}`
   const res = await fetch(url, { headers, signal: AbortSignal.timeout(POLICY_CHECK_TIMEOUT_MS) })
   if (!res.ok) throw new Error(`policy check on port ${port} returned HTTP ${res.status}`)
@@ -237,6 +232,13 @@ export class ServerPool {
     const sessionEnv = { AGENTCI_RUN_MOD: '1', AGENTCI_RUN_MOD_SESSION: sessionID }
     if (force) sessionEnv.AGENTCI_RUN_MOD_FORCE = '1'
     return this.restartOwner(sessionID, directory, 'moderator replay requested', sessionEnv)
+  }
+
+  /** A session without a server has nothing to reboot. Its next request starts a new one. */
+  async rebootOwner(sessionID, directory) {
+    await this.ownerSettled(sessionID)
+    if (!this.owners.has(sessionID)) return true
+    return this.restartOwner(sessionID, directory, 'reboot requested')
   }
 
   /** OpenCode reads context limits only when it starts. */

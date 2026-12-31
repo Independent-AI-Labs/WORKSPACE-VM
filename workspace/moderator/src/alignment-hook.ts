@@ -8,7 +8,7 @@ import type { GenerateToolsFn } from "./generate.ts";
 import { DEFAULT_GOALS_ROOT, formatGoals } from "./goals.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
-import { formatTodoList } from "./prompt.ts";
+import { formatTodoTransitions, TODO_STATUS_NOT_APPLIED_LABEL } from "./prompt.ts";
 import { loadSessionTurn } from "./session-data.ts";
 import type { TodoFact } from "./types.ts";
 
@@ -70,7 +70,8 @@ export async function validateTodoWrite(input: TodoWriteGuardInput): Promise<Ali
     config.limits.goalBytes,
   );
   const goalsText = formatGoals(goals);
-  const todosText = formatTodoList(todos, "Previous todo list:");
+  const appliedText = formatTodoTransitions(todos, proposedTodos);
+  const notAppliedText = formatTodoTransitions(todos, proposedTodos, TODO_STATUS_NOT_APPLIED_LABEL);
   if (allChangesMoveToInProgress(todos, proposedTodos)) {
     const feedback = "Deterministic pass: all tracked task changes move tasks to in_progress.";
     const outcome: AlignmentOutcome = {
@@ -80,7 +81,7 @@ export async function validateTodoWrite(input: TodoWriteGuardInput): Promise<Ali
       attempts: 0,
       failures: [],
     };
-    await traceAlignment(input.client, input.sessionID, identity, "allow", "todowrite", feedback, outcome.selector, goalsText, todosText);
+    await traceAlignment(input.client, input.sessionID, identity, "allow", "todowrite", feedback, outcome.selector, goalsText, appliedText);
     await recordTodoDecision(input.sessionID, outcome);
     return outcome;
   }
@@ -114,11 +115,12 @@ export async function validateTodoWrite(input: TodoWriteGuardInput): Promise<Ali
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    await traceAlignment(input.client, input.sessionID, identity, "error", "todowrite", `Task Alignment failed; todowrite blocked.\n\n${message}`, "unknown", goalsText, todosText);
+    await traceAlignment(input.client, input.sessionID, identity, "error", "todowrite", `Task Alignment failed; todowrite blocked.\n\n${message}`, "unknown", goalsText, notAppliedText);
     throw error;
   }
   const action = outcome.action;
   const feedback = outcome.feedback ?? "Task Alignment returned no feedback.";
+  const todosText = action === "allow" ? appliedText : notAppliedText;
   await traceAlignment(input.client, input.sessionID, identity, action, "todowrite", feedback, outcome.selector, goalsText, todosText);
   await recordTodoDecision(input.sessionID, outcome);
   return outcome;

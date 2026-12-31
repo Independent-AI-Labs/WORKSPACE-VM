@@ -221,6 +221,31 @@ class Router extends ServerPool {
     return true
   }
 
+  // A session without a server has nothing to reboot. Returns false when the session is busy.
+  async rebootOwner(root) {
+    const { sessionID } = root
+    while (this.ownerTasks.has(sessionID)) await this.ownerTasks.get(sessionID)
+    const owner = this.liveOwner(sessionID)
+    if (!owner) return true
+    if (await this.isWorking(sessionID, owner)) return false
+    // A request may have arrived while the check ran.
+    if (this.usageOf(sessionID).inflight > 0 || this.ownerTasks.has(sessionID)) return false
+    if (this.liveOwner(sessionID) !== owner) return false
+    log(`replacing owner ${owner.pid} for ${sessionID}: reboot requested`)
+    this.forgetOwner(sessionID, owner)
+    await terminate(owner.pid)
+    await this.ownerTask(root)
+    return true
+  }
+
+  async handleRestart(res, params) {
+    const sessionID = params.get("session")
+    const root = sessionID ? await this.resolveRoot(sessionID) : undefined
+    if (!root) this.sendJson(res, 404, { error: `session not found: ${sessionID}` })
+    else if (await this.rebootOwner(root)) this.sendJson(res, 200, { sessionID })
+    else this.sendJson(res, 409, { error: `session ${sessionID} is busy; try again when it is idle` })
+  }
+
   async handleContext(res, params) {
     let config
     try {
@@ -272,11 +297,17 @@ class Router extends ServerPool {
       const owners = [...this.owners]
         .filter(([, entry]) => pidAlive(entry.pid))
         .map(([sessionID, entry]) => ({ sessionID, ...entry, clients: this.streams.size }))
-      this.sendJson(res, 200, { db: this.db, routerPid: process.pid, controlPid: this.control?.pid, owners })
+      // Older routers pass an unknown restart request on to OpenCode, so callers check canRestart.
+      const pids = { routerPid: process.pid, controlPid: this.control?.pid }
+      this.sendJson(res, 200, { db: this.db, ...pids, canRestart: true, clients: this.streams.size, owners })
       return
     }
     if (req.method === "POST" && pathname === "/__oc2/context") {
       await this.handleContext(res, url.searchParams)
+      return
+    }
+    if (req.method === "POST" && pathname === "/__oc2/restart") {
+      await this.handleRestart(res, url.searchParams)
       return
     }
     if (HEALTH_PATHS.has(pathname)) {

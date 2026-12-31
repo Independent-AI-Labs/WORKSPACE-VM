@@ -256,6 +256,7 @@ overrides a control entry.
   "routerPid": 1234,
   "controlPid": 1235,
   "controlPort": 1236,
+  "canRestart": true,
   "clients": 1,
   "owners": [
     { "sessionID": "ses_...", "pid": 1300, "port": 1400, "directory": "/repo", "status": "idle", "clients": 1 }
@@ -265,6 +266,15 @@ overrides a control entry.
 
 It is loopback-only and used by portal presence/process control. Clients do not
 depend on it.
+
+`POST /__oc/restart?session=<sid>` restarts the server of one idle session. It
+answers 200 when the new server is ready, or when the session had no server. It
+answers 409 when the session is busy. Callers check `canRestart` first, because
+older routers pass unknown requests on to OpenCode.
+
+When `OPENCODE_SERVER_PASSWORD` is set, the router sends it with its own checks.
+Merged lists, session creation and replies carry only the credentials of the
+client, so a client never gains the router's access.
 
 ---
 
@@ -348,6 +358,39 @@ Second caller for the same session receives the same owner.
   stating DB-wide impact; normal session control uses Stop/abort.
 - Portal process control resolves owners through `/__oc/owners` for accurate
   tree attribution and staleness checks.
+
+### 6.4 Status And Restart Commands
+
+`make oc-status` lists the sessions of OpenCode 1, OpenCode 2 and every running
+VM. `ARGS="--watch"` refreshes it and `ARGS="--json"` prints JSON.
+
+| State | Meaning |
+| --- | --- |
+| `idle` | nothing runs and nothing is asked |
+| `running` | a response, subagent or OpenCode 2 background job runs |
+| `waiting` | a question or permission request is open |
+| `unknown` | a check failed; never treated as idle |
+
+`make oc-restart` restarts idle sessions only:
+
+1. It shows all sessions and warns about every running, waiting or unknown one.
+2. It asks for confirmation, then restarts the idle ones. The router checks each
+   session again before it stops the server.
+3. It lists the others and waits. The user finishes or pauses them and presses
+   Enter to check again, or `s` to skip.
+
+It never aborts, forces or resumes work. It leaves the session it runs in alone.
+Without a terminal it asks nothing and does not wait. `--idle-only` skips step 3,
+`--dry-run` changes nothing, and `--source`, `--db` and `--session` select
+sessions. Exit codes: 0 done, 1 failed, 3 some sessions were left alone.
+
+A router without `canRestart` is restarted as a whole, once all its sessions are
+idle. `--routers` does this for every selected router. The router of a VM is a
+root service, so its restart is left to the operator.
+
+Servers without a listed router are reported and never stopped. In a VM the
+helper `workspace/scripts/oc-sessions.mjs` is sent through the backend `exec`, so
+the VM needs no new files to be listed.
 
 ---
 

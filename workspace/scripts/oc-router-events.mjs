@@ -1,6 +1,7 @@
 // Merges the event streams of all servers and sends the result to every client.
 import { randomUUID } from 'node:crypto'
 import http from 'node:http'
+import { serverAuthorization } from './oc-router-http.mjs'
 
 const HEARTBEAT_MS = 10_000
 const RECONNECT_MS = 500
@@ -57,7 +58,7 @@ export class EventHub {
     }
     const connect = () => {
       if (state.closed) return
-      const headers = { accept: 'text/event-stream', host: `127.0.0.1:${port}` }
+      const headers = { accept: 'text/event-stream', host: `127.0.0.1:${port}`, ...serverAuthorization() }
       const options = { host: '127.0.0.1', port, path: '/global/event', method: 'GET', headers }
       const req = http.request(options, (res) => {
         if (state.closed) {

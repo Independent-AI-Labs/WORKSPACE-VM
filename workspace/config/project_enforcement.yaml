@@ -73,3 +73,9 @@ exemptions:
   - path: projects/WORKSPACE-RP/research/
     tier: vendored
     reason: Third-party research code mirrors - not part of the WORKSPACE contract
+  - path: projects/WORKSPACE-STREAMS/imap-codec/
+    tier: poc
+    reason: Fork of duesee/imap-codec without chrono, used by himalaya
+  - path: projects/WORKSPACE-STREAMS/io-imap/
+    tier: poc
+    reason: Fork of pimalaya/io-imap without chrono, used by himalaya

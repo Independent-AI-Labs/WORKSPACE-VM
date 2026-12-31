@@ -387,6 +387,8 @@ class QemuBackend:
                 "StrictHostKeyChecking=no",
                 "-o",
                 "UserKnownHostsFile=/dev/null",
+                "-o",
+                "ConnectTimeout=15",
                 "-p",
                 str(port),
                 f"workspace@{host}",

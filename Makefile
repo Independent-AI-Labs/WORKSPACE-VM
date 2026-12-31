@@ -468,6 +468,12 @@ rotate-oc2-shard: ## Back up this repo's OpenCode 2.x DB shard and create a fres
 		--repo-root "$(patsubst %/,%,$(MAKEFILE_DIR))" \
 		--backup-dir "$(SHARD_BACKUP_DIR)"
 
+.PHONY: oc-status oc-restart
+oc-status: ## Show all OpenCode 1, OpenCode 2 and VM sessions (ARGS="[--watch | --json] [--source host|oc2|<vm>]")
+	$(UV) run python -m workspace.cli.oc_restart status $(ARGS)
+oc-restart: ## Restart idle OpenCode sessions, then wait for you to pause running ones (ARGS="[--idle-only] [--dry-run] [--routers] [--source <s>] [--db <db>] [--session <id>]")
+	$(UV) run python -m workspace.cli.oc_restart restart $(ARGS)
+
 .PHONY: restart-oc-routers
 restart-oc-routers: ## Restart idle OpenCode routers that lack WORKSPACE_ROOT (ARGS="--all | --db <db> [--wait <s>] [--force] [--stop-unused] [--dry-run]")
 	WORKSPACE_ROOT="$(patsubst %/,%,$(MAKEFILE_DIR))" \

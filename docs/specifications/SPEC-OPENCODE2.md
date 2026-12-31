@@ -536,6 +536,11 @@ Idle reap requires all of these:
 A failed check counts as busy. Open event streams do not count, because every
 client holds one for all sessions. The next prompt starts a new owner.
 
+`POST /__oc2/restart?session=<sid>` restarts the owner of one idle session. It
+answers 409 when the session is busy, by the same work check as idle reap.
+`GET /__oc2/owners` reports `canRestart: true` on routers that support it.
+`make oc-restart` uses both; see SPEC-OPENCODE-SESSION-OWNERS section 6.4.
+
 Halt on an owner terminates only that owner tree.
 
 Halt on router/control requires explicit shared-infrastructure confirmation.
