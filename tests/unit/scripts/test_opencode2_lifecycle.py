@@ -7,6 +7,7 @@ import os
 import signal
 import time
 import urllib.error
+from collections.abc import Callable
 from http import HTTPStatus
 
 import pytest
@@ -16,14 +17,40 @@ from tests.unit.scripts.test_opencode2_sessions import Stack, _alive, _wait, sta
 __all__ = ["stack"]
 
 REQUESTS = 4
+START_SECONDS = 90
+
+
+def _attempt[T](request: Callable[[], T]) -> tuple[T | None, int]:
+    """Return the result, or the seconds to wait when the router answers 503."""
+    try:
+        return request(), 0
+    except urllib.error.HTTPError as error:
+        if error.code != HTTPStatus.SERVICE_UNAVAILABLE:
+            raise
+        return None, int(error.headers["Retry-After"])
+
+
+def _when_ready[T](request: Callable[[], T]) -> T | None:
+    """Repeat a request while the router answers 503, as it tells its clients to.
+
+    On a busy machine a server can need longer to start than the router waits.
+    """
+    deadline = time.monotonic() + START_SECONDS
+    result, seconds = _attempt(request)
+    while seconds:
+        assert time.monotonic() < deadline, "the router stayed unavailable"
+        time.sleep(seconds)
+        result, seconds = _attempt(request)
+    return result
 
 
 def _start(stack: Stack, **env: str) -> str:
     """Start the router and one idle owner that is not reaped during the test."""
     stack.env |= {"OC2_OWNER_IDLE_MS": "600000", **env}
     stack.start()
-    session = stack.new_session()
-    _prompt(stack, session)
+    session = _when_ready(stack.new_session)
+    assert session
+    _when_ready(lambda: _prompt(stack, session))
     _wait(lambda: not stack.api("GET", "/api/session/active")["data"])
     return session
 
@@ -71,7 +98,7 @@ def test_silent_owner_is_kept_and_the_client_is_told_to_retry(stack: Stack) -> N
     assert code == HTTPStatus.SERVICE_UNAVAILABLE
     assert int(str(retry_after)) > 0
     assert f"(pid {owner})" in error
-    _prompt(stack, session)
+    _when_ready(lambda: _prompt(stack, session))
     assert stack.owners()[session]["pid"] == owner
 
 
