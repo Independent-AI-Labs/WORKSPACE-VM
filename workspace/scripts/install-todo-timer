@@ -37,6 +37,12 @@ require_tools() {
     [[ -x "$resolved" ]] || fail "node is not executable"
 }
 
+# Two runs at once would delete each other's dependencies and build. The lock ends with the script.
+lock_source() {
+    exec 9< "$TIMER_DIR" || fail "cannot open ${TIMER_DIR}"
+    flock 9 || fail "cannot lock ${TIMER_DIR}"
+}
+
 build_bundle() {
     printf 'install-todo-timer: installing dependencies\n'
     local output
@@ -93,6 +99,7 @@ if (mod.default?.id !== "workspace-todo-timer") process.exit(1);
 }
 
 install() {
+    lock_source
     require_tools
     build_bundle
     if [[ -L "$CURRENT_LINK" ]]; then
@@ -129,6 +136,7 @@ install() {
 }
 
 verify() {
+    lock_source
     require_tools
     validate_current
     verify_entry "$ENTRY_LINK" server.js
@@ -148,6 +156,7 @@ verify() {
 }
 
 status() {
+    lock_source
     validate_current
     local release
     release="$(readlink -f "$CURRENT_LINK")"

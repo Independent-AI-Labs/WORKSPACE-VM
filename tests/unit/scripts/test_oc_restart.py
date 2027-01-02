@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import pty
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from contextlib import redirect_stderr, redirect_stdout
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any
@@ -28,8 +30,9 @@ from tests.unit.scripts.test_oc_router_restart import (
     _wait,
     harness,
 )
+from workspace.cli import oc_restart
 from workspace.cli.oc_sessions import LEFT_ALONE
-from workspace.cli.process import run, run_result
+from workspace.cli.process import run
 
 __all__ = ["harness"]
 PASSWORD = "restart-test-pass"
@@ -59,16 +62,34 @@ def _env(harness: RouterHarness) -> dict[str, str]:
     return {**harness.env, "OC2_HOME": home}
 
 
-def _cli(harness: RouterHarness, *args: str) -> subprocess.CompletedProcess[str]:
-    # The empty input replaces the terminal, so the command must not ask anything.
-    return run_result(
-        _command(*args),
-        cwd=ROOT,
-        env=_env(harness),
-        input="",
-        capture_output=True,
-        text=True,
-        timeout=90,
+class _Input(io.StringIO):
+    """Empty input that can claim to be a terminal."""
+
+    def __init__(self, terminal: bool) -> None:
+        super().__init__("")
+        self.terminal = terminal
+
+    def isatty(self) -> bool:
+        return self.terminal
+
+
+def _cli(
+    harness: RouterHarness, *args: str, source: str = "host", terminal: bool = False
+) -> subprocess.CompletedProcess[str]:
+    """Run the command in this process, so that coverage sees it."""
+    command = [*args, "--source", source]
+    env = _env(harness)
+    stdout, stderr = io.StringIO(), io.StringIO()
+    with pytest.MonkeyPatch.context() as patch:
+        for name in os.environ.keys() - env.keys():
+            patch.delenv(name)
+        for name, value in env.items():
+            patch.setenv(name, value)
+        patch.setattr(sys, "stdin", _Input(terminal))
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = oc_restart.main(command)
+    return subprocess.CompletedProcess(
+        command, code, stdout.getvalue(), stderr.getvalue()
     )
 
 
