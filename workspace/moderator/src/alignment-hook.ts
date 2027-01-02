@@ -8,7 +8,7 @@ import type { GenerateToolsFn } from "./generate.ts";
 import { DEFAULT_GOALS_ROOT, formatGoals } from "./goals.ts";
 import type { ModelSelector } from "./model-select.ts";
 import { DEFAULT_MODERATOR_CONFIG, type ModeratorConfig } from "./moderator-config.ts";
-import { formatTodoTransitions, TODO_STATUS_NOT_APPLIED_LABEL } from "./prompt.ts";
+import { formatTodoTransitions, TODO_STATUS_NOT_APPLIED_LABEL, todoKey } from "./prompt.ts";
 import { loadSessionTurn } from "./session-data.ts";
 import type { TodoFact } from "./types.ts";
 
@@ -40,7 +40,7 @@ export function allChangesMoveToInProgress(current: readonly TodoFact[], propose
   for (let index = 0; index < current.length; index += 1) {
     const before = current[index];
     const after = proposed[index];
-    if (before.content !== after.content) return false;
+    if (todoKey(before) !== todoKey(after)) return false;
     if ((before.priority ?? "") !== (after.priority ?? "")) return false;
     if (before.status === after.status) continue;
     if (after.status !== "in_progress") return false;

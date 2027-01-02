@@ -76,9 +76,12 @@ def test_web_ui_writes_service(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         "workspace/scripts/oc-router-events.mjs",
         "workspace/scripts/oc-router-files.mjs",
         "workspace/scripts/oc-router-http.mjs",
+        "workspace/scripts/oc-router-todos.mjs",
         "workspace/scripts/oc-process.mjs",
         "workspace/scripts/oc-context.mjs",
         "workspace/scripts/oc-policy.mjs",
+        "workspace/sql/oc_todo_set_time.sql",
+        "workspace/sql/oc_todo_list.sql",
         "workspace/config/opencode/policy.json",
     ]
     root = gc.find_workspace_root()

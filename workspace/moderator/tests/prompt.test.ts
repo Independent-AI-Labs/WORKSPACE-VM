@@ -152,7 +152,7 @@ test("todo transitions show changed, unchanged, added and removed items", () => 
         { content: "\u23f35m \u22c4 Check tree", status: "in_progress" },
         { content: "\u23f30m \u22c4 Run tests", status: "pending" },
         { content: "\u23f30m \u22c4 Old item", status: "completed" },
-        { content: "\u23f30m \u22c4 Skip me", status: "pending" },
+        { content: "\u23f30m [PAUSED] \u22c4 Skip me", status: "pending" },
       ],
       [
         { content: "Check tree.", status: "completed" },
@@ -166,8 +166,8 @@ test("todo transitions show changed, unchanged, added and removed items", () => 
       "- [~] -> [x] \u23f35m \u22c4 Check tree.",
       "- [ ] \u23f31m \u22c4 Run tests",
       "- [ ] -> [-] \u23f30m \u22c4 Skip me",
-      "- new -> [ ] Write docs",
-      "- [x] -> removed \u23f30m \u22c4 Old item",
+      "- [new] -> [ ] Write docs",
+      "- [x] -> [removed] \u23f30m \u22c4 Old item",
     ].join("\n"),
   );
 });

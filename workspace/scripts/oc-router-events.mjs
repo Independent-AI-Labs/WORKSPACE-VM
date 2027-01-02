@@ -6,9 +6,9 @@ import { serverAuthorization } from './oc-router-http.mjs'
 const HEARTBEAT_MS = 10_000
 const RECONNECT_MS = 500
 
-function routerFrame(type) {
-  const payload = { id: `evt_${randomUUID().replaceAll('-', '')}`, type, properties: {} }
-  return `data: ${JSON.stringify({ directory: 'global', payload })}\n\n`
+function routerFrame(type, properties = {}, directory = 'global') {
+  const payload = { id: `evt_${randomUUID().replaceAll('-', '')}`, type, properties }
+  return `data: ${JSON.stringify({ directory, payload })}\n\n`
 }
 
 function parseSseBlock(block, log) {
@@ -96,6 +96,11 @@ export class EventHub {
       this.onPayload(payload, sessionID)
     }
     this.broadcast(`${block}\n\n`)
+  }
+
+  /** Sends an event of the router itself. Clients handle it like one from OpenCode. */
+  publish(type, properties, directory) {
+    this.broadcast(routerFrame(type, properties, directory))
   }
 
   broadcast(frame) {

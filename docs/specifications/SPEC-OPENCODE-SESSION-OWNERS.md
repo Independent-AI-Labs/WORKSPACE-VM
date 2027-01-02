@@ -272,6 +272,19 @@ answers 200 when the new server is ready, or when the session had no server. It
 answers 409 when the session is busy. Callers check `canRestart` first, because
 older routers pass unknown requests on to OpenCode.
 
+`POST /__oc/todo-times?session=<sid>&directory=<dir>` saves elapsed times of
+todos. The body is `{ "changes": [{ "position", "before", "after" }] }`.
+
+- The router answers 400 when `before` and `after` differ in more than the time.
+- It updates a row of the `todo` table only while the content equals `before`.
+  A newer list from the agent therefore wins.
+- It sends `todo.updated` to all clients when a row changed, and answers
+  `{ "saved": <rows> }`.
+
+Only owner servers get `OC_ROUTER_REGISTRY` and `OC_ROUTER_SESSION`, which the
+todo timer needs to find this endpoint. The control server does not get them, so
+no minute is counted twice.
+
 When `OPENCODE_SERVER_PASSWORD` is set, the router sends it with its own checks.
 Merged lists, session creation and replies carry only the credentials of the
 client, so a client never gains the router's access.

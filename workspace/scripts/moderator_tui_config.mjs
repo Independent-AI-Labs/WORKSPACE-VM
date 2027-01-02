@@ -1,8 +1,9 @@
 import { readFile, rename, writeFile } from "node:fs/promises";
 
-const [configPath, pluginPath, mode = "ensure"] = process.argv.slice(2);
+// `replaced` is the id of a built-in plugin that stays off while the listed plugin is installed.
+const [configPath, pluginPath, mode = "ensure", replaced] = process.argv.slice(2);
 if (!configPath || !pluginPath) {
-  console.error("usage: moderator_tui_config.mjs <tui.json> <plugin path> [ensure|check|remove]");
+  console.error("usage: moderator_tui_config.mjs <tui.json> <plugin path> [ensure|check|remove] [replaced plugin id]");
   process.exit(1);
 }
 
@@ -93,18 +94,32 @@ if (!Array.isArray(parsed.plugin)) {
   throw new Error(`tui config plugin field must be an array: ${configPath}`);
 }
 const present = parsed.plugin.some((entry) => pluginSpec(entry) === pluginPath);
+const enabled = parsed.plugin_enabled ?? {};
+if (typeof enabled !== "object" || Array.isArray(enabled)) {
+  throw new Error(`tui config plugin_enabled field must be an object: ${configPath}`);
+}
+const replacedIsOff = replaced === undefined || enabled[replaced] === false;
 if (mode === "check") {
   if (!present) {
-    console.error(`tui config does not list moderator plugin: ${configPath}`);
+    console.error(`tui config does not list ${pluginPath}: ${configPath}`);
+    process.exit(1);
+  }
+  if (!replacedIsOff) {
+    console.error(`tui config does not turn off ${replaced}: ${configPath}`);
     process.exit(1);
   }
   process.exit(0);
 }
 if (mode === "remove") {
-  if (!present) process.exit(0);
+  if (!present && (replaced === undefined || !replacedIsOff)) process.exit(0);
   parsed.plugin = parsed.plugin.filter((entry) => pluginSpec(entry) !== pluginPath);
+  if (replaced !== undefined && replacedIsOff) {
+    delete enabled[replaced];
+    if (Object.keys(enabled).length === 0) delete parsed.plugin_enabled;
+  }
 } else if (mode === "ensure") {
   if (!present) parsed.plugin.push(pluginPath);
+  if (!replacedIsOff) parsed.plugin_enabled = { ...enabled, [replaced]: false };
 } else {
   throw new Error(`unknown mode: ${mode}`);
 }

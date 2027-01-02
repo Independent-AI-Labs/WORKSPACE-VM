@@ -20,16 +20,19 @@ from workspace.cli.vpn_core import (
 from workspace.types.vm import VM_INSTALL_ROOT, VMConfig
 
 _ENV_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-# The session router, the modules it imports, and the policy it enforces.
+# The session router, the modules and queries it loads, and the policy it enforces.
 ROUTER_FILES = (
     "workspace/scripts/oc-session-router.mjs",
     "workspace/scripts/oc-router-servers.mjs",
     "workspace/scripts/oc-router-events.mjs",
     "workspace/scripts/oc-router-files.mjs",
     "workspace/scripts/oc-router-http.mjs",
+    "workspace/scripts/oc-router-todos.mjs",
     "workspace/scripts/oc-process.mjs",
     "workspace/scripts/oc-context.mjs",
     "workspace/scripts/oc-policy.mjs",
+    "workspace/sql/oc_todo_set_time.sql",
+    "workspace/sql/oc_todo_list.sql",
     "workspace/config/opencode/policy.json",
 )
 _SSH_OPTS = (

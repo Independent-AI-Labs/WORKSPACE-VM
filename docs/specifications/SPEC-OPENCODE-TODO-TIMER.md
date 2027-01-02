@@ -10,8 +10,11 @@ Files:
 src/server.ts       OpenCode server plugin entry
 src/plugin.ts       todo hook, tick scheduler, session state
 src/timer.ts        timer parsing, matching, duration formatting
+src/router.ts       saves times through the session router
+src/tui.tsx         todo list of the terminal sidebar
 tests/timer.test.ts
 tests/plugin.test.ts
+tests/router.test.ts
 scripts/test.sh
 ```
 
@@ -27,6 +30,7 @@ Stored todo content:
 
 ```text
 ⏳15m ⋄ TODO text
+⏳15m [PAUSED] ⋄ TODO text
 ```
 
 The hourglass is `U+23F3` and the diamond separator is `U+22C4`.
@@ -75,9 +79,12 @@ Invalid or non-array todo payloads are left for the built-in tool validator.
 
 The plugin listens for session events:
 
-- `session.status` with `busy` sets the session active.
+- `session.status` with `busy` sets the session active and clears the paused mark
+  at once, without adding a minute.
 - `session.status` with `idle` clears busy state.
 - Any event with a session id registers that session for minute ticks.
+
+The session of the server itself is registered at startup.
 
 ### 4.3 Minute tick
 
@@ -87,31 +94,28 @@ Every 60 seconds, for each registered session:
 2. Select the newest message timestamp (`max(info.time.created)`).
 3. Active when status is `busy` or newest message age is at most 5 minutes.
 4. When active, increment every non-frozen todo by one minute.
-5. When inactive, do not increment.
+5. When inactive, do not increment, and mark every non-frozen todo `[PAUSED]`.
 6. Format all todo content with the hourglass prefix.
-7. Persist changed todos through the todo update endpoint.
+7. Save changed todos through the session router.
 
-## 5. OpenCode Todo Update Endpoint
+## 5. Saving And Display
 
-The plugin API exposes only todo reads from the client. OpenCode adds an explicit
-server endpoint:
+OpenCode has only `GET /session/:sessionID/todo`. It answers a `PUT` with its web
+page and status 200, so the plugin accepts only JSON replies.
 
-```text
-PUT /session/:sessionID/todo
-{ "todos": Todo.Info[] }
-```
+The plugin sends changes to `POST /__oc/todo-times` of the session router, see
+`SPEC-OPENCODE-SESSION-OWNERS.md` section 4.3. It reads the router's port from
+the registry for every save, because a restarted router can have another port.
+Without a router, times change only when the agent writes the list.
 
-The handler checks the session exists, calls `Todo.Service.update`, and returns
-the updated todo list through `Todo.Service.get`.
+The router sends `todo.updated` to every client, so open lists change at once.
+Todo tool results in the message history keep the times of their call.
 
-HTTP API group and handler changes stay in:
-
-- `projects/TOOLS/opencode/packages/opencode/src/server/routes/instance/httpapi/groups/session.ts`
-- `projects/TOOLS/opencode/packages/opencode/src/server/routes/instance/httpapi/handlers/session.ts`
-
-The client SDK is regenerated from `projects/TOOLS/opencode/packages/client`.
-
-No OpenCode UI changes are required because todo views read persisted content.
+- Terminal: `src/tui.tsx` draws the sidebar list with paused rows in italics. It
+  replaces the built-in `internal:sidebar-todo`, which `tui.json` turns off under
+  `plugin_enabled`.
+- Portal: `src/lib/oc-markdown-enhance.ts` in WORKSPACE-PORTAL makes paused rows
+  italic in OpenCode's web app.
 
 ## 6. Installer
 
@@ -128,16 +132,20 @@ Install:
 - installs dependencies with `npm ci --ignore-scripts`,
 - runs `npm run build`,
 - creates a checksum release directory,
-- verifies `server.js`, `plugin.js`, `timer.js`, and `package.json`,
+- verifies `server.js`, `plugin.js`, `timer.js`, `router.js`, `tui.js`, and
+  `package.json`,
 - imports `server.js` and checks plugin id `workspace-todo-timer`,
 - activates through atomic symlink replacement,
-- creates `$XDG_CONFIG_HOME/opencode/plugins/todo-timer.js`.
+- creates `$XDG_CONFIG_HOME/opencode/plugins/todo-timer.js` and
+  `$XDG_CONFIG_HOME/opencode/tui-plugins/todo-timer-tui.js`,
+- lists the terminal plugin in `tui.json` and turns off the built-in list.
 
 Verify compares source dist and package metadata with the active release.
 
 Status reports active release, entry, and source drift.
 
-Uninstall removes only the todo-timer symlink and release state.
+Uninstall removes only the todo-timer symlinks, its `tui.json` entries and the
+release state. The built-in terminal list is then on again.
 
 Make targets:
 
@@ -157,10 +165,12 @@ Plugin tests cover:
 - matching-name continuity,
 - renamed todo reset to zero,
 - active minute increment,
-- idle pause after 5 minutes without busy status,
+- paused mark after 5 minutes without busy status, and its removal on resume,
 - recent-message activity,
 - busy activity with old messages,
 - completed freeze,
 - newest-message timestamp selection.
 
-OpenCode typecheck validates the new endpoint and regenerated client.
+Router link tests cover the request, HTML replies and error replies.
+`tests/unit/scripts/test_oc_router_todos.py` covers the endpoint on a real router.
+`tests/integration/test_todo_timer_deployment.py` covers the installer.

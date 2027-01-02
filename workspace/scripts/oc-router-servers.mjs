@@ -6,7 +6,15 @@ import { SessionContexts, withContext } from './oc-context.mjs'
 import { applyPolicy, loadPolicy, policyViolations } from './oc-policy.mjs'
 import { Liveness, StartBackoff, Unavailable, bounded, envMs } from './oc-process.mjs'
 import { EventHub } from './oc-router-events.mjs'
-import { contextFile, dbFileKey, readServers, serverRuns, stopServer, writeServers } from './oc-router-files.mjs'
+import {
+  contextFile,
+  dbFileKey,
+  readServers,
+  registryFile,
+  serverRuns,
+  stopServer,
+  writeServers,
+} from './oc-router-files.mjs'
 import { fetchJson, health, serverAuthorization, sleep, withFreePort } from './oc-router-http.mjs'
 
 const POLICY_CHECK_TIMEOUT_MS = 60_000
@@ -126,9 +134,11 @@ export class ServerPool {
     const isDirectory = cwd && statSync(cwd, { throwIfNoEntry: false })?.isDirectory()
     const cwdPath = isDirectory ? cwd : process.cwd()
     const fd = openSync(path.join(this.dir, `oc-serve-${dbFileKey(this.db)}-${port}.log`), 'a', 0o600)
+    // A router started from a session's shell inherits these, but only owners may have them.
+    const { OC_ROUTER_REGISTRY, OC_ROUTER_SESSION, ...inherited } = process.env
     const child = spawn(this.opencode, ['serve', '--hostname', '127.0.0.1', '--port', String(port)], {
       cwd: cwdPath,
-      env: applyPolicy(withContext({ ...process.env, ...sessionEnv, OPENCODE_DB: this.db }, context), policy),
+      env: applyPolicy(withContext({ ...inherited, ...sessionEnv, OPENCODE_DB: this.db }, context), policy),
       detached: true,
       stdio: ['ignore', fd, fd],
     })
@@ -269,7 +279,10 @@ export class ServerPool {
     this.log(`load owner-spawn-start session=${sessionID} directory=${directory ?? ''}`)
     const limits = this.contexts.get(sessionID)
     const context = this.contexts.key(sessionID)
-    const entry = await this.backoff.run(sessionID, () => this.spawnServer(sessionDirectory, sessionEnv, limits))
+    // The todo timer runs in owners only, and finds the router's current port in the registry.
+    const timerEnv = { OC_ROUTER_REGISTRY: registryFile(this.dir), OC_ROUTER_SESSION: sessionID }
+    const ownerEnv = { ...sessionEnv, ...timerEnv }
+    const entry = await this.backoff.run(sessionID, () => this.spawnServer(sessionDirectory, ownerEnv, limits))
     const place = { directory: directory ?? '', sessionDirectory }
     const owner = { ...entry, ...place, context, startedAt: Date.now(), turnStarted: false }
     this.owners.set(sessionID, owner)

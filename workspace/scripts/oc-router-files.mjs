@@ -41,12 +41,16 @@ export function lockFile(dir, name) {
   return path.join(dir, `${name}.lock`)
 }
 
+export function registryFile(dir) {
+  return path.join(dir, 'routers.json')
+}
+
 export function readRouters(dir) {
-  return { entries: {}, ...readJson(path.join(dir, 'routers.json'), {}) }
+  return { entries: {}, ...readJson(registryFile(dir), {}) }
 }
 
 export function writeRouters(dir, data) {
-  writeJson(path.join(dir, 'routers.json'), data)
+  writeJson(registryFile(dir), data)
 }
 
 function serversFile(dir, db) {

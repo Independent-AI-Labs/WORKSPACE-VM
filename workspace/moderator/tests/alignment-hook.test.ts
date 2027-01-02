@@ -19,6 +19,13 @@ test("deterministic pass accepts only status changes to in_progress", () => {
   ]), true);
 });
 
+test("deterministic pass ignores the time that the todo timer keeps changing", () => {
+  assert.equal(allChangesMoveToInProgress(
+    [{ content: "\u23f37m [PAUSED] \u22c4 A", status: "pending" }],
+    [{ content: "\u23f35m \u22c4 A", status: "in_progress" }],
+  ), true);
+});
+
 test("deterministic pass rejects every other todo change", () => {
   assert.equal(allChangesMoveToInProgress(base, base), false);
   assert.equal(allChangesMoveToInProgress(base, [

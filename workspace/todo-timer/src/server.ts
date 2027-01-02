@@ -1,11 +1,13 @@
 import type { Hooks, Plugin, PluginInput } from "@opencode-ai/plugin";
 import { createTodoTimer, type TimerClient } from "./plugin.ts";
+import { routerLink } from "./router.ts";
 
 export default {
   id: "workspace-todo-timer",
   server: (async (input: PluginInput) => {
     const timer = createTodoTimer({
       client: input.client as unknown as TimerClient,
+      ...routerLink(input.directory),
     });
     const hooks: Hooks = {
       event: async (incoming) => {

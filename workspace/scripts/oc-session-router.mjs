@@ -38,6 +38,7 @@ import {
   withFreePort,
 } from './oc-router-http.mjs'
 import { ServerPool } from './oc-router-servers.mjs'
+import { databaseFile, readChanges, saveTimes } from './oc-router-todos.mjs'
 
 const LOCK_TIMEOUT_MS = 60_000
 const LIVE_TIMEOUT_MS = 15_000
@@ -163,6 +164,22 @@ class Router {
     }
   }
 
+  /** The todo timer in a session's server sends new elapsed times here once a minute. */
+  async handleTodoTimes(req, { searchParams }, res) {
+    const sessionID = searchParams.get('session')
+    const directory = searchParams.get('directory')
+    if (!sessionID || !directory) return sendJson(res, 400, { error: 'session and directory are required' })
+    let changes
+    try {
+      changes = readChanges(await readBody(req))
+    } catch (err) {
+      return sendJson(res, 400, { error: err.message })
+    }
+    const { saved, todos } = await saveTimes(databaseFile(this.db), sessionID, changes)
+    if (saved > 0) this.pool.events.publish('todo.updated', { sessionID, todos }, directory)
+    sendJson(res, 200, { saved })
+  }
+
   async handleList(kind, req, url, res) {
     const api = url.pathname.startsWith('/api/')
     const control = await this.pool.ensureControl()
@@ -250,6 +267,7 @@ class Router {
     const { pathname } = url
     if (pathname === '/__oc/owners') return this.sendOwners(res)
     if (req.method === 'POST' && SETTING_PATHS.has(pathname)) return this.handleSessionSetting(url, res)
+    if (req.method === 'POST' && pathname === '/__oc/todo-times') return this.handleTodoTimes(req, url, res)
     if (pathname === '/global/health' && !this.pool.control) return sendJson(res, 200, { healthy: true })
     if (req.method === 'GET') {
       if (pathname === '/global/event') return this.pool.events.serve(req, res)

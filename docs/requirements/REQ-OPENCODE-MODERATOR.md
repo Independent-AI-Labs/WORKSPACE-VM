@@ -371,8 +371,9 @@ The classifier SHALL apply this order and stop at the first match.
      and proposed lists under `TODO status:`, or `TODO status (not applied):`
      when the update is blocked or fails validation. A changed todo SHALL use
      `- [ ] -> [x]` style marker pairs. Unchanged todos SHALL keep one marker,
-     added todos SHALL use `new -> [ ]`, dropped todos SHALL use
-     `[ ] -> removed`, and cancelled todos SHALL use `[-]`.
+     added todos SHALL use `[new] -> [ ]`, dropped todos SHALL use
+     `[ ] -> [removed]`, and cancelled todos SHALL use `[-]`. The portal SHALL
+     show `[new]` and `[removed]` in bold.
 64. Every moderated agent mode SHALL append one mode-specific message to the
     classifier input. The mode SHALL select the judgment rule and the
     corrective prompt. It SHALL NOT override a classifier verdict.

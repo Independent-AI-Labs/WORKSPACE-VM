@@ -15,25 +15,18 @@ export interface TimerMessage {
   };
 }
 
-export interface TimerRequestResult {
-  data?: unknown;
-  error?: unknown;
-  response?: { ok?: boolean; status?: number };
+/** A new time for the todo at one position. It is saved only while the todo still reads `before`. */
+export interface TimeChange {
+  position: number;
+  before: string;
+  after: string;
 }
 
-export interface TimerRequestClient {
-  put(input: {
-    url: string;
-    path: { id: string };
-    body: { todos: TodoItem[] };
-    headers: Record<string, string>;
-  }): Promise<TimerRequestResult>;
-}
+export type SaveTimes = (sessionID: string, changes: TimeChange[]) => Promise<void>;
 
 export interface TimerClient {
-  _client: TimerRequestClient;
   session: {
-    messages(input: { path: { id: string } }): Promise<{ data?: TimerMessage[]; error?: unknown }>;
+    messages(input: { path: { id: string }; query: { limit: number } }): Promise<{ data?: TimerMessage[]; error?: unknown }>;
     todo(input: { path: { id: string } }): Promise<{ data?: TodoItem[]; error?: unknown }>;
   };
 }
@@ -57,6 +50,10 @@ export interface TodoTimerHooks {
 
 export interface TodoTimerOptions {
   client: TimerClient;
+  /** Without it, times change only when the agent writes the list. */
+  save?: SaveTimes;
+  /** The session this server was started for. Its timers run before its first event. */
+  sessionID?: string;
   now?: () => number;
   schedule?: boolean;
   intervalMs?: number;
@@ -88,30 +85,24 @@ export function createTodoTimer(options: TodoTimerOptions): { hooks: TodoTimerHo
     return created;
   };
 
-  const putTodos = async (sessionID: string, todos: readonly TodoItem[]): Promise<void> => {
-    const result = await options.client._client.put({
-      url: "/session/{id}/todo",
-      path: { id: sessionID },
-      body: { todos: [...todos] },
-      headers: { "Content-Type": "application/json" },
-    });
-    if (result.error !== undefined) throw new Error(`todo-timer update failed for session ${sessionID}`);
-    if (result.response?.ok === false) {
-      throw new Error(`todo-timer update failed for session ${sessionID}: HTTP ${result.response.status ?? "unknown"}`);
-    }
+  if (options.sessionID !== undefined) getSession(options.sessionID);
+
+  const isActive = async (sessionID: string, session: SessionState): Promise<boolean> => {
+    if (session.busy) return true;
+    const result = await options.client.session.messages({ path: { id: sessionID }, query: { limit: 1 } });
+    const newest = newestMessageTime(requireData(result, `todo-timer message read failed for session ${sessionID}`));
+    return newest !== undefined && now() - newest <= IDLE_LIMIT_MS;
   };
 
-  const tickSession = async (sessionID: string, session: SessionState): Promise<void> => {
-    const [todoResult, messageResult] = await Promise.all([
-      options.client.session.todo({ path: { id: sessionID } }),
-      options.client.session.messages({ path: { id: sessionID } }),
-    ]);
-    const todos = requireData(todoResult, `todo-timer todo read failed for session ${sessionID}`);
+  /** Shows the current times. Only the minute tick passes minutes = 1. */
+  const updateSession = async (sessionID: string, session: SessionState, minutes: 0 | 1): Promise<void> => {
+    if (options.save === undefined) return;
+    const result = await options.client.session.todo({ path: { id: sessionID } });
+    const todos = requireData(result, `todo-timer todo read failed for session ${sessionID}`);
     if (todos.length === 0) return;
-    const newest = newestMessageTime(requireData(messageResult, `todo-timer message read failed for session ${sessionID}`));
-    const active = session.busy || (newest !== undefined && now() - newest <= IDLE_LIMIT_MS);
-    let changed = false;
-    const next = todos.map((todo) => {
+    const active = await isActive(sessionID, session);
+    const changes: TimeChange[] = [];
+    for (const [position, todo] of todos.entries()) {
       const base = normalizeBase(todo.content);
       let entry = session.entries.get(base);
       if (entry === undefined) {
@@ -119,20 +110,23 @@ export function createTodoTimer(options: TodoTimerOptions): { hooks: TodoTimerHo
         session.entries.set(base, entry);
       }
       entry.frozen = isFrozenStatus(todo.status);
-      if (active && !entry.frozen) entry.elapsedMinutes += 1;
-      const content = formatTodoContent(base, entry.elapsedMinutes);
-      if (content !== todo.content) changed = true;
-      return { ...todo, content };
-    });
-    if (changed) await putTodos(sessionID, next);
+      if (active && !entry.frozen) entry.elapsedMinutes += minutes;
+      const after = formatTodoContent(base, entry.elapsedMinutes, !active && !entry.frozen);
+      if (after !== todo.content) changes.push({ position, before: todo.content, after });
+    }
+    if (changes.length > 0) await options.save(sessionID, changes);
+  };
+
+  const logFailure = (sessionID: string, error: unknown): void => {
+    console.error(`[workspace-todo-timer] update failed for ${sessionID}: ${error instanceof Error ? error.message : String(error)}`);
   };
 
   const tick = async (): Promise<void> => {
     for (const [sessionID, session] of sessions) {
       try {
-        await tickSession(sessionID, session);
+        await updateSession(sessionID, session, 1);
       } catch (error) {
-        console.error(`[workspace-todo-timer] tick failed for ${sessionID}: ${error instanceof Error ? error.message : String(error)}`);
+        logFailure(sessionID, error);
       }
     }
   };
@@ -146,8 +140,11 @@ export function createTodoTimer(options: TodoTimerOptions): { hooks: TodoTimerHo
       const session = getSession(sessionID);
       if (event.type === "session.status") {
         const status = isRecord(properties.status) ? properties.status.type : undefined;
-        if (status === "busy") session.busy = true;
-        else if (status === "idle") session.busy = false;
+        if (status === "busy" && !session.busy) {
+          session.busy = true;
+          // Work resumed, so the paused mark goes away now and not at the next minute.
+          updateSession(sessionID, session, 0).catch((error: unknown) => logFailure(sessionID, error));
+        } else if (status === "idle") session.busy = false;
       }
     },
     "tool.execute.before": async (input, output) => {
@@ -170,7 +167,7 @@ export function createTodoTimer(options: TodoTimerOptions): { hooks: TodoTimerHo
     },
   };
 
-  if (options.schedule !== false) {
+  if (options.save !== undefined && options.schedule !== false) {
     timer = setInterval(() => {
       tick().catch((error: unknown) => {
         console.error(`[workspace-todo-timer] timer failed: ${error instanceof Error ? error.message : String(error)}`);

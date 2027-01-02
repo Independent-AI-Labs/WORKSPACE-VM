@@ -19,17 +19,23 @@ Prefix elapsed active time on every todo in the OpenCode todo list.
 9. A session SHALL be active when its status is `busy`, or when its newest
    message is no older than 5 minutes.
 10. When the newest message is older than 5 minutes and the session is not
-    `busy`, the timer SHALL NOT advance.
-11. The plugin SHALL update stored todos through an explicit OpenCode todo
-    update endpoint.
-12. The installer SHALL build, install, verify, report status, and uninstall the
+    `busy`, the timer SHALL NOT advance. Open todos SHALL then read
+    `⏳15m [PAUSED] ⋄ TODO text`, and their whole row SHALL be italic in the
+    terminal sidebar and in the portal.
+11. The paused mark SHALL go away as soon as the session is `busy` again.
+12. The plugin SHALL save times through the session router, because OpenCode has
+    no request that updates todos. A save SHALL change only the time, and SHALL
+    NOT overwrite a newer list from the agent.
+13. Every connected client SHALL show a new time without a reload.
+14. A reply that does not confirm the save SHALL be reported as a failure.
+15. The installer SHALL build, install, verify, report status, and uninstall the
     plugin release.
-13. Tests SHALL cover formatting, matching, rename reset, idle pause, busy
+16. Tests SHALL cover formatting, matching, rename reset, pause and resume, busy
     advance, completed freeze, and persisted updates.
 
 ## 3. Acceptance
 
 - `todowrite` writes content with the hourglass prefix.
-- A one-minute tick updates stored todo content when active and leaves it
-  unchanged when idle beyond 5 minutes.
-- OpenCode todo views show the persisted elapsed prefix without UI changes.
+- A one-minute tick updates stored todo content when active and marks open todos
+  as paused when idle beyond 5 minutes.
+- Open terminal and portal clients show each new time within the minute.

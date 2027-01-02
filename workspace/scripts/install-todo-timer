@@ -18,6 +18,11 @@ STATE_DIR="${PLUGIN_DIR}/.todo-timer"
 RELEASES_DIR="${STATE_DIR}/releases"
 CURRENT_LINK="${STATE_DIR}/current"
 ENTRY_LINK="${PLUGIN_DIR}/todo-timer.js"
+TUI_DIR="${CONFIG_ROOT}/tui-plugins"
+TUI_LINK="${TUI_DIR}/todo-timer-tui.js"
+TUI_CONFIG="${CONFIG_ROOT}/tui.json"
+# The terminal plugin draws the todo list in place of this built-in one.
+BUILTIN_LIST="internal:sidebar-todo"
 
 fail() {
     printf 'install-todo-timer: %s\n' "$*" >&2
@@ -45,6 +50,12 @@ build_bundle() {
         fail "failed to build the todo-timer plugin"
     fi
     [[ -f "${SOURCE_DIST}/server.js" ]] || fail "todo-timer server bundle was not produced"
+    [[ -f "${SOURCE_DIST}/tui.js" ]] || fail "todo-timer terminal bundle was not produced"
+}
+
+tui_config() {
+    node "${WORKSPACE_ROOT}/workspace/scripts/moderator_tui_config.mjs" "$TUI_CONFIG" "$TUI_LINK" "$1" "$BUILTIN_LIST" \
+        || fail "terminal plugin config failed ($1): ${TUI_CONFIG}"
 }
 
 validate_current() {
@@ -55,11 +66,16 @@ validate_current() {
 }
 
 verify_entry() {
-    [[ -L "$ENTRY_LINK" ]] || fail "todo-timer entry is missing: ${ENTRY_LINK}"
-    local expected actual
-    expected="$(readlink -f "${CURRENT_LINK}/server.js")" || fail "todo-timer release entry is invalid"
-    actual="$(readlink -f "$ENTRY_LINK")" || fail "todo-timer plugin entry target is invalid: ${ENTRY_LINK}"
-    [[ "$actual" == "$expected" ]] || fail "todo-timer plugin entry does not resolve to the current release: ${ENTRY_LINK}"
+    local link="$1" name="$2" expected actual
+    [[ -L "$link" ]] || fail "todo-timer entry is missing or not a link: ${link}"
+    expected="$(readlink -f "${CURRENT_LINK}/${name}")" || fail "todo-timer release entry is invalid: ${name}"
+    actual="$(readlink -f "$link")" || fail "todo-timer plugin entry target is invalid: ${link}"
+    [[ "$actual" == "$expected" ]] || fail "todo-timer plugin entry does not resolve to the current release: ${link}"
+}
+
+verify_existing_entries() {
+    if [[ -e "$ENTRY_LINK" || -L "$ENTRY_LINK" ]]; then verify_entry "$ENTRY_LINK" server.js; fi
+    if [[ -e "$TUI_LINK" || -L "$TUI_LINK" ]]; then verify_entry "$TUI_LINK" tui.js; fi
 }
 
 verify_release() {
@@ -67,6 +83,8 @@ verify_release() {
     [[ -f "${release}/server.js" ]] || fail "todo-timer server bundle missing from release"
     [[ -f "${release}/plugin.js" ]] || fail "todo-timer plugin module missing from release"
     [[ -f "${release}/timer.js" ]] || fail "todo-timer timer module missing from release"
+    [[ -f "${release}/router.js" ]] || fail "todo-timer router module missing from release"
+    [[ -f "${release}/tui.js" ]] || fail "todo-timer terminal bundle missing from release"
     [[ -f "${release}/package.json" ]] || fail "todo-timer package metadata missing from release"
     node --input-type=module -e '
 const mod = await import(process.argv[1]);
@@ -80,17 +98,14 @@ install() {
     if [[ -L "$CURRENT_LINK" ]]; then
         validate_current
     fi
-    if [[ -e "$ENTRY_LINK" || -L "$ENTRY_LINK" ]]; then
-        [[ -L "$ENTRY_LINK" ]] || fail "refusing to replace a non-todo-timer entry: ${ENTRY_LINK}"
-        verify_entry
-    fi
-    mkdir -p "$RELEASES_DIR" "$PLUGIN_DIR"
+    verify_existing_entries
+    mkdir -p "$RELEASES_DIR" "$PLUGIN_DIR" "$TUI_DIR"
     local stage release_id release
     stage="$(mktemp -d "${RELEASES_DIR}/.stage-XXXXXX")"
     trap 'rm -rf "$stage"' EXIT
     cp -R "${SOURCE_DIST}/." "$stage/"
     cp "${TIMER_DIR}/package.json" "${stage}/package.json"
-    release_id="$(cksum "${stage}"/*.js "${stage}/package.json" | cksum | cut -d ' ' -f 1)"
+    release_id="$(cd "$stage" && cksum ./*.js package.json | cksum | cut -d ' ' -f 1)"
     release="${RELEASES_DIR}/${release_id}"
     if [[ -d "$release" ]]; then
         rm -rf "$stage"
@@ -103,6 +118,9 @@ install() {
     mv -Tf "${STATE_DIR}/.current-${release_id}" "$CURRENT_LINK"
     ln -s ".todo-timer/current/server.js" "${PLUGIN_DIR}/.entry-${release_id}.js"
     mv -Tf "${PLUGIN_DIR}/.entry-${release_id}.js" "$ENTRY_LINK"
+    ln -s "../plugins/.todo-timer/current/tui.js" "${TUI_DIR}/.entry-timer-${release_id}.js"
+    mv -Tf "${TUI_DIR}/.entry-timer-${release_id}.js" "$TUI_LINK"
+    tui_config ensure
     trap - EXIT
     printf 'installed todo-timer release: %s\n' "$release_id"
     printf 'destination: %s\n' "$release"
@@ -113,7 +131,9 @@ install() {
 verify() {
     require_tools
     validate_current
-    verify_entry
+    verify_entry "$ENTRY_LINK" server.js
+    verify_entry "$TUI_LINK" tui.js
+    tui_config check
     local release
     release="$(readlink -f "$CURRENT_LINK")"
     verify_release "$release"
@@ -150,11 +170,9 @@ status() {
 }
 
 uninstall() {
-    if [[ -e "$ENTRY_LINK" || -L "$ENTRY_LINK" ]]; then
-        [[ -L "$ENTRY_LINK" ]] || fail "refusing to remove a non-todo-timer entry: ${ENTRY_LINK}"
-        verify_entry
-        rm "$ENTRY_LINK"
-    fi
+    verify_existing_entries
+    if [[ -f "$TUI_CONFIG" ]]; then tui_config remove; fi
+    rm -f "$ENTRY_LINK" "$TUI_LINK"
     rm -rf "$STATE_DIR"
     printf 'uninstalled todo-timer; restart OpenCode to unload it\n'
 }

@@ -1731,11 +1731,16 @@ lists:
 TODO status:
 - [~] -> [x] ⏳5m ⋄ Changed item
 - [ ] ⏳0m ⋄ Unchanged item
-- new -> [ ] Added item
-- [x] -> removed ⏳0m ⋄ Dropped item
+- [new] -> [ ] Added item
+- [x] -> [removed] ⏳0m ⋄ Dropped item
 ```
 
+The portal shows `[new]` and `[removed]` in bold. The terminal shows plain text,
+so the message has no Markdown markers for it. A stored `[PAUSED]` mark is left
+out, because the agent is working when it writes the list.
+
 Items match on content, ignoring the todo-timer prefix and one trailing period.
+The deterministic pass compares tasks in the same way.
 Duplicates pair in order. A proposed item without a timer prefix shows the
 stored one. Lines follow the proposed order, with dropped items last.
 `cancelled` renders as `[-]`.
